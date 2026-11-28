@@ -1,0 +1,61 @@
+# Skylos (https://skylos.dev) static-analysis config, dead-code axis. Kept out of pyproject.toml so
+# this file owns its own policy. Run: skylos . --config-file skylos.toml --no-upload --select SKY-U001,...
+# Gated by: task lint:dead (Taskfile.yml). Plan: docs/superpowers/plans/2026-11-28-dead-code-remediation.md
+#
+# Two verified limits, both measured on this repo on 2026-11-28 — they decide everything below:
+#
+#   1. Skylos cannot see Python invoked by string, so anything in EXEMPT SURFACES (skylos.toml's
+#      comments and the plan) reads as dead although it runs.
+#   2. Skylos' unused-files category does not work for Python at all: at root scope it reports 1
+#      finding, a vendored .ts example, and NOT story/layer_build.py or story/line.py, which have
+#      zero importers. Orphan *modules* come from scripts/dead_scan.py; Skylos covers symbols only.
+#
+# SCOPE CHOICE. Scanning `.` (project mode) follows the TypeScript entry graph and silently drops
+# class methods; scanning bare `src` reports names that only files *outside* the scan path use as
+# dead (it did for STORY_CARD_CONTRACT). Measured:
+#
+#   scope                 methods found   false positives
+#   `.` (this config)     0 of 4          0
+#   `src tests scripts hub`  0 of 4       1  (workflow/retired.py TeamRole)
+#   bare `src`            4 of 4          2  (STORY_CARD_CONTRACT, TeamRole)
+#
+# Method-level dead code is therefore invisible to Skylos at any non-`src` scope, and `src` alone
+# is wrong in the other direction. Accepted trade-off: scan `.` (zero false positives, so the gate
+# can be trusted to stay green), and let scripts/dead_scan.py catch what scope hides. Both the
+# 2 missed methods were still found at bare-`src` scope and verified dead by hand.
+
+[tool.skylos]
+# vendor/ is already a default exclude (see `skylos . --list-default-excludes`: 21 folders).
+# .github/skills is a byte-for-byte copy of the vendored superpowers tree, checked by
+# `task superpowers:verify`, so it is not ours to lint.
+#
+# Do NOT add "docs" here: excluding it changes which symbols the resolver surfaces. With docs
+# excluded, workflow/retired.py:11 TeamRole is reported dead; without it, it is not. Narrow keeps
+# the output honest, and docs/ carries no code worth scanning.
+exclude = [".github/skills"]
+
+# Dead code only: SKY-U001 function/method, U002 import, U003 variable, U004 class, U005 parameter.
+# Every one of these was verified against `git grep -nw` on this repo before being selected.
+#
+# Deliberately not selected, each measured on the full 2026-11-28 scan, each a non-defect we would
+# never fix:
+#   SKY-Q301/Q306/C303/C304  complexity, size, arg count - 635 findings in src/ alone; this codebase
+#                            is deliberately step-shaped (see story/layer_build.py's step functions)
+#   SKY-L027                 repeated string literal - 300 in src/; hub-text keys hit this by design
+#   SKY-F102                 "mutating route has no auth guard" - 53; the passkey routes are public
+#                            by design, that is what lets a person sign in
+#   SKY-D211                 "Review SQL execution: origin unresolved" - 9; plain parameterised
+#                            SQLite reads in auth/store.py, board/store.py, chat/threads.py
+#   SKY-SCA-*                dependency advisories against transitive pins (certifi, filelock) that
+#                            uv.lock owns rather than pyproject.toml
+# `select` is a CLI flag only. Setting it under [tool.skylos] is silently ignored (verified on a
+# toy project) - keep it on the command line in Taskfile.yml.
+
+[tool.skylos.gate.coverage]
+# A stray scratch file with a syntax error (there is one at the repo root today, .tmp_dump419.py)
+# makes coverage INCOMPLETE. Measured with this false: findings still cover everything else and the
+# exit code is decided on them (29 findings on current main -> exit 2). require_complete = true would
+# instead let any unparseable scratch file decide the exit. A green exit does NOT imply full coverage -
+# skylos prints "Quality Gate: INCOMPLETE - could not decide" when a file fails to parse, so read that
+# line too.
+require_complete = false
