@@ -78,7 +78,7 @@ as the board (`story.board: jira` in `airlie.local.yaml`), or for the import, wh
    workflow must offer one from where the issue is; a move it does not offer stops the story with the statuses it
    does offer. If your workflow has no *In Review* or *Blocked*, add it, or name a status it has under
    `story.jira.statuses` in `airlie.local.yaml` (`blocked: null` leaves a stopped issue where it is).
-   `story.jira.jql` changes which issues `task line:tick` takes (default: the project's *To Do* issues, in rank
+   `story.jira.jql` changes which issues the intake query returns (default: the project's *To Do* issues, in rank
    order).
 4. **Repositories:** clone each repository stories are built in under `~/git` (`story.repos_root`), give each
    issue a `repo:<owner>/<name>` label (*Which repository*), and give each repository an `AGENTS.md` with a
@@ -502,7 +502,7 @@ for no fault in them, and it is gone. A state saved with its keys still opens.
 
 Each of these needs a person: the label is how a person says which repository an issue is for, and the gate is
 what a person says every change must pass. A story without either cannot be built safely, so airlie says why on
-the issue and moves it out of *To Do*, and the tick goes on to the next issue.
+the issue and moves it out of *To Do*.
 
 | the problem | the comment says |
 | --- | --- |
@@ -516,12 +516,12 @@ the issue and moves it out of *To Do*, and the tick goes on to the next issue.
 
 The label and checkout problems are found before the story is opened, so nothing has started: the issue gets
 `cannot be picked up: <reason>` and `Needs a person: fix that, then resume with ...`, and moves to *Blocked* (to
-*In Progress* when `story.jira.statuses.blocked` is null, with a note that says so, to keep `task line:tick` from
-taking it again). `task story` and `POST /v1/airlie/stories` tell the issue the same way, then say why (exit 1, or a
-400). A missing gate, or a trunk that cannot be fetched, is found once the story has started: the story stops
+*In Progress* when `story.jira.statuses.blocked` is null, with a note that says so, so nothing picks it up again).
+`POST /v1/airlie/stories` tells the issue the same way, then says why (a 400).
+A missing gate, or a trunk that cannot be fetched, is found once the story has started: the story stops
 after `'intake'` like any other stop, and the issue goes to *Blocked* (with `blocked: null` it stays in *In
-Progress*, where the pick-up put it). To retry, fix the cause and move the issue back to *To Do*, or run `task story
--- AIR-7`.
+Progress*, where the pick-up put it). To retry, fix the cause and move the card back to *Approved*, or run
+`task run -- story --repo PATH`.
 
 `task story:check -- AIR-7` shows all of it without running anything: the label, the checkout and its remote, the
 remote's trunk as last fetched (`origin/main`; one never fetched is a note, since a story fetches it first), and the
@@ -765,10 +765,10 @@ and run `task serve` again from the checkout that has the code (once the branch 
 
 ## The line: two lanes, one beat
 
-One scheduler runs every level (initiatives, epics, stories, layers): `task line:tick` is one **beat**, by hand.
-`task serve` runs the same beat every minute while it is up (`line.serve_ticks`, `line.tick_s`) and the launchd
-agent (below) runs it every 15 minutes as the belt; a person's move or answer is acted on within a minute while
-serve is up. A beat runs, in order:
+Every level (initiatives, epics, stories, layers) used to be driven by one scheduler, the **beat**: a fixed sequence
+run on a timer. It is retired — nothing runs it any more, and the scheduler it lived in is being removed. What
+survives is the shape the beat imposed on the work, which the rest of this section describes: two lanes over one
+engine, and this order within a pass:
 
 1. **the bookkeeping, no model:** a deployed fix releases the stories it blocked, a transient block is retried
    (*Why a story stopped*), each planned epic's status follows its stories, waiting stories are promoted, a
@@ -843,65 +843,21 @@ flow row gains its latest `diagnosis` and its `budgets`.
 | `line.home_repo` | the checkout's remote | where fix cards are built |
 | `line.transient_retries` | 2 | retries of a transient block per signature |
 
-## Automatic pickup (launchd)
+## Automatic pickup
 
-`task line:tick` is one beat of the line (above), by hand; with a Jira board it builds the top issue of the intake
-query (the project's *To Do* issues by rank, or `story.jira.jql`) in the build lane, unless a story is already in
-flight, the engine is down or GitHub does not answer. `task line:launchd:install` renders
-`docs/integrations/line-tick.plist` with this checkout's path and your home, writes it to
-`~/Library/LaunchAgents/dev.airlie.line-tick.plist` and loads it (taking out the older `dev.airlie.story-tick`
-agent if it is there); the agent then runs the beat every 15 minutes (log: `~/.local/state/airlie/line-tick.log`).
-`task line:launchd:uninstall` unloads and removes it. `task story:tick` still works for a release: it says it is
-`line:tick` now and runs the same beat.
+Nothing schedules a beat any more. The launchd tick agent and the hand-written pipeline it drove were retired
+together: there is no timer to install, no 15-minute agent and no beat log.
 
-- **What it runs:** `/bin/zsh -lc 'cd "<this checkout>" && exec uv run --quiet airlie line tick'`, not `task`.
-  launchd stops a job with SIGTERM, go-task does not pass that signal on, and uv does: `exec` makes uv the process
-  launchd owns, so the signal reaches airlie, which stops the story and kills `gh`'s process group. The login shell
-  puts `uv`, `gh` and `git` on the PATH, but only from the files a login shell reads (`~/.zshenv`, `~/.zprofile`,
-  `/etc/zprofile`), not from `~/.zshrc`.
-- **Its gate needs node 26 for airlie's own stories:** a story built in this repository runs this repository's
-  test gate (its `AGENTS.md`), which ends with `task web:gate`. Node 26 must therefore be the first `node` on the
-  login shell's PATH, set in a file the login shell reads as above (an nvm node from `~/.zshrc` is not seen); if
-  another node comes first, `task web:gate` stops with a message naming it, and the layer fails its gate.
-- **Install it from the checkout you keep** (your main one, not a temporary worktree). The beat reads that
-  checkout's `airlie.yaml`, `airlie.local.yaml` (`story.repos_root`, if your clones are not in `~/git`) and `.env`
-  (or `~/.config/airlie/.env`). Each issue it takes is built in the repository its `repo:` label names.
-- **It never starts the engines:** run `task restart` first, or the beat logs `engine down`.
-- **It waits for GitHub:** before it takes an issue, the beat checks that GitHub answers: as the bot, the app asks
-  GitHub who it is (`GET /app`), which also needs its key (`story.github_app.key_file`) to be there and to be the
-  app's; as you, one request with no credential to GitHub's API (`GET /rate_limit`, which costs no quota). When
-  GitHub does not answer, or answers with an error, the beat logs `github down: <why>` and takes nothing, so an
-  outage or a missing key leaves the queue in *To Do* instead of moving each issue to *Blocked*. The next beat
-  asks again.
-- **It runs only while you are logged in.** launchd skips a beat while the Mac sleeps and while the previous beat is
-  still running, and a beat that takes an issue runs the whole story. Installing again, or uninstalling, while a
-  story is being built stops it (the job gets a SIGTERM): the issue goes back to *To Do*, and the next beat, or
-  `task story -- AIR-7`, resumes it.
+Work advances on events while `task serve` is up, through the run dispatcher (`serve/dispatcher.py`): moving a card
+to *Approved* queues it, a finished run releases its slot, and a chat turn releasing its lease pumps the queue
+again. A card with no `workflow:<name>` label goes to *Blocked* with the comment `missing workflow`; one that runs
+goes to *Doing*, then to *Review* on success or *Blocked* with the reason on failure. At most
+`runs.max_concurrent` runs go at once (default 2), and extra Approved cards wait in that order. What the old beat
+used to do on a timer — plan an approved epic, promote a story whose dependency reached review, retry a transient
+block — now needs a person: a move on the board, or the command named for it (*Epics*, *Initiatives*).
 
-Each beat appends one line to the log: a timestamp, then one of
-
-| the line says | meaning |
-| --- | --- |
-| `idle: no issue matches the intake query` | nothing in *To Do* (or nothing `story.jira.jql` returns) |
-| `busy: the build lane is in use` / `busy: the planning lane is in use` | another `task story`, tick or `task serve` job holds that lane's lock; the other lane went on |
-| `paused` | `task line:pause` is on: the gates and the bookkeeping ran, no job started |
-| `engine mismatch: ...` | the running engine does not carry the story profile's flags; the line names the restart |
-| `started build story AIR-7` | a `task serve` beat handed the job to its jobs registry and returned (`/v1/airlie/jobs`) |
-| `engine down: start it with ...` | the engines are not up |
-| `github down: <why>` | GitHub did not answer, or answered with an error (as the bot: the app's key is missing or not the app's, say); no issue was taken |
-| `no board configured (...)` | no Jira site and project in the environment, this checkout's `.env`, `~/.config/airlie/.env` or `story.jira` |
-| `AIR-7 <title>: planned` | the planning lane finished a story's layers and agreement (a one-shot beat then builds it at once) |
-| `AIR-7 <title>: review` | the story finished: PRs open, the issue in *In Review* |
-| `AIR-7 <title>: blocked (<reason>)` | the story stopped; see *When a story stops* |
-| `AIR-7 <title>: cannot start (...)` | the story could not be placed (its label or checkout) or opened; set aside (below) |
-| `AIR-7 <title>: already in review (nothing to do) ...` | a finished story's issue was in *To Do*; moved on (below) |
-
-A beat that fails instead of finishing writes its message with no timestamp: the error itself (a role that is not a
-specialist, Jira refusing the credentials or not answering; `task story:check` names what is missing), or
-`stopped by SIGTERM: ...` when launchd stopped it.
-
-An issue that a beat leaves in *To Do* is taken again by every later beat, and nothing behind it would ever be built.
-So the tick moves two kinds of issue out of *To Do*:
+Nothing sets an issue aside on a schedule either. These are what airlie does when it is asked to start a story and
+cannot (see *What stops a story before it starts*):
 
 - **A story it cannot place or open:** until it has published, the issue's label or the checkout it names cannot
   be used (*What stops a story before it starts*), or the remote no longer names the GitHub repository the story
@@ -987,7 +943,7 @@ What changes:
   anything but that repository's `https://github.com/` URL, before a token is minted (as you, the pin and the
   check are the same, and any of GitHub's forms of the URL passes: *What stops a merge*). Until the story has
   published, a later run that finds the remote naming another repository, or none, cannot open the story, and
-  `task line:tick` sets the issue aside (*Blocked*, with the reason).
+  the issue is set aside (*Blocked*, with the reason).
 - **Protect the trunk:** a ruleset on `main` that only you may update keeps the bot, and anything that gets one of
   its tokens, from merging. A private repository on GitHub Free cannot have one: there the bot could merge, and the
   only guard is that airlie has no code that merges.
@@ -1042,7 +998,7 @@ What planted repository configuration can still do during a publish step:
   the same checkout, is refused at the next step when it leads anywhere but the story's repository on github.com:
   neither the story's push nor a later story's trunk fetch (and with it that story's base commit and test gate)
   goes to another repository with your credentials. A rewritten `remote.<name>.url` also keeps the next run from
-  opening the story until it has published (`task line:tick` sets the issue aside), and one on this machine is
+  opening the story until it has published (the issue is set aside, as above), and one on this machine is
   refused by the transports, so no command it names runs. What is left: where the remote of a written request
   that names no github.com repository points is the repository's to say, within those transports; and settings
   for your remote's exact URL (`http.<url>.sslVerify`, `http.<url>.curloptResolve`) outrank the general ones
@@ -1092,12 +1048,11 @@ can refuse a bot but not you: publish as a bot (above), and it keeps everything 
 
 airlie has a board of its own: initiative → epic → story → subtask, in `observability.state_dir/board.sqlite`,
 served by `task serve` under `/v1/board` (behind the same API key) and shown by the web app. It is the default
-(`story.board: local`): `task story -- AIR-7` builds the story `AIR-7`, and `task story:tick` picks the oldest
-*approved* story (never an epic or an initiative): a story sits in `todo` until you drag it to *Approved* on the
-board (or move it there from its panel), and only then does the pipeline start it. A cancelled story goes back to
-`todo` and waits for approval again. `task story -- AIR-7` builds a story whatever its status. Moves and notes go to the item: `intake`=`todo`,
-`building`=`doing`, `review`, `blocked`; airlie's notes are comments by `airlie`. `task story:check` says which
-board is in use on its first line.
+(`story.board: local`): a story sits in `todo` until you drag it to *Approved* on the
+board (or move it there from its panel), and only then does the dispatcher start it. A cancelled story goes back to
+`todo` and waits for approval again. To start one by hand instead, run `task run -- story --repo PATH`.
+Moves and notes go to the item: `intake`=`todo`,
+`building`=`doing`, `review`, `blocked`; airlie's notes are comments by `airlie`.
 
 - **Keys** are `<board.prefix>-<n>` (`AIR` by default), so they name story directories as Jira keys do, and a
   `repo:<owner>/<name>` label on the story names its repository as it does in Jira. An epic needs no
@@ -1178,11 +1133,13 @@ story that has published). A replay that conflicts or fails the gate blocks the 
 A dependency that has not reached review is a wait, not a stop: `task story -- KEY` on such a story says so and leaves
 it in *To Do*.
 
-**The tick** (`task line:tick`, above), in order: on every beat, each planned epic's status follows its stories (*doing* once
-one is picked, *review* when every story is in review or done, *done* when every story is done, back to *doing* when
-a re-plan adds work); waiting stories whose dependencies are in review (or done) are promoted; a story the line
-blocked is resumed once (below). Then the beat's one piece of work: plan the top approved epic, else re-plan an epic
-(below), else build the top approved story. The log line names which. **An epic holds its stories:** while a person
+**The order.** These used to happen on a scheduled beat, in a fixed order: each planned epic's status following its
+stories (*doing* once one is picked, *review* when every story is in review or done, *done* when every story is
+done, back to *doing* when a re-plan adds work); waiting stories whose dependencies are in review (or done) being
+promoted; a story the line blocked being resumed once (below); then one piece of work — plan the top approved epic,
+else re-plan an epic (below), else build the top approved story. Nothing runs that order on a schedule any more, so
+each step needs a person now: move the card, or run the command named for it (`task epic:replan` for a re-plan,
+which is the only one of these with a command of its own). **An epic holds its stories:** while a person
 has the epic in *todo* or *blocked* (or it is *review* or *done*), none of the stories the line made for it is
 promoted, resumed or picked; setting it *approved* again lets them go.
 
@@ -1243,10 +1200,11 @@ assumptions and goes on.
 **Your answer runs the next turn at once**: the app, the chief's `airlie_answer` and `task initiative:turn -- AIR-40`
 post the comment and call `POST /v1/airlie/initiatives/{key}/turn`, a job (`initiative-<key>`) that takes the
 planning lane's lock. While another planning job holds it the route answers **409** `{"error": "busy: the planning
-lane is in use; the tick picks AIR-40 up within 15 minutes"}` (a build in the other lane does not stop it); the comment stays on the card and the **tick** runs that turn on its next beat (in this
+lane is in use"}` (a build in the other lane does not stop it); the comment stays on the card and
+`task initiative:turn` runs the turn when you ask again (in this
 order: an answered question, a comment on an epic, the oldest approved initiative with no record, then the epic and
 story steps). `POST /v1/airlie/initiatives` `{title?, text, repos: [owner/name], budget_hours?}` makes, approves and
-starts a card (`202 {key, job_id}`; a busy line answers `202` with `job_id: null` and `waiting`, and the tick starts it).
+starts a card (`202 {key, job_id}`; a busy line answers `202` with `job_id: null` and `waiting`, and the turn starts it).
 The turn route also takes the key of an epic of the phase: a comment on it, a pick or one revision, now.
 
 **The imagining.** Product leads in rounds (`story.specs.max_rounds`): it asks seats (`story.specs.consultable`:
