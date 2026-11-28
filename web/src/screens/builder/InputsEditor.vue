@@ -116,7 +116,9 @@ function addDraft() {
   if (isFree(d.source)) typed[name] = d.value.trim();
   remember(name, d.source);
   emit("update", [...props.inputs, name]);
-  draft.value = { source: d.source, value: "" };
+  // The row the Add completed is gone: the name is listed now, so another row of the same kind would only be
+  // refused. The draft closes with the name it handed up, and Add input opens the next one.
+  draft.value = null;
   stuck.value = null;
 }
 function cancelDraft() {
@@ -175,7 +177,8 @@ function remove(row: Row) {
 
 /** Whether an added row is still unwritten; a closing parent stays open on it, so a half-made input is never
  * dropped unsaid. The text typed counts as a keystroke in flight (it never reaches the box until Add): Escape or
- * Cancel clears it, Done keeps it for a second look. */
+ * Cancel clears it, Done keeps it for a second look. An Add hands its name up and closes the row — the name is
+ * listed by then, so nothing is left unwritten and a closing Done is not held shut on a row it cannot finish. */
 function held(): boolean {
   return draft.value !== null;
 }

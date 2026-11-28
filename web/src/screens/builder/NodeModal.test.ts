@@ -305,6 +305,32 @@ test("the fields a new Task box opens on: its card, its command field, its rows"
   expect(editor.vm.held()).toBe(false);
 });
 
+test("Done after a row was added closes the modal", async () => {
+  // The walkthrough's last move: add the card as a row, then Done. The editor holds a closing modal while a row is
+  // unwritten, and a draft left standing after its own Add held that Done shut — the box was listed with the name
+  // in it, and the modal would not close.
+  const w = mountModal("fresh");
+  await settle();
+  const editor = w.findComponent(InputsEditor);
+  editor.find("[data-input-add]").trigger("click");
+  await settle();
+  const kinds = editor.find("[data-input-draft-source]").element as HTMLSelectElement;
+  kinds.value = "workflow";
+  await editor.find("[data-input-draft-source]").trigger("change");
+  await settle();
+  const picked = editor.find("[data-input-draft-value]").element as HTMLSelectElement;
+  picked.value = "card";
+  await editor.find("[data-input-draft-value]").trigger("change");
+  await settle();
+  editor.find("[data-input-draft-add]").trigger("click");
+  await settle();
+  expect(lastUpdate(w)!.inputs).toEqual(["card"]);
+  expect(editor.vm.held()).toBe(false);
+  $<HTMLButtonElement>("[data-node-done]")!.click();
+  await settle();
+  expect(w.emitted("update:open")).toEqual([[false]]);
+});
+
 test("a new Task box on a catalog of checks is offered the list, not a bare command field", async () => {
   // The same box with a server that describes checks: the run panel keeps it a run box and holds the picker where
   // its command is chosen, so the panel the e2e sees is one of two looks at the same state. The graph's `fresh`
