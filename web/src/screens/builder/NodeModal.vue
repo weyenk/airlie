@@ -42,8 +42,10 @@ const isMeeting = computed(() => kind.value === "ROUND_ROBIN");
 const isSupervisor = computed(() => kind.value === "SUPERVISOR_WORKERS");
 const isKin = computed(() => kind.value === "K_INDEPENDENT_TEAMS");
 const isBundleBox = computed(() => kind.value === "WORK" && text(spec.value.workflow) !== "");
-// A WORK box is a run box while it runs a command. An empty `prompt: ""` — what trading the run away for a written
-// prompt hands back — counts as no prompt text, and must stay on the prompt side rather than bounce back as a run box.
+/** A WORK box shows its run panel while it runs a command, and while it holds no prompt of either kind at all: the
+ * box the palette adds (`defaults` seeds it with a blank `run`, so a command has somewhere to be written). A box
+ * whose run was traded away is not one of these — the trade hands up `prompt: ""`, and a blank text is a brief not
+ * written yet rather than a command not written yet, so the prompt panel keeps it until one is. */
 const isRunBox = computed(() => kind.value === "WORK" && !isBundleBox.value && (typeof spec.value.run === "string" || (!text(spec.value.prompt) && !text(spec.value.prompt_id) && !("prompt" in spec.value || "prompt_id" in spec.value))));
 const isPromptBox = computed(() => kind.value === "WORK" && !isBundleBox.value && !isRunBox.value);
 const hasTurn = computed(() => typeof spec.value.turn === "string");

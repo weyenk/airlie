@@ -60,6 +60,11 @@ const graph: Graph = fromWorkflow("t", {
     crew: { kind: "SUPERVISOR_WORKERS", role: { supervisor: "chief", worker: "coder" }, prompt: "Split it.", worker: "Do {assignment}.", inputs: ["plan"], outputs: {} },
     amigos: { kind: "ROUND_ROBIN", role: ["product", "architect", "tester"], inputs: ["story", "layers"], outputs: { agreement: "json" } },
     base: { kind: "WORK", run: "", inputs: ["card"], outputs: {} },
+    // what the palette's Task adds: graph.ts `defaults` for WORK — a blank command, no prompt asked for, nothing
+    // it reads yet — plus the card the walkthrough below gives it in the modal itself
+    fresh: { kind: "WORK", run: "", inputs: [], outputs: {} },
+    // a run traded for a written brief: the trade hands up `prompt: ""` and no run, so the box carries neither
+    traded: { kind: "WORK", prompt: "", inputs: ["card"], outputs: {} },
     each: { kind: "WORK", workflow: "layer", inputs: ["layers", "card"], each: "layers", outputs: {} },
   } as Record<string, NodeSpec & { kind: NodeKind }>,
 });
@@ -219,6 +224,117 @@ test("a check's args are fields of their own", async () => {
   arg.dispatchEvent(new Event("change"));
   await settle();
   expect(lastUpdate(w)!.args).toEqual({ stages: ["refine", "plan"] });
+});
+
+test("the fields a new Task box opens on: its card, its command field, its rows", async () => {
+  // The browser's first run of the builder, mirrored as close as jsdom allows: a box as graph.ts `defaults` seeds
+  // it, on a canvas handed `card` and `repo`. The catalog is emptied here because that is what the app's own server
+  // answers with (airlie.workflow.retired `Catalog.describe` is a bare `[]`), which is why the e2e can type a shell
+  // command into `[data-input=run]`; with checks the same panel shows the catalog's picker instead (the test above,
+  // "a check picked from the catalog...", and its pair below for a new box).
+  const empty = { ...CATALOG, checks: [] };
+  const w = mount(NodeModal, { props: { open: true, node: nodeOf("fresh"), graph, catalog: empty, prompts, bundles: ["layer", "fix"] }, attachTo: document.body });
+  mounted.push(w);
+  await settle();
+  expect($("[data-node-kind]")!.textContent).toBe("Task"); // the kind's word for a person; the wire name stays WORK
+  // its own panel is the run's, holding the command's field where the e2e writes `true` — not a prompt text it was
+  // never asked for, and no picker to pick from
+  expect($("[data-form-field=run]")!.textContent).toContain("run (shell command)");
+  expect($("[data-input=run]")!.getAttribute("placeholder")).toBe("true");
+  expect($("[data-catalog-pick]")).toBeNull();
+  expect($("[data-input=prompt]")).toBeNull();
+  // and the run's two ways of being traded away, so a Task can be turned into a brief from its own panel
+  expect($$("[data-prompt-write-here]")).toHaveLength(1);
+  expect($$("[data-prompt-use-file]")).toHaveLength(1);
+  // the command typed here is the box's own, handed up as it is committed
+  const run = $<HTMLInputElement>("[data-input=run]")!;
+  run.value = "true";
+  run.dispatchEvent(new Event("change"));
+  await settle();
+  expect(lastUpdate(w)!.run).toBe("true");
+  // inputs are a row each now — the checkbox list the old fields had is gone — and a new box reads nothing yet
+  const editor = w.findComponent(InputsEditor);
+  expect(editor.findAll("[data-input-row]")).toHaveLength(0);
+  expect($$("[data-input-name]")).toHaveLength(0);
+  expect(editor.text()).toContain("Nothing yet");
+  // so the card reaches the box by a row of its own: the draft opens on the first kind, its second dropdown holds
+  // the canvas's own inputs, and picking the card is what the Add hands up (echoed back as a row, as the graph does)
+  editor.find("[data-input-add]").trigger("click");
+  await settle();
+  const kinds = editor.find("[data-input-draft-source]").element as HTMLSelectElement;
+  expect([...kinds.options].map((o) => o.value)).toEqual(["workflow", "box", "repo", "api", "database", "file", "literal"]);
+  kinds.value = "workflow";
+  await editor.find("[data-input-draft-source]").trigger("change");
+  await settle();
+  const picked = editor.find("[data-input-draft-value]").element as HTMLSelectElement;
+  expect([...picked.options].map((o) => o.value)).toEqual(["", "card", "repo"]);
+  picked.value = "card";
+  await editor.find("[data-input-draft-value]").trigger("change");
+  await settle();
+  editor.find("[data-input-draft-add]").trigger("click");
+  await settle();
+  expect(lastUpdate(w)!.inputs).toEqual(["card"]);
+  await w.setProps({ node: { ...nodeOf("fresh"), spec: lastUpdate(w)! } });
+  await settle();
+  expect(editor.findAll("[data-input-row]").map((r) => r.attributes("data-input-row"))).toEqual(["card"]);
+  // a name the box already reads cannot be taken by the row being typed: Add stays off (that is what says the pick
+  // did not land), and a name the box may still take hands it up — the row list is what the e2e screenshots
+  editor.find("[data-input-add]").trigger("click");
+  await settle();
+  const again = editor.find("[data-input-draft-value]").element as HTMLSelectElement;
+  again.value = "card";
+  await editor.find("[data-input-draft-value]").trigger("change");
+  await settle();
+  expect(editor.find("[data-input-draft-add]").attributes("disabled")).toBeDefined();
+  again.value = "repo";
+  await editor.find("[data-input-draft-value]").trigger("change");
+  await editor.find("[data-input-draft-add]").trigger("click");
+  await settle();
+  expect(lastUpdate(w)!.inputs).toEqual(["card", "repo"]);
+  await w.setProps({ node: { ...nodeOf("fresh"), spec: lastUpdate(w)! } });
+  await settle();
+  expect(editor.findAll("[data-input-row]").map((r) => r.attributes("data-input-row"))).toEqual(["card", "repo"]);
+  expect(editor.find('[data-input-row="repo"] [data-input-value]').element.tagName).toBe("SELECT");
+  // a row being typed holds a closing modal shut (NodeModal `close` asks the editor), so the walkthrough adds its
+  // rows and leaves the editor with nothing held before Done
+  editor.find("[data-input-add]").trigger("click");
+  await settle();
+  expect(editor.vm.held()).toBe(true);
+  editor.find("[data-input-draft-cancel]").trigger("click");
+  await settle();
+  expect(editor.vm.held()).toBe(false);
+});
+
+test("a new Task box on a catalog of checks is offered the list, not a bare command field", async () => {
+  // The same box with a server that describes checks: the run panel keeps it a run box and holds the picker where
+  // its command is chosen, so the panel the e2e sees is one of two looks at the same state. The graph's `fresh`
+  // box is mounted as it is seeded (reading nothing), so this reads the rows other boxes list rather than its own.
+  mountModal("fresh");
+  await settle();
+  expect($("[data-form-field=run]")!.textContent).toContain("run (a check from the catalog)");
+  expect($("[data-catalog-pick]")).not.toBeNull();
+  expect($("[data-input=run]")).toBeNull(); // the command freeform still, once typed by hand — see the check-pick test
+  expect($("[data-input=prompt]")).toBeNull();
+  expect($$("[data-prompt-write-here]")).toHaveLength(1);
+});
+
+test("a run traded for a prompt leaves the run panel, empty text and all", async () => {
+  // `traded` is the box as the graph holds it after that trade: no command, and a text nobody wrote yet. Its panel
+  // is the prompt's; the run panel and the buttons that trade the run away are gone with the run, and the one
+  // "Use a prompt file…" that is left belongs to the prompt panel.
+  const w = mountModal("traded");
+  await settle();
+  expect($("[data-form-field=run]")).toBeNull();
+  expect($("[data-prompt-write-here]")).toBeNull();
+  expect($$("[data-prompt-use-file]")).toHaveLength(1);
+  const area = $<HTMLTextAreaElement>("[data-input=prompt]")!;
+  expect(area.value).toBe("");
+  // a brief of its own takes the box off the run for good, and the text area keeps the chips the card is one of
+  typeInto("[data-input=prompt]", "Survey it.");
+  area.dispatchEvent(new Event("change"));
+  await settle();
+  expect(lastUpdate(w)!.prompt).toBe("Survey it.");
+  expect(w.findComponent(InputsEditor).findAll("[data-input-row]").map((r) => r.attributes("data-input-row"))).toEqual(["card"]);
 });
 
 test("a team has a supervisor and a worker role, and its worker text offers {assignment}", async () => {
