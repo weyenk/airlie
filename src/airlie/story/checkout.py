@@ -58,7 +58,7 @@ def repo_label(labels: Iterable[str]) -> str:
     return named
 
 
-def held_label(labels: Iterable[str], pinned: str | None, state: Path) -> str:
+def held_label(labels: Iterable[str], pinned: str | None, state: Path) -> str:  # skylos: ignore[SKY-U001]
     """repo_label, for an issue whose story was started for `pinned` ("owner/name"; None when no story was,
     or none is on record) and keeps its state in `state`: a label that no longer names that repository (in any
     case), or no longer one, is a RepositoryError that says from what to what."""

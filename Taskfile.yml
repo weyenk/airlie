@@ -532,6 +532,20 @@ tasks:
     cmds:
       - '{{.RUN}} mypy'
 
+  lint:dead:
+    desc: "Dead code, two scanners (skylos for symbols, scripts/dead_scan.py for orphan modules); advisory until the retirement cluster is deleted, ~1m30s"
+    cmds:
+      - cmd: |
+          if ! command -v skylos >/dev/null 2>&1; then
+            echo "lint:dead: skylos not installed — run 'uv tool install skylos'; the check is advisory, so continuing" >&2
+            exit 0
+          fi
+      # Scope must be `.`: a subdirectory reports names used only by files outside that path as dead.
+      # --strict is what gates (exit 2 on any finding) — --gate exits 0 even with findings. `select`
+      # works only as a flag; under [tool.skylos] in skylos.toml it is silently ignored.
+      - skylos . --config-file skylos.toml --no-upload --select SKY-U001,SKY-U002,SKY-U003,SKY-U004,SKY-U005 --strict
+      - '{{.RUN}} python scripts/dead_scan.py'
+
   static:
     desc: "Stage 1 of the pipeline and the pre-push gate: lint + typecheck, nothing executed"
     cmds:

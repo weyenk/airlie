@@ -34,7 +34,7 @@ def _saved(cfg: Any, key: str) -> dict[str, Any] | None:
     return None
 
 
-def _saved_initiative(cfg: Any, key: str) -> dict[str, Any] | None:
+def _saved_initiative(cfg: Any, key: str) -> dict[str, Any] | None:  # noqa: E501  # skylos: ignore[SKY-U001]
     return None
 
 
@@ -114,7 +114,7 @@ def written_repo(cfg: Any, repo: Any) -> Any:
     return repo or getattr(getattr(cfg, "story", None), "repo", None)
 
 
-def describe_board(cfg: Any) -> str:
+def describe_board(cfg: Any) -> str:  # noqa: E501  # skylos: ignore[SKY-U001]
     return f"board: {getattr(getattr(cfg, 'story', None), 'board', 'local')} (run system retired)"
 
 
@@ -136,15 +136,15 @@ async def card_for(cfg: Any, ref: Any, text: Any) -> Any:
     raise StoryError(RETIRED)
 
 
-async def body_one(cfg: Any, *, board: Any, card: Any, nn: str, repo: Any = None) -> str:
+async def body_one(cfg: Any, *, board: Any, card: Any, nn: str, repo: Any = None) -> str:  # noqa: E501  # skylos: ignore[SKY-U001]
     raise StoryError(RETIRED)
 
 
-async def describe_one(cfg: Any, *, board: Any, card: Any, repo: Any = None) -> Any:
+async def describe_one(cfg: Any, *, board: Any, card: Any, repo: Any = None) -> Any:  # noqa: E501  # skylos: ignore[SKY-U001]
     raise StoryError(RETIRED)
 
 
-async def restack_one(cfg: Any, *, board: Any, card: Any, repo: Any = None) -> str:
+async def restack_one(cfg: Any, *, board: Any, card: Any, repo: Any = None) -> str:  # noqa: E501  # skylos: ignore[SKY-U001]
     raise StoryError(RETIRED)
 
 
