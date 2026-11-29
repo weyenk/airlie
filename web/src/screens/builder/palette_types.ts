@@ -1,5 +1,5 @@
 // Palette tiles vs every kind the backend accepts (the four kinds on the four-node-kind model).
-import { NODE_KINDS, type NodeKind } from "./graph";
+import { type NodeKind } from "./graph";
 
 /** Kinds shown on the builder palette. */
 export const PALETTE_TYPES = ["WORK", "ROUND_ROBIN", "SUPERVISOR_WORKERS", "K_INDEPENDENT_TEAMS"] as const satisfies readonly NodeKind[];
@@ -18,6 +18,3 @@ export const paletteLabel = (type: (typeof PALETTE_TYPES)[number]): string => LA
  * paint (an old type a file still loads). The wire name stays what the YAML and the engine say. */
 export const kindLabel = (kind: string): string =>
   (LABELS as Record<string, string | undefined>)[kind] ?? kind;
-
-/** All kinds the backend accepts. */
-export const ALL_KINDS = NODE_KINDS;

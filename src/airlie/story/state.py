@@ -293,20 +293,3 @@ def lock_held(stories_dir: Path, lane: Lane) -> bool:
     takes it with `lane_lock` and may still lose it."""
     with lane_lock(stories_dir, lane) as held:
         return not held
-
-
-@contextmanager
-def lane_record(state_dir: Path, lane: Lane, key: str, what: str, now: float) -> Iterator[None]:
-    """`line/lanes/<lane>.json` in the state directory names what the lane is doing (and since when, `now`)
-    for as long as its job runs. Only the holder of the lane's lock writes it (the line's jobs, and
-    `task story`'s run_one), so a job that found the lane held leaves the holder's record alone; the line's
-    row and a restart's running check believe it only while the lock is held."""
-    path = state_dir / "line" / "lanes" / f"{lane}.json"
-    with suppress(OSError):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"key": key, "what": what, "started": now, "pid": os.getpid()}))
-    try:
-        yield
-    finally:
-        with suppress(OSError):
-            path.unlink(missing_ok=True)

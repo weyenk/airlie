@@ -1159,39 +1159,6 @@ def unbuildable(agreement: Agreement) -> list[Finding]:
     ]
 
 
-def _pipe(text: str) -> str:
-    """`text` as a Markdown table cell: each pipe escaped."""
-    return text.replace("|", "\\|")
-
-
-def agreement_note(agreement: Agreement) -> str:
-    """The agreement for a person, as the card's comment: the criteria, the layers bottom first with their
-    files and interfaces, and the proof as a table."""
-    lines = [
-        f"agreement of product and the architect ({agreement.turns} turns)",
-        "criteria:",
-        *(f"- {c.line()}" for c in agreement.story.acceptance),
-        "layers, bottom first:",
-    ]
-    for n, x in enumerate(agreement.layers, 1):
-        owns = ", ".join(x.acceptance) or "enabling: no criterion"
-        files = ", ".join(f"{f.path} (new)" if f.new else f.path for f in x.files) or x.scope
-        lines.append(f"{n}. {x.title} ({owns}): {files}")
-        lines += [f"   interface: {i}" for i in x.interfaces]
-    lines += [
-        "proof:",
-        "| criterion | layer | level | test | asserts |",
-        "| --- | --- | --- | --- | --- |",
-        *(
-            f"| {t.criterion or '-'} | {t.layer} | {t.level} | {t.id} | {_pipe(t.asserts)} |"
-            for t in agreement.proof
-        ),
-    ]
-    if agreement.decided_by_owner:
-        lines.append("decided by their owner at the turn cap: " + ", ".join(agreement.decided_by_owner))
-    return "\n".join(lines)
-
-
 def criteria_note(original: Story, agreement: Agreement) -> str | None:
     """Which criteria the meeting reworded, added or dropped, as the card's comment; None when it changed
     none."""

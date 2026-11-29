@@ -31,7 +31,7 @@ from airlie.story.local_board import LocalBoard
 from airlie.story.model import PLANNED, StoryRunning, StorySetupError
 from airlie.story.publish import Publisher, PublishError
 from airlie.story.restack import RestackError
-from airlie.story.state import STAGES, Lane, StoryState, lane_lock, lock_held
+from airlie.story.state import STAGES, StoryState, lane_lock
 from airlie.teams.worktree import delete_branch, move_branches, remove_worktree, rev_parse
 
 FRESH = "refine"
@@ -83,21 +83,14 @@ class Restarted:
         return asdict(self)
 
 
-def _running_now(key: str, stories_dir: Path, running: Callable[[str], bool] | None) -> str | None:
-    """Why the story of `key` is running now, or None: its serve job runs (`running`, by job id), or a lane
-    of the line holds its lock and names it (`line/lanes/<lane>.json`, believed only while the lock is held,
-    as the line's row believes it)."""
+def _running_now(key: str, running: Callable[[str], bool] | None) -> str | None:
+    """Why the story of `key` is running now, or None: its serve job runs (`running`, by job id).
+
+    A lane of the line used to be a second answer — `line/lanes/<lane>.json` naming the story, believed only
+    while the lane's lock was held. The beat that wrote that record is retired, so the file was only ever a
+    leftover here, and a leftover could refuse a restart that was safe."""
     if running is not None and running(f"story-{key}"):
         return f"its job story-{key} is running"
-    lanes: tuple[Lane, ...] = ("build", "plan")
-    for lane in lanes:
-        record = stories_dir.parent / "line" / "lanes" / f"{lane}.json"
-        try:
-            named = json.loads(record.read_text()).get("key")
-        except (OSError, ValueError, AttributeError):
-            continue
-        if named == key and lock_held(stories_dir, lane):
-            return f"the {lane} lane is running it"
     return None
 
 
@@ -451,7 +444,7 @@ async def restart(
     path = stories_dir / key
     saved = _saved(path)
     layer = _checked(key, point, saved)
-    why = _running_now(key, stories_dir, running)
+    why = _running_now(key, running)
     if why is not None:
         raise StoryRunning(f"story {key} is running now ({why}): start it over once it has stopped")
     if saved is None and not path.exists():

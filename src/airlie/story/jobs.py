@@ -12,8 +12,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
-from airlie.story.board import NullBoard
-from airlie.story.costs import StoryCosts
 from airlie.story.model import StoryBusy as StoryBusy
 from airlie.story.model import StoryError
 from airlie.story.restart import FRESH
@@ -77,17 +75,6 @@ def publish_workflow(*args: Any, **kwargs: Any) -> NoReturn:
     raise StoryError(RETIRED)
 
 
-def make_costs(cfg: Any) -> StoryCosts:
-    """The costs ledger for a story: its state dir, and the story.specs pricing fallbacks."""
-    specs = cfg.story.specs
-    return StoryCosts(
-        cfg.observability.state_dir,
-        min_samples=specs.min_samples,
-        default_hours=specs.default_hours,
-        size_scale=specs.size_scale,
-    )
-
-
 class NothingToPublish(StoryError):
     """A publish with nothing to publish: the builder refuses with this."""
 
@@ -99,11 +86,6 @@ def stories_dir(cfg: Any) -> Path:
 def story_problems(cfg: Any) -> list[str]:
     """No problems: the studio-topology/role checks the pipeline ran are a run concern, retired."""
     return []
-
-
-def make_board(cfg: Any) -> Any:
-    """A NullBoard: local/Jira boards the ticker refreshed are a run concern, retired (rebuild follows)."""
-    return NullBoard(stories_dir(cfg))
 
 
 # ---- the CLI's story-run helpers, retired: same names so `factory.X` resolves, all raise ----

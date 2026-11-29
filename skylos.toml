@@ -9,6 +9,9 @@
 #   2. Skylos' unused-files category does not work for Python at all: at root scope it reports 1
 #      finding, a vendored .ts example, and NOT story/layer_build.py or story/line.py, which have
 #      zero importers. Orphan *modules* come from scripts/dead_scan.py; Skylos covers symbols only.
+#      That scanner was fixed on 2026-11-29: it had no orphan pass and exited 0 with findings, so all
+#      four zero-indegree files it should have named (story/asking.py, satisfied_check.py,
+#      testing_conventions.py, tests/support/layer_golden.py) went unreported until someone grepped.
 #
 # SCOPE CHOICE. Scanning `.` (project mode) follows the TypeScript entry graph and silently drops
 # class methods; scanning bare `src` reports names that only files *outside* the scan path use as
@@ -28,11 +31,15 @@
 # vendor/ is already a default exclude (see `skylos . --list-default-excludes`: 21 folders).
 # .github/skills is a byte-for-byte copy of the vendored superpowers tree, checked by
 # `task superpowers:verify`, so it is not ours to lint.
-#
+# .qwen is agent scratch (settings, plus throwaway scripts under .qwen/tmp), ignored in .gitignore and
+# already ruff-excluded. Without this it gets scanned: a scratch def left in the tree fails
+# `task lint:dead` over code nobody wrote on purpose, and a scratch file with a syntax error makes
+# coverage INCOMPLETE.
+exclude = [".github/skills", ".qwen"]
+
 # Do NOT add "docs" here: excluding it changes which symbols the resolver surfaces. With docs
 # excluded, workflow/retired.py:11 TeamRole is reported dead; without it, it is not. Narrow keeps
 # the output honest, and docs/ carries no code worth scanning.
-exclude = [".github/skills"]
 
 # Dead code only: SKY-U001 function/method, U002 import, U003 variable, U004 class, U005 parameter.
 # Every one of these was verified against `git grep -nw` on this repo before being selected.

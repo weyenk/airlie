@@ -80,14 +80,3 @@ def _no_real_state_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         return data
 
     monkeypatch.setattr(load, "_read_yaml_with_includes", own_state)
-
-
-@pytest.fixture(autouse=True)
-def _no_mutation_harvest(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A serve tick runs a beat, and every beat's bookkeeping asks GitHub for the newest nightly mutation run
-    (airlie.story.mutation_cards): no functional test may reach GitHub, or put its answer in a beat's line."""
-
-    async def nothing(*args: object, **kwargs: object) -> list[str]:
-        return []
-
-    monkeypatch.setattr("airlie.story.mutation_cards.harvest", nothing)

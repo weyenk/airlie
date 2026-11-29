@@ -73,20 +73,6 @@ def harvest_files(worktree: Path, since: str) -> tuple[dict[str, str], list[str]
     return tests, deleted
 
 
-def place_tests(worktree: Path, tests: Mapping[str, str]) -> list[str]:
-    """Write `tests` (path -> whole text) into `worktree` and return their paths, sorted: the last try's test
-    files, put back for the next try to edit (the tool-written packages design, 2026-11-06). A path that is
-    absolute or leaves the worktree is a ValueError."""
-    root = worktree.resolve()
-    for path in sorted(tests):
-        target = (root / path).resolve()
-        if Path(path).is_absolute() or not target.is_relative_to(root):
-            raise ValueError(f"test path {path!r} must be inside the worktree")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(tests[path], encoding="utf-8")
-    return sorted(tests)
-
-
 def place_reply_tests(worktree: Path, text: str) -> list[str]:
     """Write the test blocks of reply `text` into `worktree` and return their paths, sorted: a
     `### test file:` block as the file's whole text, a `### test additions:` block joined to the file as it is

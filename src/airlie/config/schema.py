@@ -1171,54 +1171,14 @@ class BudgetSpec(Strict):
 
 
 class LineSpec(Strict):
-    """The line's scheduler and control surface (planning-line P5, 2026-10-25). The diagnosis half (P5a) reads
-    `home_repo`, `transient_retries` and `mutation_cards`; the scheduler half (P5b) the rest."""
+    """What the line costs per stage. The scheduler and control keys this class used to carry
+    (`tick_s`, `serve_ticks`, `fanout`, `decode_floor_tps`, `consult_context`, `home_repo`,
+    `transient_retries`, `mutation_cards`) went with the beat they configured."""
 
-    home_repo: str | None = Field(
-        default=None,
-        description="owner/name of airlie's own repository, where fix cards are built; None: the remote "
-        "of the checkout the line runs from",
-    )
-    transient_retries: int = Field(
-        default=2,
-        ge=0,
-        description="how often a story blocked by a transient failure is retried per signature",
-    )
-    mutation_cards: bool = Field(
-        default=True,
-        description="the nightly mutation sweep's survivors become fix cards on airlie's own board "
-        "(airlie.story.mutation_cards), one per function, todo until a person approves",
-    )
-    tick_s: int = Field(
-        default=60,
-        ge=5,
-        description="how often `task serve` runs a beat of the line (the launchd agent is the belt, every 15 "
-        "minutes)",
-    )
-    serve_ticks: bool = Field(
-        default=True, description="`task serve` runs the line's beat itself every tick_s seconds"
-    )
-    fanout: int = Field(
-        default=4,
-        ge=1,
-        description="how many short asks (consultations, surveys, reads, renders, the meeting's checks) a "
-        "lane runs at once while the build lane decodes at or above decode_floor_tps",
-    )
-    decode_floor_tps: float = Field(
-        default=12.0,
-        gt=0,
-        description="the build lane's decode rate (tokens a second over its last five steps) under which "
-        "the short asks run one at a time",
-    )
     budgets: dict[str, BudgetSpec] = Field(
         default_factory=dict,
         description="per stage (survey, refine, questions, imagine, amigos, plan, package, layer, review, "
         "publish): the wall-clock and tokens a card's stage is expected to cost (airlie.yaml has them)",
-    )
-    consult_context: int = Field(
-        default=8192,
-        ge=1024,
-        description="the context a short ask is counted at in the doctor's memory projection",
     )
 
     @model_validator(mode="after")
