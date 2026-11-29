@@ -2,7 +2,6 @@ import express from "express";
 import type { HubConfig, Queryable } from "./types.js";
 import {
   HttpError,
-  bearerToken,
   createdByFromRequest,
   requireTenantAuth,
   requireWorkerAuth,

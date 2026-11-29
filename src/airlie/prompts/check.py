@@ -34,7 +34,6 @@ from airlie.skills.library import split_frontmatter
 
 _ANY = "any"
 _GOVERNS = "governs."
-_KINDS: tuple[Kind, ...] = ("rule", "steering")
 
 
 @dataclass(frozen=True)

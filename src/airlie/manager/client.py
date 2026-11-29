@@ -28,8 +28,6 @@ from airlie.serve.bridge.clock import Clock
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SERVE_URL = "http://127.0.0.1:8090"
-
 
 class Holder(Protocol):
     def hold(self, engine: str, owner: str) -> AbstractAsyncContextManager[None]: ...

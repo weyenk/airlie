@@ -58,27 +58,6 @@ def repo_label(labels: Iterable[str]) -> str:
     return named
 
 
-def held_label(labels: Iterable[str], pinned: str | None, state: Path) -> str:  # skylos: ignore[SKY-U001]
-    """repo_label, for an issue whose story was started for `pinned` ("owner/name"; None when no story was,
-    or none is on record) and keeps its state in `state`: a label that no longer names that repository (in any
-    case), or no longer one, is a RepositoryError that says from what to what."""
-    labels = list(labels)
-    try:
-        label = repo_label(labels)
-    except RepositoryError:
-        if pinned is None:
-            raise
-        now = ", ".join(map(_quoted, repo_labels(labels))) or "none"
-    else:
-        if pinned is None or label.lower() == pinned.lower():
-            return label
-        now = f"repo:{label}"
-    raise RepositoryError(  # outside the handler: nothing is chained
-        f"the issue's repo: label changed after its story started, from repo:{pinned} to {now}: put "
-        f"repo:{pinned} back, or delete {state} to start the story over"
-    )
-
-
 def _unreadable(path: Path, github_repo: str, e: OSError) -> RepositoryError:
     """The checkout at `path` cannot be read (`e`: EACCES, say): a person must look, as at any other checkout
     that is not the repository's."""

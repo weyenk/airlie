@@ -52,10 +52,6 @@ def update_store_path(state_dir: Path) -> Path:
     return state_dir.expanduser() / "update.sqlite"
 
 
-class UpdateStoreError(RuntimeError):
-    """The ledger could not be opened, or a stored row could not be read back."""
-
-
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS check_result (
     id INTEGER PRIMARY KEY,

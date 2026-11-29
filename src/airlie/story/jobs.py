@@ -12,7 +12,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
-from airlie.story.board import NullBoard
 from airlie.story.costs import StoryCosts
 from airlie.story.model import StoryBusy as StoryBusy
 from airlie.story.model import StoryError
@@ -99,11 +98,6 @@ def stories_dir(cfg: Any) -> Path:
 def story_problems(cfg: Any) -> list[str]:
     """No problems: the studio-topology/role checks the pipeline ran are a run concern, retired."""
     return []
-
-
-def make_board(cfg: Any) -> Any:
-    """A NullBoard: local/Jira boards the ticker refreshed are a run concern, retired (rebuild follows)."""
-    return NullBoard(stories_dir(cfg))
 
 
 # ---- the CLI's story-run helpers, retired: same names so `factory.X` resolves, all raise ----
