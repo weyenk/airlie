@@ -30,10 +30,13 @@ the coder's account and the gate's tail, and is built again from a new package, 
 Mutation testing is not a stage here: the repository's CI runs it on each PR (airlie's own: the `mutation` jobs of
 `.github/workflows/pipeline.yml`).
 
-Every return of a package and every re-plan, and every coder that ran out of steps or context, is recorded as a
-*lesson* for the repository (`observability.state_dir/lessons/`, newest first): the architect's next layers brief
-and package briefs carry the recent ones, with the sizing rule (one concept per layer, about three source files and
-one test file, inside the coder's `max_steps` and `max_context`), so it plans layers small enough to finish.
+Nothing records a *lesson* any more. A layer that came back used to be written to
+`observability.state_dir/lessons/`, and the architect's next layers brief and package briefs carried the recent
+ones with the sizing rule (one concept per layer, about three source files and one test file, inside the coder's
+`max_steps` and `max_context`), so it planned layers small enough to finish. The store that persisted them went
+with the story pipeline in the 2026-11-21 engine swap and nothing has written one since, so those briefs carry no
+lessons section; the briefs still take the list, and the hub's `brief-layers-lessons` rule still heads it, for
+whichever run system rebuilds the recording.
 
 An issue is built in the repository its `repo:<owner>/<name>` label names (*Which repository*), and every layer
 must pass the `## Test gate` of that repository's `AGENTS.md` (*The test gate*).
@@ -1078,7 +1081,7 @@ a note on the card, status *blocked*, and it is never planned from prose.
 command that means "plan this epic" and nothing runs on a timer. The architect is asked, on a detached worktree at the trunk of the epic's **first** repository
 with read-only tools, in rounds (`story.plan.round_steps`, `story.plan.max_rounds`). The brief (`plan-brief` in the
 prompt hub) frames the story as the smallest unit that ends in a pull request stack a reviewer can judge alone and
-carries the epic (quoted as data), the repository guide, the recent lessons and the coder's budget a story's layers
+carries the epic (quoted as data), the repository guide and the coder's budget a story's layers
 must fit. The reply is a JSON story plan (`STORY_PLAN_CONTRACT` in `story/epic_plan.py`): a summary, the epic's
 constraints, risks each pinned to a story criterion, and the stories in dependency order, each with its repository, the
 epic criteria it covers, its files (`{path, new}`), the interfaces it consumes and produces, Given/When/Then
@@ -1128,8 +1131,9 @@ to *approved* once, with the label `resumed:1` (`story.resume_attempts`, default
 stop is a model's bad day. When it stops again the architect is asked to **re-plan** the epic, once for that stop
 (`replanned_for:<story key>` on the epic), and on request with `task epic:replan -- KEY [--reason TEXT]`. It is
 given the current plan, where every story stands (not started, started, blocked with its reason and layers built, in
-review, merged), the comments a person left on the epic since the plan, and the repository's lessons, and returns the
-stories **still to be done**. A story that has started, is in review or merged, or stopped with a layer built, is
+review, merged), and the comments a person left on the epic since the plan, and returns the stories **still to be
+done**.
+A story that has started, is in review or merged, or stopped with a layer built, is
 never touched, and the re-plan may not list it again (a new story may depend on it by id). A story not started is
 changed in place (title, description, what it comes after, rank) if the plan lists it with its id, dropped (*done*,
 with a note) if it leaves it out. A story that stopped with **no layer built** is retired: *done*, with a note naming its
