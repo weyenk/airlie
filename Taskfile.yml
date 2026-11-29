@@ -533,17 +533,20 @@ tasks:
       - '{{.RUN}} mypy'
 
   lint:symbols:
-    desc: "skylos' dead-symbol rules only (--strict, so it gates: exit 2 on any finding); 0 findings as of 2026-11-29, and this is the half of `lint:dead` that is in `task static`. ~2m. Exits 0 with a warning when skylos is not installed — it is a uv tool, not a project dependency, and CI never installs one, so this step gates a push from a machine that has it and not the pipeline"
+    desc: "skylos' dead-symbol rules only (--strict, so it gates: exit 2 on any finding); 0 findings as of 2026-11-29, and this is the half of `lint:dead` that is in `task static`. ~2m. Skips with a warning and exits 0 when skylos is absent — it is a uv tool, not a project dependency, and CI never installs one, so this step gates a push from a machine that has it and not the pipeline"
     cmds:
+      # One entry, not two: Taskfile runs each cmds entry as its own step and starts the next whatever
+      # the previous exit code was, so a guard exit 0 above this line skipped nothing — CI printed the
+      # skip, then ran skylos anyway and failed 127. The guard has to be in the same shell as the scan.
+      # Scope must be `.`: a subdirectory reports names used only by files outside that path as dead.
+      # --strict is what gates (exit 2 on any finding) — --gate exits 0 even with findings. `select`
+      # works only as a flag; under [tool.skylos] in skylos.toml it is silently ignored.
       - cmd: |
           if ! command -v skylos >/dev/null 2>&1; then
             echo "lint:symbols: skylos not installed — run 'uv tool install skylos'; skipping" >&2
             exit 0
           fi
-      # Scope must be `.`: a subdirectory reports names used only by files outside that path as dead.
-      # --strict is what gates (exit 2 on any finding) — --gate exits 0 even with findings. `select`
-      # works only as a flag; under [tool.skylos] in skylos.toml it is silently ignored.
-      - skylos . --config-file skylos.toml --no-upload --select SKY-U001,SKY-U002,SKY-U003,SKY-U004,SKY-U005 --strict
+          skylos . --config-file skylos.toml --no-upload --select SKY-U001,SKY-U002,SKY-U003,SKY-U004,SKY-U005 --strict
 
   lint:dead:
     desc: "Dead code, both scanners: skylos' symbols (via `lint:symbols`) then scripts/dead_scan.py's orphan modules and unreferenced defs. Both exit non-zero on findings, and dead_scan's verdicts only surface once skylos is clean, so it runs second. 0 findings on both as of 2026-11-29; only skylos is in `task static` — dead_scan walks the whole import graph and is ~45s more than a push should wait. ~2m30s run, ~3m to fail"
@@ -556,7 +559,7 @@ tasks:
       - '{{.RUN}} python scripts/dead_scan.py'
 
   static:
-    desc: "Stage 1 of the pipeline and the pre-push gate: lint + typecheck + dead symbols, nothing executed — the dead-symbol step is listed but runs only where skylos is installed, and CI's stage never installs it, so CI gates lint and types alone"
+    desc: "Stage 1 of the pipeline and the pre-push gate: lint + typecheck + dead symbols, nothing executed — the dead-symbol step runs where skylos is installed and skips with exit 0 where it is not, which is CI: its stage never installs skylos, so CI gates lint and types alone and the rest gates a push from a machine that has it"
     cmds:
       - task: lint
       - task: typecheck
