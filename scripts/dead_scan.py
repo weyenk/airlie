@@ -1,22 +1,26 @@
-"""Report dead code the symbol scanner cannot see: orphan modules, then unreferenced top-level defs.
+"""Report dead modules and defs the symbol scanner cannot see, graded by how far nothing reaches them.
 
 Two passes, ordered, because the first decides the second. A module nobody imports is the reason its
 defs look fine: every name inside it is used by its own file, so a symbol scan reports nothing while
-the whole file is unreachable. Pass 1 finds those files; pass 2 scans the defs in files that survive it.
+the whole file is unreachable. Pass 1 finds those files; pass 2 scans the defs in files that survived it.
 
 Both passes are conservative — a file or name stays alive if anything suggests a use:
-  - pass 1 reads import statements: absolute and relative ones and importlib.import_module("..."), whose
-    target only exists as a string, parsed in src/ and scripts/, and matched as import-shaped text in
-    tests/, configs, hub/, web/ and ops/. A docstring that merely *discusses* a module is printed beside
-    the verdict as context, not counted as an importer;
-  - pass 2 keeps a def alive for any mention outside its own file — a Name, attribute, keyword, or a
-    word inside a string, which is what keeps FastAPI/Typer/MCP dispatch and shell strings honest —
-    plus any non-definition use inside its own file, any decorator, and any mention under tests/,
-    scripts/, config/, hub/, web/, ops/, or in Taskfile.yml.
+  - pass 1 reads import statements: absolute and relative ones, and importlib.import_module("..."), whose
+    target only exists as a string. `src/` + `scripts/` and `tests/` are parsed as AST; configs and
+    hub/web/ops are matched as import-shaped text. A docstring that merely *discusses* a module is printed
+    beside the verdict as context, never counted as an importer;
+  - pass 2 keeps a def alive for any mention outside its own file — a Name, attribute, keyword, or a word
+    inside a string, which is what keeps FastAPI/Typer/MCP dispatch and shell strings honest — plus any
+    non-definition use inside its own file, any decorator, and any mention under tests/, scripts/,
+    config/, hub/, web/, ops/, or in Taskfile.yml.
 
-A module reachable only through its own test is an orphan by anything but the import graph — that is what
-test-only imports mean here. They keep a file alive deliberately: the scan reports what a reader can wire
-up, not what a suite still tolerates.
+Pass 1 grades its verdict rather than collapsing it. A module only its own test imports gets its own list,
+with the tests named: a suite exercising a file is real, and it is not the same claim as "the app can reach
+it". Five files are in that state today, and both collapse rules are wrong often enough to need the
+distinction on screen — "a test counts" hides a feature that was never wired up, "a test does not count"
+deletes code a green suite still covers. `tests/unit/data/**` is excluded from every pool: those recorded
+story states hold briefs that quote whole source files, so they import and mention everything while
+proving nothing.
 
 Exit code is 0 with no findings and 1 with any, from either pass. `task lint:dead` runs this plain, so
 the non-zero exit fails the task the same way skylos' `--strict` does. 2 means the script's own self-check
@@ -37,11 +41,13 @@ DISPATCH_HINT = re.compile(
     r"\b(fastapi|typer|mcp|\broutes?\b|endpoints?\b|cli\b|webhook|middleware|tool\b)\b", re.I
 )
 
-# A module can only be reached through an import in one of these. The prose pool is what a careless grep
-# would have called an importer, and is printed as context rather than counted as one.
+# Prose importer pools, matched as import-shaped text. `tests/` and `scripts/` are deliberately absent:
+# they are parsed as AST instead, because a fixture that quotes a whole story brief contains lines like
+# `from airlie.story.address import parse_address` inside a string, and a regex would credit that fixture
+# with importing the module. (Tests read tests/unit/data/**/state.json into strings, and those briefs name
+# and import modules they were only ever *describing*.) Configs and hub/web have no such quoting, so text is
+# honest there.
 _CODE_PATTERNS = (
-    "tests/**/*.py",
-    "scripts/**/*.py",
     "config/**/*.yaml",
     "hub/**/*.ts",
     "web/src/**/*.ts",
@@ -52,6 +58,10 @@ _PROSE_SUFFIXES = {".py", ".md", ".yaml", ".yml", ".ts", ".vue", ".toml", ".sh",
 
 # How many mentioning files to print per orphan — enough to show *why* a grep lies, not a dump.
 _MAX_MENTIONS = 6
+
+# Directories whose files quote whole briefs and task transcripts, so they name every module in the tree
+# without importing any of it. They are context-free noise in the "also names it" list.
+_SKIP_MENTION_PARTS = frozenset({".superpowers", "vendor", "node_modules", "data"})
 
 
 # Which attribute carries a referenced name for each node kind. getattr is safe here only because each
@@ -164,8 +174,8 @@ def reaches(spelled: set[str], target: Path) -> bool:
     return any(name == dotted or name.startswith(f"{dotted}.") for name in spelled)
 
 
-# `from`/`import` lines and dynamic-import strings in the pools outside src/ (tests, scripts copies of the
-# same rule; scanning the text instead of parsing it again keeps an import inside a fixture string alive).
+# `from`/`import` lines and dynamic-import strings in the prose pools (configs, hub, web, ops, Taskfile).
+# Only honest where nothing quotes source code: tests and scripts are parsed instead, see _CODE_PATTERNS.
 _OUTSIDE_IMPORT = re.compile(r"(?:from|import)\s+([\w.]+)|import_module\(\s*[\"']([\w.]+)")
 
 
@@ -175,7 +185,9 @@ def text_import_spellings(text: str) -> set[str]:
 
 def mentioning_files(target: Path) -> list[str]:
     """Files that name this module's bare or dotted path anywhere, including prose. Context only: a
-    docstring that discusses a module is not an importer, which is the mistake pass 1 exists to catch."""
+    docstring that discusses a module is not an importer, which is the mistake pass 1 exists to catch.
+    Excludes the SDD working directory and test fixture state, which quote whole briefs and would otherwise
+    bury the real mentions."""
     patterns = (rf"\b{re.escape(target.stem)}\b", rf"\b{re.escape('.'.join(target.with_suffix('').parts))}\b")
     hit = []
     for other in Path(".").rglob("*"):
@@ -183,56 +195,83 @@ def mentioning_files(target: Path) -> list[str]:
             continue
         if other.suffix not in _PROSE_SUFFIXES:
             continue
+        if _SKIP_MENTION_PARTS & set(other.parts):
+            continue
         if any(re.search(pat, other.read_text(encoding="utf-8", errors="replace")) for pat in patterns):
             hit.append(other.as_posix())
     return sorted(hit)[:_MAX_MENTIONS]
 
 
+def _parsed(path: Path) -> ast.AST | None:
+    """Parse a pool file, skipping one that does not parse. A scratch or generated file with a syntax
+    error is not evidence about anyone's imports, and must not stop the scan."""
+    try:
+        return ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except SyntaxError:
+        return None
+
+
 trees = {p: ast.parse(p.read_text(encoding="utf-8")) for p in SOURCES}
 texts = {p: p.read_text(encoding="utf-8") for p in SOURCES}
 
-# Reference pool outside src: tests, tasks, hub, web, configs.
-outside = "\n".join(
+# Prose pool: configs, hub, web, ops, Taskfile. Matched as import-shaped text.
+_prod_pool = "\n".join(
     texts.get(p) or p.read_text(encoding="utf-8", errors="replace")
     for pat in _CODE_PATTERNS
     for p in Path(".").glob(pat)
     if p.is_file()
 ) + Path("Taskfile.yml").read_text(encoding="utf-8")
+_prod_spellings = text_import_spellings(_prod_pool)
 
-spellings = {p: import_spellings(p, t) for p, t in trees.items()}
-
-# scripts/ is an importer pool too (scripts/gate_decisions.py imports airlie.bench.route_eval), parsed rather
-# than grepped, and read straight from disk — skylos.toml excludes .qwen from its own scan, but a scratch
-# file here must not be able to vouch for a module either.
-_script_trees: dict[Path, ast.AST] = {}
+# Parsed importer pools, graded: src + scripts is the product, tests is only a suite.
+_product_files: dict[Path, ast.AST] = dict(trees)
 for _p in Path("scripts").rglob("*.py"):
-    try:
-        _script_trees[_p] = ast.parse(_p.read_text(encoding="utf-8"))
-    except SyntaxError:
+    if (_tree := _parsed(_p)) is not None:
+        _product_files[_p] = _tree
+product_spellings = {p: import_spellings(p, t) for p, t in _product_files.items()}
+
+test_files: dict[Path, ast.AST] = {}
+for _p in Path("tests").rglob("*.py"):
+    if "data/" in _p.as_posix():
         continue
-spellings.update({p: import_spellings(p, t) for p, t in _script_trees.items()})
+    if (_tree := _parsed(_p)) is not None:
+        test_files[_p] = _tree
+test_spellings = {p: import_spellings(p, t) for p, t in test_files.items()}
 
-# Tests are scanned as text rather than parsed again — the same rule, from the `outside` pool. A test that
-# imports a module keeps it alive (obs/step_report.py and story/dossier.py survive only through their tests,
-# an offline measurement and a never-wired feature), and it still shows up in pass 2's counts as live.
-outside_spellings = text_import_spellings(outside)
+# Pass 2's mention pool: everything outside src again, as text. tests/unit/data/** is excluded — those are
+# recorded story states whose briefs quote whole source files, so they mention every name in the tree.
+_suite_text = "\n".join(
+    texts.get(p) or p.read_text(encoding="utf-8", errors="replace")
+    for p in list(Path("tests").rglob("*.py")) + list(Path("scripts").rglob("*.py"))
+    if p.is_file() and "data/" not in p.as_posix()
+)
 
-# Pass 1 — orphan modules: no import anywhere reaches them.
+# Pass 1 — modules nothing in the product reaches, in two grades. A test-only importer is reported, not
+# silenced: `tests/` importing a module proves a suite exercises it, which is not the same claim as "the
+# running app can reach it". That distinction is the whole decision in front of a reader, and an
+# all-or-nothing rule hides it in whichever direction it leans.
 orphans: list[Path] = []
+test_only: list[tuple[Path, list[Path]]] = []
 for path in SOURCES:
     if path.name == "__init__.py":
         continue
-    if any(reaches(s, path) for p, s in spellings.items() if p != path):
+    if any(reaches(s, path) for p, s in product_spellings.items() if p != path):
         continue
-    if reaches(outside_spellings, path):
+    if reaches(_prod_spellings, path):
         continue
-    orphans.append(path)
+    hits = [p for p, s in test_spellings.items() if reaches(s, path)]
+    if hits:
+        test_only.append((path, hits))
+    else:
+        orphans.append(path)
 
-# Pass 2 — unreferenced top-level defs. Defs inside an orphan are skipped: pass 1 already reports the
-# whole file, and counting them again would double-rate the same dead code.
+_test_only_paths = {p for p, _ in test_only}
+
+# Pass 2 — unreferenced top-level defs. Defs inside a module pass 1 already reported are skipped: counting
+# them again would double-rate the same dead code and bury the file-level verdict under its own contents.
 candidates: list[tuple[Path, int, str, str]] = []
 for path in SOURCES:
-    if path in orphans:
+    if path in orphans or path in _test_only_paths:
         continue
     tree = trees[path]
     if DISPATCH_HINT.search(ast.get_docstring(tree) or ""):
@@ -247,7 +286,10 @@ for path in SOURCES:
         # A decorator keeps it live (route/task/tool registration, abstractmethod, dataclass eq).
         if node.decorator_list:
             continue
-        if re.search(rf"\b{re.escape(name)}\b", outside):
+        # A name any test, script, config or task file mentions is live. A bare mention is enough here — a
+        # def only a shell string or a Taskfile names must survive — which is why this stays text rather
+        # than becoming the import graph that pass 1 needs.
+        if re.search(rf"\b{re.escape(name)}\b", _prod_pool + _suite_text):
             continue
         if any(re.search(rf"\b{re.escape(name)}\b", texts[p]) for p in SOURCES if p != path):
             continue
@@ -263,13 +305,22 @@ for path, lineno, kind, name in candidates:
     by_file[path].append(f"{kind} {name}:{lineno}")
 
 print(
-    f"{len(orphans)} orphan modules in src/airlie (nothing imports them)"
-    f"{' — no import in src/, scripts, tests, hub, web or configs' if orphans else ' (none)'}\n"
+    f"{len(orphans)} modules in src/airlie nothing reaches"
+    f"{' — no import in src/, scripts, tests, hub, web, configs or Taskfile.yml' if orphans else ' (none)'}\n"
 )
 for p in orphans:
     print(f"   {len(texts[p].splitlines()):4d}  {p}")
     for m in mentioning_files(p):
         print(f"          also names it: {m}")
+
+print(
+    f"\n{len(test_only)} modules only their tests import — a suite exercises them, the product does not"
+    f"{' (listed; delete or wire up, they are not reachable from `airlie`)' if test_only else ' (none)'}\n"
+)
+for p, hits in test_only:
+    print(f"   {len(texts[p].splitlines()):4d}  {p}")
+    for t in hits[:_MAX_MENTIONS]:
+        print(f"          exercised by: {t}")
 
 print(f"\n{len(candidates)} unreferenced top-level defs in {len(by_file)} files (orphans excluded)\n")
 for f in sorted(by_file, key=lambda k: -len(by_file[k])):
@@ -304,20 +355,20 @@ for _spelled, _target, _want, _why in _fixtures:
         print(f"\nself-check FAILED: {_why}: {_spelled} vs {_target} -> {_got}, wanted {_want}")
         sys.exit(2)
 
-# And the pass itself: pass 1 must agree with a plain grep of this checkout. A tree where a module has zero
-# importers has to report it, which is the exact check the old scan failed — it missed asking.py,
-# satisfied_check.py and testing_conventions.py, all three deleted during this plan, every def inside them
-# hidden by the fact that its own file used them.
+# And the pass itself, on the same rule it applies: any module the pools cannot reach has to appear in one
+# of the two lists. This is the check the old scan failed — it missed asking.py, satisfied_check.py and
+# testing_conventions.py, all three deleted during this plan, every def inside them hidden by the fact that
+# its own file used them.
 _live: dict[Path, set[Path]] = {p: set() for p in SOURCES}
-for _p, _s in spellings.items():
-    for _t in SOURCES:
-        if _t != _p and reaches(_s, _t):
-            _live[_t].add(_p)
+for _importer, _spellings in {**product_spellings, **test_spellings}.items():
+    for _candidate in SOURCES:
+        if _candidate != _importer and reaches(_spellings, _candidate):
+            _live[_candidate].add(_importer)
 for _t in SOURCES:
-    if _t.name == "__init__.py" or _live[_t] or reaches(outside_spellings, _t):
+    if _t.name == "__init__.py" or _live[_t] or reaches(_prod_spellings, _t):
         continue
-    if _t not in orphans:
-        print(f"\nself-check FAILED: pass 1 missed an orphan — nothing imports {_t}")
+    if _t not in orphans and _t not in _test_only_paths:
+        print(f"\nself-check FAILED: pass 1 missed a module nothing imports — {_t}")
         sys.exit(2)
 
-sys.exit(1 if (orphans or candidates) else 0)
+sys.exit(1 if (orphans or test_only or candidates) else 0)
