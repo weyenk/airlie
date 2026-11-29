@@ -14,7 +14,6 @@ unparseable-file scans those needed — went with `story/package_checks.py`, the
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -178,8 +177,6 @@ TYPE_ERRORS_IN_TESTS = frozenset({2304, 2552, 6133, 6192, 6196, 6198})
 Syntax errors (TS1xxx) are such errors too. A module or export that is not there yet (2307, 2305) is the
 red a new test is expected to be, so it is not one. Wiki run B (2026-10-27): Vitest runs a test without
 type-checking it, so a locked test missing an import passed the red check and failed the gate's typecheck."""
-TYPE_ERROR = "the gate's typecheck refuses this test file, and no code the layer adds can fix it"
-_TSC_LINE = re.compile(r"^(?P<path>[^(]+)\((?P<line>\d+),\d+\): error TS(?P<code>\d+): (?P<text>.*)$")
 
 
 def _lock(directory: Path) -> str | None:

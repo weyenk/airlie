@@ -1,9 +1,11 @@
 """The line, as rows for the Vue app (planning-line P5b, D11, 2026-10-25): `GET /v1/airlie/line` and its event
-tail. Nothing here changes anything: it reads what the beat and the lanes leave on disk (`line/status.json`,
-`line/lanes/<lane>.json`, the phase file, the cards' records, the diagnoses) and the board, so a row is true
-whichever process ticked (serve's ticker or the launchd tick).
+tail. Nothing here changes anything: it reads what the beat leaves on disk (`line/status.json`, the cards'
+records, the diagnoses) and the board, so a row is true whichever process ticked (serve's ticker or the
+launchd tick).
 
-A lane's record is believed only while the lane's lock is held: a dead process leaves a file, no lock."""
+What used to sit here beside them — what each lane was working, read from `line/lanes/<lane>.json` and
+believed only while the lane's lock was held — went with the lane record itself: the beat that wrote it was
+retired, and a reader of a file with no writer only shows a row that can never change."""
 
 from __future__ import annotations
 
@@ -13,12 +15,8 @@ from typing import Any
 
 from airlie.board import BoardStore
 from airlie.config import AirlieConfig
-from airlie.story import jobs as factory
-from airlie.story.budgets import card_dir
-from airlie.story.costs import queue_hours, size_of_story
+from airlie.story.costs import queue_hours
 from airlie.story.diagnosis import latest
-from airlie.story.phase import decode_state
-from airlie.story.state import lock_held
 
 GATES = ("engine", "github")
 
@@ -52,48 +50,10 @@ def line_events_tail(state_dir: Path, limit: int = 100) -> list[dict[str, Any]]:
     return _events(state_dir / "line" / "events.jsonl")[-max(1, limit) :]
 
 
-def _lane(cfg: AirlieConfig, store: BoardStore, lane: str, now: float) -> dict[str, Any] | None:
-    state = cfg.observability.state_dir.expanduser()
-    if not lock_held(factory.stories_dir(cfg), lane):  # type: ignore[arg-type]
-        return None
-    record = _json(state / "line" / "lanes" / f"{lane}.json")
-    key = record.get("key")
-    if not isinstance(key, str):
-        return {"card": None, "title": None, "stage": None, "elapsed_s": None}  # held by an older tick
-    try:
-        title = store.get(key).title
-    except KeyError:
-        title = None
-    folder = card_dir(state, key)
-    stage = _json(folder / "state.json").get("stage") if folder is not None else None
-    started = record.get("started")
-    row: dict[str, Any] = {
-        "card": key,
-        "title": title,
-        "stage": stage,
-        "elapsed_s": round(now - float(started), 1) if isinstance(started, int | float) else None,
-    }
-    if lane == "build":
-        layers = [
-            e for e in _events(state / "stories" / key / "events.jsonl") if e.get("kind") == "layer_start"
-        ]
-        decoding = decode_state(factory.stories_dir(cfg)) or {}
-        size = size_of_story(state, key)
-        row |= {
-            "layer": layers[-1].get("layer") if layers else None,
-            "step": decoding.get("step"),
-            "tps": decoding.get("tps"),
-            "estimate_h": factory.make_costs(cfg).median_hours(size)[0] if size is not None else None,
-        }
-    return row
-
-
 def line_row(cfg: AirlieConfig, store: BoardStore, *, last_tick: float | None, now: float) -> dict[str, Any]:
-    """`{gates: {engine, github}, lanes: {build, plan}, queue_hours, blocked,
-    last_tick}`:
-    a lane is null while it is free; a gate is `ok`, `down`, `mismatch` or `unknown` (not asked yet, or the
-    beat stopped before it); `blocked` lists the stories in blocked with their diagnosis's class and kind and
-    the fix card they wait for."""
+    """`{gates: {engine, github}, queue_hours, blocked, last_tick}`: a gate is `ok`, `down`, `mismatch` or
+    `unknown` (not asked yet, or the beat stopped before it); `blocked` lists the stories in blocked with
+    their diagnosis's class and kind and the fix card they wait for."""
     state = cfg.observability.state_dir.expanduser()
     status = _json(state / "line" / "status.json")
     raw = status.get("gates")
@@ -113,7 +73,6 @@ def line_row(cfg: AirlieConfig, store: BoardStore, *, last_tick: float | None, n
         )
     return {
         "gates": {g: gates.get(g, "unknown") for g in GATES},
-        "lanes": {"build": _lane(cfg, store, "build", now), "plan": _lane(cfg, store, "plan", now)},
         "queue_hours": queue_hours(store, state),
         "blocked": blocked,
         "last_tick": max(ticked) if ticked else None,

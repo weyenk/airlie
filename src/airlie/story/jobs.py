@@ -12,7 +12,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
-from airlie.story.costs import StoryCosts
 from airlie.story.model import StoryBusy as StoryBusy
 from airlie.story.model import StoryError
 from airlie.story.restart import FRESH
@@ -74,17 +73,6 @@ async def adopt_one(
 
 def publish_workflow(*args: Any, **kwargs: Any) -> NoReturn:
     raise StoryError(RETIRED)
-
-
-def make_costs(cfg: Any) -> StoryCosts:
-    """The costs ledger for a story: its state dir, and the story.specs pricing fallbacks."""
-    specs = cfg.story.specs
-    return StoryCosts(
-        cfg.observability.state_dir,
-        min_samples=specs.min_samples,
-        default_hours=specs.default_hours,
-        size_scale=specs.size_scale,
-    )
 
 
 class NothingToPublish(StoryError):

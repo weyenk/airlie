@@ -1,16 +1,18 @@
 """The layer package: what the architect writes just before a layer is built (P1 of the planning line,
 2026-10-24). It holds the layer's tests as code (whole test files), the files the layer creates or changes,
-the interfaces at its boundary, the steps a coder follows, and which test covers which criterion. The
-pipeline writes the tests into the worktree, checks them (`package_checks`), locks them, and the coder builds
-against them; no tester agent writes a test.
+the interfaces at its boundary, the steps a coder follows, and which test covers which criterion. No tester
+agent writes a test.
+
+Nothing here writes a test into a worktree or runs one: the pipeline that did (and `package_checks`'
+readiness check, with the path-inside-the-repository guard it owned) went with the engine swap of
+2026-11-19, so a rebuild starts from this module's parsed `Package` and adds the writing step itself.
 
 The architect's reply is model output, read as data: test files follow `### test file: <path>` headings in
 fenced blocks (a test's own text may hold fences, so a block ends at the last fence line before the next
 heading or the package object, not the first), new tests for a file the layer's base already has follow
 `### test additions: <path>` (joined to the base's file here, so a reply never copies a long file out:
 AIR-47, 2026-10-31, was cut off at max_tokens twice writing a 1299-line one), and the package object is the
-last ```json fence of the reply, as every role's reply is read. Nothing here executes the text; a path is
-checked to be inside the repository before anything is written (`package_checks.place_package`)."""
+last ```json fence of the reply, as every role's reply is read. Nothing here executes the text."""
 
 from __future__ import annotations
 
@@ -211,11 +213,6 @@ class Satisfied:
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Satisfied:
         return cls(tuple(str(x) for x in d.get("by") or ()), str(d.get("why") or ""))
-
-
-def test_files_in(text: str) -> dict[str, str]:
-    """The test files of a reply written whole: each `### test file: <path>` heading and its block."""
-    return {path: body for path, (kind, body) in _test_blocks(text).items() if kind == "file"}
 
 
 def _test_blocks(text: str) -> dict[str, tuple[str, str]]:

@@ -533,7 +533,7 @@ tasks:
       - '{{.RUN}} mypy'
 
   lint:dead:
-    desc: "Dead code, two scanners (skylos for symbols, scripts/dead_scan.py for orphan modules); both exit non-zero on findings — skylos --strict gates first, so dead_scan's own 3 defs + orphans only surface once skylos is clean. Advisory only in that it is not in `task check`; ~2m30s run, ~3m to fail"
+    desc: "Dead code, two scanners (skylos for symbols — 0 findings as of 2026-11-29 — scripts/dead_scan.py for orphan modules and unreferenced defs); both exit non-zero on findings — skylos --strict gates first, so dead_scan's verdicts only surface once skylos is clean. Advisory only in that it is not in `task check`; ~2m30s run, ~3m to fail"
     cmds:
       - cmd: |
           if ! command -v skylos >/dev/null 2>&1; then

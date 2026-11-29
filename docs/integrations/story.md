@@ -630,9 +630,9 @@ from scratch, `<KEY>-fresh-<time>`; copied otherwise, `<KEY>-from-<step>-<time>`
 with the steps from there cleared, the trunk as its base and, with no layer kept, its test gate read there
 again); the card gets a note naming the trunk's commit and the archive, and goes back to *approved*, moved by
 whoever asked. Starting it again plans or builds it from there; from scratch it is refined from the card as
-it reads then. It is refused, with nothing changed, while the story runs (its serve job, a `task run` or
-the story's own restart route, each of which names its lane in `line/lanes/`: a `409` over HTTP, and the button says to stop it
-first), once a PR of it is merged, for a step it has not reached, when another story holds the build lane (the
+it reads then. It is refused, with nothing changed, while the story runs (its serve job: a `409` over HTTP, and
+the button says to stop it first), once a PR of it is merged, for a step it has not reached, when another story
+holds the build lane (the
 replay runs in it), and when a kept layer conflicts with the trunk or fails its gate there (the message names the
 layer and says to start over from an earlier step: each a `422`). From the running check to the end the card
 waits out of the line, in *todo* (with Jira, in *Blocked* when it was in *To Do*), so nothing starts it again while the
@@ -786,10 +786,12 @@ rather than starting a second one, and the other lane is unaffected. Nothing run
 both lanes are free and gives the week up rather than slowing a build.
 
 **The gaps.** The two lanes share one engine, and a long prompt prefilled beside a decoding build slows it. The
-build lane writes what it is doing to `stories/build.phase` (`decoding` while a role's turn is in flight, `gap`
-during the gate, the review, the publish and between layers, `idle`), and a long planning turn starts only in a gap
-or when the build is idle; a turn that has started runs to its end. The line's log records `lane_yield`,
-`lane_wait` (with the seconds waited) and `lane_resume`.
+build lane wrote what it was doing to `stories/build.phase` (`decoding` while a role's turn is in flight, `gap`
+during the gate, the review, the publish and between layers, `idle`), and a long planning turn started only in a
+gap or when the build was idle; a turn that had started ran to its end. The line's log recorded `lane_yield`,
+`lane_wait` (with the seconds waited) and `lane_resume`. With the beat gone there is no writer of that file and
+no reader of it (`story/phase.py`, and the lane row that showed its tokens-a-second, are deleted with it), so a
+rebuild of the scheduler writes and reads the phase again as one piece.
 
 **The board's statuses are the controls.** A card a person moves to *blocked* or *todo* holds itself **and
 everything under it** (an initiative's epics and their stories); *approved* or *doing* lets them go.

@@ -1,11 +1,15 @@
-"""A fix card for a block that is airlie's own fault (planning-line P5a, D5), and the line's bookkeeping after
-it (D6: the release once the fix is in the code the line runs, and transient retries).
+"""A fix card for a block that is airlie's own fault (planning-line P5a, D5), and the line's bookkeeping
+after it (D6).
 
 A block of class `process` (a bug in airlie's code, a hold that trapped a role) or `config` (a role's caps are
 too small for its task) is not the model's work, so resuming the story would meet the same bug. The line files
 a card on airlie's own board instead, `todo`, deduplicated by the block's signature, written so that either a
 Claude session or the line itself can take it. The line never merges its own fixes (N4): the card waits for a
 person to approve it, and the story it blocks waits for the fix.
+
+What used to build that card's text — the per-class acceptance templates, the traceback template, the excerpt
+length and the release-check state — went with `story/package_checks.py`, the readiness check the 2026-11-21
+engine swap (d264d04c) orphaned.
 
 A card's text is data from traces; it is stored on the board and never reaches a shell. The repository it is
 built in is `line.home_repo` or the checkout's remote, never read from a card."""
@@ -23,7 +27,6 @@ FIX = "fix"
 """The label every fix card carries."""
 FIX_AUTHOR = "airlie"
 """Who comments on a fix card: airlie's own notes, which a story brief leaves out."""
-EXCERPT_LINES = 40
 
 
 def home_checkout() -> Path | None:
@@ -42,35 +45,6 @@ def home_checkout() -> Path | None:
     return Path(out) if out else None
 
 
-_ACCEPTANCE = {
-    "hold_trap": (
-        "Given a layer whose coder has missed a write deadline ({where}), when the deadline passes and "
-        "the coder asks to read, then no hold refuses its reads until it loops: it is told what to "
-        "write, or the read is served."
-    ),
-    "cut_off": (
-        "Given the {where} role working a task like {story}'s, when it reaches its token cap, then it "
-        "finishes inside the cap or stops with a reason a person can act on, without cutting the work "
-        "off silently."
-    ),
-    "max_steps": (
-        "Given the {where} role working a task like {story}'s, when it reads and plans, then it reaches its "
-        "answer inside its step cap, or the cap is raised for the task."
-    ),
-    "unhandled": (
-        "Given the inputs of the run named under Reproduce, when the pipeline runs the step that "
-        "raised, then it ends in a stop with a reason (StoryBlocked) and not in an unhandled error."
-    ),
-}
-_TRACEBACK_ACCEPTANCE = (
-    "Given the inputs of the run named under Reproduce at the step that raised, when the pipeline runs that "
-    "step, then it does not raise {kind} in {where} and the layer continues."
-)
-
-
-# ---- after the fix: the release, and transient retries (D6) ----------------------------------------------
-
-AWAITING_DEPLOY = "awaiting_deploy"
 GhRun = Callable[[list[str]], Awaitable[str]]
 """Runs `gh` with these arguments and returns its stdout (a recorded fake in tests)."""
 

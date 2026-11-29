@@ -952,7 +952,8 @@ def create_app(
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        # `line` kept for clients that still read it; the timer ticker is gone — no last_tick / lanes.
+        # `line` kept for clients that still read it; the timer ticker is gone, and with the beat the lanes
+        # that filled it — no last_tick / lanes to report.
         return {
             "status": "ok",
             "roles": list(cfg.roles),
@@ -963,7 +964,6 @@ def create_app(
             "line": {
                 "last_tick": None,
                 "line": None,
-                "lanes": {"build": None, "plan": None},
             },
         }
 
@@ -1714,13 +1714,13 @@ def create_app(
 
     @app.get("/v1/airlie/line")
     async def line_get() -> dict[str, Any]:
-        """The line as one row (planning-line P5b, D11): paused, the gates, what each lane is doing, the hours
-        queued, the blocked stories with their diagnosis and fix card."""
+        """The line as one row (planning-line P5b, D11): the gates, the hours queued, the blocked stories with
+        their diagnosis and fix card."""
         return await asyncio.to_thread(line_row, cfg, board, last_tick=None, now=now())
 
     @app.get("/v1/airlie/line/events")
     async def line_events_get(limit: int = Query(100, ge=1, le=1000)) -> dict[str, Any]:
-        """The tail of the line's own log (`line/events.jsonl`): ticks, gates, lanes, pauses, fixes."""
+        """The tail of the line's own log (`line/events.jsonl`): ticks, gates, pauses, fixes."""
         return {"events": line_events_tail(cfg.observability.state_dir.expanduser(), limit)}
 
     @app.get("/v1/airlie/line/stats")
