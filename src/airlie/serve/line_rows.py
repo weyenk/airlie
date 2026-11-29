@@ -1,7 +1,11 @@
 """The line, as rows for the Vue app (planning-line P5b, D11, 2026-10-25): `GET /v1/airlie/line` and its event
-tail. Nothing here changes anything: it reads what the beat leaves on disk (`line/status.json`, the cards'
-records, the diagnoses) and the board, so a row is true whichever process ticked (serve's ticker or the
-launchd tick).
+tail. Nothing here changes anything, and only half the row still measures something. `queue_hours` and
+`blocked` come from the board and the diagnoses on disk, so they say what is true now. The rest is a
+placeholder: the gates, `last_tick` and `line` were read from `line/status.json`, and only the beat ever
+wrote that file. The beat is retired (`story/line.py`, deleted by `29313f01`, with serve's ticker and the
+launchd tick that started it), so nothing writes it, every gate reads `unknown`, and both other fields are
+None. The keys stay in the response: a client that reads them should get a key rather than a KeyError, and a
+rebuilt scheduler is meant to fill them again rather than redefine the row.
 
 What used to sit here beside them — what each lane was working, read from `line/lanes/<lane>.json` and
 believed only while the lane's lock was held — went with the lane record itself: the beat that wrote it was
@@ -53,7 +57,8 @@ def line_events_tail(state_dir: Path, limit: int = 100) -> list[dict[str, Any]]:
 def line_row(cfg: AirlieConfig, store: BoardStore, *, last_tick: float | None, now: float) -> dict[str, Any]:
     """`{gates: {engine, github}, queue_hours, blocked, last_tick}`: a gate is `ok`, `down`, `mismatch` or
     `unknown` (not asked yet, or the beat stopped before it); `blocked` lists the stories in blocked with
-    their diagnosis's class and kind and the fix card they wait for."""
+    their diagnosis's class and kind and the fix card they wait for. The gates and `last_tick` read a status
+    file nothing writes since the beat, so today they are `unknown` and None (see the module docstring)."""
     state = cfg.observability.state_dir.expanduser()
     status = _json(state / "line" / "status.json")
     raw = status.get("gates")

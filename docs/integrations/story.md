@@ -454,12 +454,14 @@ order, with no model. Each finding is an event in the story's `events.jsonl` (`p
   taken), or the architect's reply for it is `{"type": "satisfied", "by": ["01", "tests/unit/test_x.py::test_y"],
   "why": "..."}` instead of a package. Each of `by` is an earlier layer by number or a test on the base
   (`path::name`); a bare file, a function, a test file the base lacks or a test it does not hold is a reply that
-  cannot be used. The claim is then held to its evidence (`airlie.story.satisfied_check`): each layer it names must
-  have been built below, and each test it names is run on the layer's base with the red check's machinery (the
-  gate's pytest step, confined, in a detached checkout; a Vitest file with Vitest) and must pass there. What does
-  not hold is a `satisfied_unproven` finding (`package_returned` with that kind; the architect is told with
-  `checks-found` and `satisfied-unproven`) on the package's normal retry path: the next reply proves the claim or
-  is the layer's package. The layer is recorded in `state.satisfied` (`{"criteria", "by", "why"}`), with no branch, no commit and
+  cannot be used, and `package._satisfied` refuses it there. That is the whole hold: it grounds each entry in the
+  reply — a layer number, a test file the base has and actually names — and goes no further. Whether the named
+  layers were built below, and whether each named test passes on the base, nothing checks: the run against the
+  base was `airlie.story.satisfied_check` (the red check's machinery — the gate's pytest step, confined, in a
+  detached checkout; Vitest for a Vitest file), which `5496a114` deleted, so past its shape the claim is the
+  architect's. `satisfied_unproven` is still a declared finding kind (`layer_checks`, `serve/flow_build`) and
+  `satisfied-unproven` is still a steering text; nothing emits either, and the retry path that carried them takes
+  any other finding's kinds as before. The layer is recorded in `state.satisfied` (`{"criteria", "by", "why"}`), with no branch, no commit and
   no PR, a `layer_satisfied` event (layer, criteria, by, why) and a note on the issue, and the next layer builds on
   the nearest layer below that was built. The stack's PRs name it ("Layer 2, Profile, needed no code: …"), the web
   app's pipeline shows its lane done and tagged *satisfied*, and a restart from a layer above it keeps it as it
@@ -657,44 +659,54 @@ to *approved* again.
 
 ## Why a story stopped: the diagnosis and the fix cards
 
-When a story blocks, the line writes down why before it moves the card (planning-line P5a, design
-`docs/superpowers/specs/2026-10-25-line-scheduler-design.md`). It gathers an evidence pack from disk alone (the
-story's `events.jsonl`, `state.json` and the run directory: counts, the gate's tail, tracebacks, the diff stat and
-the paths of the trace), classes it by rules, asks Muse to read the pack beside the class, and writes
-`stories/<key>/diagnosis/<n>.md` and `.json`. The card's note leads with the class. The pack is the blocking
+When a story blocks, nothing works out why any more (planning-line P5a, design
+`docs/superpowers/specs/2026-10-25-line-scheduler-design.md`). The beat read the block on its bookkeeping, asked
+Muse, and wrote `stories/<key>/diagnosis/<n>.md` and `.json` before it moved the card; with the beat gone nothing
+writes one, so a card's note no longer leads with the class and the rows below show a diagnosis only for a block
+some older beat recorded. `airlie.story.diagnosis` itself is intact — it gathers an evidence pack from disk alone
+(the story's `events.jsonl`, `state.json` and the run directory: counts, the gate's tail, tracebacks, the diff stat
+and the paths of the trace) and classes it by rules — and `scripts/calibrate_diagnosis.py` still drives it by hand
+over a recorded state directory. The
+pack is the blocking
 layer's (the one the block's reason names): only its events are read, the gate's tail is from its last attempt,
 and a package block carries that attempt's finding (the parse error of a reply, or the check's kinds).
 
 | class | means | what happens |
 | --- | --- | --- |
-| `transient` | a trunk fetch or an engine stall | retried up to `line.transient_retries` (2) times per signature, then waits for you |
+| `transient` | a trunk fetch or an engine stall | waits for you: nothing retries a block any more (the beat's two retries per signature went with it, and `line.transient_retries` with them) |
 | `environment` | the gate was red on the base already: every test it failed on fails on the base too | waits for you |
 | `content` | the model's work | waits for you to resume it |
-| `process` | a bug in airlie's code, or a hold that trapped a role | a fix card on airlie's own board (below) |
-| `config` | a role's token or step cap is too small for its task | a fix card |
+| `process` | a bug in airlie's code, or a hold that trapped a role | the class that used to file a fix card on airlie's own board (below) |
+| `config` | a role's token or step cap is too small for its task | the same |
 
 Muse's reading never replaces the class: a traceback through airlie's code is `process` even when Muse blames a
-test, and both are shown. A story's diagnosis is on its card and in its flow row; `/why KEY` in
-Chat answers from it, and `GET /v1/airlie/stories/{key}/diagnosis` returns it.
+test, and both are shown — though only a beat's diagnosis ever carried a Muse reading, since a hand-run pack is
+classified without one. A story's diagnosis is on its card and in its flow row; `/why KEY` in
+Chat answers from it, and `GET /v1/airlie/stories/{key}/diagnosis` returns it, 404 for a story with none on disk.
 
-A `process` or `config` block files a card on the local board (`todo`, labels `fix`, `repo:<line.home_repo>`,
-`signature:...`, `blocks:KEY`) with Why, Evidence, Hypothesis, Reproduce, Acceptance criteria and Out of scope; the
-same bug blocking another story links the open card instead of filing a second, and the blocked story is labelled
-`blocked_by:<fix>`. Approve the card and the line plans and builds it, or open a Claude session on it. The line
-never merges its fix. Once the fix's PRs are merged on GitHub the card gets one note asking you to deploy
+A `process` or `config` block used to file a card on the local board (`todo`, labels `fix`, `repo:<airlie's own
+repository>`, `signature:...`, `blocks:KEY`) with Why, Evidence, Hypothesis, Reproduce, Acceptance criteria and Out
+of scope; the
+same bug blocking another story linked the open card instead of filing a second, and the blocked story was labelled
+`blocked_by:<fix>`. Approving the card had the line plan and build it, or you opened a Claude session on it. The line
+never merged its fix. Once the fix's PRs were merged on GitHub the card got one note asking you to deploy
 it: pull the home checkout's trunk fast-forward only, and restart `task serve` if the fix changed code
-it is running; when the merge is in the code the line runs, the card is `done` and each story it blocked
-goes back to
-`approved` with `resumed_after:<fix>`. A story that then blocks on the same signature waits for you and the card gets
-a comment: the loop stops at one. With `story.board: jira` the card's text is a note on the issue and no label is
-written.
+it was running; when the merge was in the code the line ran, the card was `done` and each story it blocked
+went back to
+`approved` with `resumed_after:<fix>`. A story that then blocked on the same signature waited for you and the card got
+a comment: the loop stopped at one. With `story.board: jira` the card's text was a note on the issue and no label was
+written. `29313f01` deleted that bookkeeping with the beat, and no key configured it: `line.home_repo`, which named
+the repository the card was built in, is gone too, so the `repo:` label has no author. `fixes.py` keeps only what
+still has a caller — `home_checkout`, and the `line_event` the weekly mutation run logs through — and a card you
+file by hand is still read by the row that shows a block's fix: `blocked_by:<fix>` is a label the flow reads, and
+`story/checkout.py` still resolves a card's `repo:` label to a checkout for any card that carries one.
 
 ### Mutation fix cards
 
 The nightly mutation sweep (`.github/workflows/mutation-nightly.yml`) mutates every enrolled module on main
 and uploads its surviving mutants as the artifact `mutation-survivors`. Turning survivors into fix cards was the
 beat's bookkeeping: `airlie.story.mutation_cards` asked GitHub for the newest completed run at most once an hour
-and filed one card per function whose mutants survived (`todo`, labels `fix`, `repo:<line.home_repo>`,
+and filed one card per function whose mutants survived (`todo`, labels `fix`, `repo:<airlie's own repository>`,
 `signature:mutation:<function>` and `mutation`, with each mutant's diff, how to reproduce it, and the acceptance
 criteria: a test fails with each mutant applied, or the mutant gets an `equivalent` entry in `pyproject.toml`
 with its reason). An open card for the same function was commented when its set of mutants changed rather than
@@ -794,9 +806,10 @@ no reader of it (`story/phase.py`, and the lane row that showed its tokens-a-sec
 rebuild of the scheduler writes and reads the phase again as one piece.
 
 **The board's statuses are the controls.** A card a person moves to *blocked* or *todo* holds itself **and
-everything under it** (an initiative's epics and their stories); *approved* or *doing* lets them go.
-`POST /v1/airlie/line` `{"paused": true}` writes `line.paused` in the state directory and `{"paused": false}`
-removes it; the line row reports it.
+everything under it** (an initiative's epics and their stories); *approved* or *doing* lets them go. The whole-line
+pause switch is gone: `POST /v1/airlie/line` is deleted, `line.paused` has neither writer nor reader, and the row no
+longer reports it (`29313f01` — with the beat away, nothing polled the flag, so it was a switch with nobody to
+notice it).
 
 **What a stage costs.** Every stage's tokens (prompt plus completion), wall-clock and steps are folded into
 `stages/<stage>.json` in the card's state directory against `line.budgets` (survey, refine, questions, imagine,
@@ -813,19 +826,20 @@ with the fix cards filed and the stories resumed after a fix, each epic's hours 
 objections by role and part and how many a later check bore out, and the budgets' warnings and overruns by stage.
 Several stories at once wait until the unattended rate says single stories go through on their own.
 
-**What you see.** `GET /v1/airlie/line` is the row the app draws: `paused`, the gates (`engine`,
-`github`), what each lane is doing (`card`, `title`, `stage`, and for the build `layer`, `step`, `tps`,
-`elapsed_s`, `estimate_h`), `queue_hours`, the blocked stories with their class, kind and fix card, and when it last
-ticked; `GET /v1/airlie/line/events?limit=` is the tail of `line/events.jsonl` (`tick`, `gate_failed`,
-`lane_start`, `lane_done`, `lane_yield`, `lane_wait`, `lane_resume`, `paused`, `fix_filed`, `fix_linked`,
-`resumed_after_fix`, `transient_retry`); `/health` carries the same `line` summary. A story's
+**What you see.** `GET /v1/airlie/line` is the row the app draws: `queue_hours`, and the blocked stories with their
+class, kind and fix card. The gates (`engine`, `github`) and `last_tick` are still in the shape and still say
+`unknown` and `null`: the beat wrote the `line/status.json` they read, and a rebuilt scheduler has to write it again
+(`serve/line_rows.py`); the lanes the row used to show are deleted, as *The gaps* says.
+`GET /v1/airlie/line/events?limit=` is the tail of `line/events.jsonl` — a log nothing writes on its own any more, so
+it holds what earlier beats left (`tick`, `gate_failed`, `lane_start`, `lane_done`, `lane_yield`, `lane_wait`,
+`lane_resume`, `paused`, `fix_filed`, `fix_linked`, `resumed_after_fix`, `transient_retry`) plus the
+`mutation_project*` kinds the weekly run still logs; `/health` carries the `line` summary with the same two fields
+empty, and says so. A story's
 flow row gains its latest `diagnosis` and its `budgets`.
 
 | setting | default | what |
 | --- | --- | --- |
 | `line.budgets.<stage>` | recorded medians doubled | `wall_s` and `tokens` a stage is expected to cost |
-| `line.home_repo` | the checkout's remote | where fix cards are built |
-| `line.transient_retries` | 2 | retries of a transient block per signature |
 
 ## Automatic pickup
 

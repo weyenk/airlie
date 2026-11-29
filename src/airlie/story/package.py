@@ -374,8 +374,8 @@ def _satisfied(obj: dict[str, Any], base: Callable[[str], str | None]) -> Satisf
     """The satisfied reply, each of its `by` an earlier layer's number or a test on the layer's base
     ("path::name", stored as its full id): a claim the architect cannot ground is refused, so a layer is
     never let off on words alone (review of PR #244, 2026-11-06: a bare file or a function proves nothing).
-    Whether a number is a layer built below, and whether each test passes on the base, the pipeline checks
-    (`satisfied_check.unproven`)."""
+    Grounding is all this does: whether a number is a layer built below, and whether each test passes on the
+    base, was the pipeline's check, and that check is retired."""
     raw = tuple(s.strip() for s in _strs(obj.get("by"), "satisfied: 'by'") if s.strip())
     if not raw:
         raise StoryError(

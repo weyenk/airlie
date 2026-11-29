@@ -1,18 +1,21 @@
 """A fix card for a block that is airlie's own fault (planning-line P5a, D5), and the line's bookkeeping
 after it (D6).
 
-A block of class `process` (a bug in airlie's code, a hold that trapped a role) or `config` (a role's caps are
-too small for its task) is not the model's work, so resuming the story would meet the same bug. The line files
-a card on airlie's own board instead, `todo`, deduplicated by the block's signature, written so that either a
-Claude session or the line itself can take it. The line never merges its own fixes (N4): the card waits for a
-person to approve it, and the story it blocks waits for the fix.
+A block of class `process` (a bug in airlie's code, a hold that trapped a role) or `config` (a role's caps
+are too small for its task) is not the model's work, so resuming the story would meet the same bug. The line
+filed a card on airlie's own board, `todo`, deduplicated by the block's signature, written so that either a
+Claude session or the line itself could take it. The line never merged its own fixes (N4): the card waited
+for a person to approve it, and the story it blocked waited for the fix. That filing is gone: `29313f01`
+deleted `bookkeep` and its helpers with the beat that called them, and what is left here is what still has a
+caller.
 
 What used to build that card's text — the per-class acceptance templates, the traceback template, the excerpt
 length and the release-check state — went with `story/package_checks.py`, the readiness check the 2026-11-21
 engine swap (d264d04c) orphaned.
 
-A card's text is data from traces; it is stored on the board and never reaches a shell. The repository it is
-built in is `line.home_repo` or the checkout's remote, never read from a card."""
+A card's text is data from traces; it is stored on the board and never reaches a shell. The repository it was
+built in came from the checkout's remote, never from a card, and the key that could name it instead
+(`line.home_repo`) went with the beat."""
 
 from __future__ import annotations
 

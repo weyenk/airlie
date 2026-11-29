@@ -533,7 +533,7 @@ tasks:
       - '{{.RUN}} mypy'
 
   lint:symbols:
-    desc: "skylos' dead-symbol rules only (--strict, so it gates: exit 2 on any finding); 0 findings as of 2026-11-29, and this is the half of `lint:dead` that is in `task static`. ~2m. Skips with a warning when skylos is not installed — it is a uv tool, not a project dependency, and CI's stage-1 image does not have it"
+    desc: "skylos' dead-symbol rules only (--strict, so it gates: exit 2 on any finding); 0 findings as of 2026-11-29, and this is the half of `lint:dead` that is in `task static`. ~2m. Exits 0 with a warning when skylos is not installed — it is a uv tool, not a project dependency, and CI never installs one, so this step gates a push from a machine that has it and not the pipeline"
     cmds:
       - cmd: |
           if ! command -v skylos >/dev/null 2>&1; then
@@ -556,7 +556,7 @@ tasks:
       - '{{.RUN}} python scripts/dead_scan.py'
 
   static:
-    desc: "Stage 1 of the pipeline and the pre-push gate: lint + typecheck + dead symbols, nothing executed"
+    desc: "Stage 1 of the pipeline and the pre-push gate: lint + typecheck + dead symbols, nothing executed — the dead-symbol step is listed but runs only where skylos is installed, and CI's stage never installs it, so CI gates lint and types alone"
     cmds:
       - task: lint
       - task: typecheck

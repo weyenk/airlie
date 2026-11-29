@@ -276,7 +276,8 @@ before it is green:
 Stages 3 to 5 pass while their `tests/<layer>/` directory is empty and start enforcing as soon as it has tests.
 `.github/workflows/mutation-nightly.yml` runs `task mutate` (`--scope enrolled`) every night over every enrolled
 module, in 8 Linux shards and a mac job for the sources that need macOS, and uploads the merged report and the
-surviving mutants; airlie's line turns those survivors into fix cards (`line.mutation_cards`). The whole project,
+surviving mutants; nothing turns those survivors into cards any more (the beat's harvest is retired with it), so
+the sweep leaves its artifact and survivors are read from `task mutate:results`. The whole project,
 the modules that are not enrolled too, is mutated weekly on the Mac by a launchd agent (`task
 mutate:launchd:install`), which writes the per-module score table: the backlog. To enrol a module,
 add its path to `[tool.airlie.mutation].enrolled` once `task mutate:changed` is clean for it.

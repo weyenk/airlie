@@ -20,7 +20,8 @@ it". Five files are in that state today, and both collapse rules are wrong often
 distinction on screen — "a test counts" hides a feature that was never wired up, "a test does not count"
 deletes code a green suite still covers. `tests/unit/data/**` is excluded from every pool: those recorded
 story states hold briefs that quote whole source files, so they import and mention everything while
-proving nothing.
+proving nothing. The exclusion names that path and no other, so a directory merely called `data` elsewhere
+stays in the pools.
 
 Exit code is 0 with no findings and 1 with any, from either pass. `task lint:dead` runs this plain, so
 the non-zero exit fails the task the same way skylos' `--strict` does. 2 means the script's own self-check
@@ -60,8 +61,10 @@ _PROSE_SUFFIXES = {".py", ".md", ".yaml", ".yml", ".ts", ".vue", ".toml", ".sh",
 _MAX_MENTIONS = 6
 
 # Directories whose files quote whole briefs and task transcripts, so they name every module in the tree
-# without importing any of it. They are context-free noise in the "also names it" list.
-_SKIP_MENTION_PARTS = frozenset({".superpowers", "vendor", "node_modules", "data"})
+# without importing any of it. They are context-free noise in the "also names it" list. The recorded story
+# states are the whole reason this exists, and they are spelled as the path they actually are: a bare "data"
+# would skip any directory of that name anywhere, which is a rule nothing here can justify.
+_SKIP_MENTION_PARTS = ("tests/unit/data", ".superpowers", "vendor", "node_modules")
 
 
 # Which attribute carries a referenced name for each node kind. getattr is safe here only because each
@@ -112,7 +115,7 @@ def import_spellings(path: Path, tree: ast.AST) -> set[str]:
         out.update(n for n in names if n)
 
     def add_paths(*paths: Path) -> None:
-        # Spelled from the package root down (`airlie.story.asking` for src/airlie/story/asking.py; src/ is
+        # Spelled from the package root down (`airlie.chat.pins` for src/airlie/chat/pins.py; src/ is
         # layout, not a package), so a relative import can only vouch for the file it resolves to. Spelling
         # it as a bare name would let every same-named module vouch for every other one.
         for p in paths:
@@ -156,11 +159,11 @@ def import_spellings(path: Path, tree: ast.AST) -> set[str]:
 def reaches(spelled: set[str], target: Path) -> bool:
     """Would these import spellings reach `target`?
 
-    Spelling and target are both written from the package root down — `airlie.story.asking` for
-    src/airlie/story/asking.py (`src/` is a layout directory, not a package, so it appears in no spelling;
+    Spelling and target are both written from the package root down — `airlie.chat.pins` for
+    src/airlie/chat/pins.py (`src/` is a layout directory, not a package, so it appears in no spelling;
     targets carry it only because rglob starts above it). A spelling reaches the target when it is the
-    target's whole path, or a path *inside* it, which is how `from airlie.story import asking` reaches
-    story/asking.py: import_spellings() already spells that leaf in full, so nothing here has to guess.
+    target's whole path, or a path *inside* it, which is how `from airlie.chat import pins` reaches
+    chat/pins.py: import_spellings() already spells that leaf in full, so nothing here has to guess.
 
     Only whole paths count, and that is the point. Matching a bare last segment instead lets any same-named
     module vouch for any other: `from email.policy import ...` in a vendored tree made router/policy.py look
@@ -195,7 +198,7 @@ def mentioning_files(target: Path) -> list[str]:
             continue
         if other.suffix not in _PROSE_SUFFIXES:
             continue
-        if _SKIP_MENTION_PARTS & set(other.parts):
+        if _SKIP_MENTION_PARTS and any(s in other.as_posix() for s in _SKIP_MENTION_PARTS):
             continue
         if any(re.search(pat, other.read_text(encoding="utf-8", errors="replace")) for pat in patterns):
             hit.append(other.as_posix())
@@ -211,8 +214,21 @@ def _parsed(path: Path) -> ast.AST | None:
         return None
 
 
-trees = {p: ast.parse(p.read_text(encoding="utf-8")) for p in SOURCES}
-texts = {p: p.read_text(encoding="utf-8") for p in SOURCES}
+def _src_tree(path: Path) -> ast.AST | None:
+    """`_parsed` for a file pass 1 scans as product source, remembered for the reader below. A source file
+    that will not parse must not take the scan down with a traceback — that reads as dead code and is really
+    the scanner dying — but it is no evidence about anyone's imports either, so it is not credited as an
+    importer and it is not graded for defs. It stays in the pools as text, so it is still a file that exists
+    and can be reported as an orphan on its own. Said out loud because the run is blind to its imports."""
+    tree = _parsed(path)
+    if tree is None:
+        unparsed.append(path)
+    return tree
+
+
+unparsed: list[Path] = []
+trees = {p: t for p in SOURCES if (t := _src_tree(p)) is not None}
+texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in SOURCES}
 
 # Prose pool: configs, hub, web, ops, Taskfile. Matched as import-shaped text.
 _prod_pool = "\n".join(
@@ -273,7 +289,8 @@ candidates: list[tuple[Path, int, str, str]] = []
 for path in SOURCES:
     if path in orphans or path in _test_only_paths:
         continue
-    tree = trees[path]
+    if (tree := trees.get(path)) is None:
+        continue  # its own defs cannot be graded without its AST; `_src_tree` already said so
     if DISPATCH_HINT.search(ast.get_docstring(tree) or ""):
         continue
     for node in tree.body:
@@ -308,6 +325,8 @@ print(
     f"{len(orphans)} modules in src/airlie nothing reaches"
     f"{' — no import in src/, scripts, tests, hub, web, configs or Taskfile.yml' if orphans else ' (none)'}\n"
 )
+for p in unparsed:
+    print(f"   source did not parse, so its imports were not read this run: {p}")
 for p in orphans:
     print(f"   {len(texts[p].splitlines()):4d}  {p}")
     for m in mentioning_files(p):
@@ -332,22 +351,41 @@ for f in sorted(by_file, key=lambda k: -len(by_file[k])):
 # strict calls live modules orphans (the second reported 29 of them). Only fixtures can tell the two apart,
 # so they cover both directions — including the two real spellings in this repo that any shortcut gets
 # wrong, `email.policy` and `networkx.algorithms.flow`.
-asking = SRC / "story/asking.py"
+#
+# A fixture whose target no longer exists cannot fail: `reaches` is about spellings, not files, so an absent
+# path matches no spelling and every `want True` case there passes for nothing while the `want False` ones
+# judge a module that is gone. asking.py, this block's old subject, was deleted by `29313f01` and left six
+# such fixtures behind — green, and blind. So the targets are checked before the fixtures are trusted, and a
+# vacuous control is treated as worse than none.
+pins = SRC / "chat/pins.py"
+flow_parts = SRC / "serve/flow_parts.py"
 _fixtures: list[tuple[set[str], Path, bool, str]] = [
-    ({"airlie.story.asking"}, asking, True, "absolute import of the module"),
-    ({"airlie.story"}, asking, False, "a bare parent package import names no leaf"),
-    ({"airlie"}, asking, False, "the root package names no leaf"),
-    ({"airlie.story.asking"}, asking, True, "leaf of `from airlie.story import asking`"),
+    ({"airlie.chat.pins"}, pins, True, "absolute import of the module"),
+    ({"airlie.chat"}, pins, False, "a bare parent package import names no leaf"),
+    ({"airlie"}, pins, False, "the root package names no leaf"),
+    ({"airlie.chat.pins"}, pins, True, "leaf of `from airlie.chat import pins`"),
+    ({"airlie.chat.pins.get"}, pins, True, "`from airlie.chat.pins import get` also spells pins"),
     ({"airlie.workflows"}, SRC / "story/workflows.py", False, "right leaf, wrong parents"),
     ({"airlie.story.workflows.catalog"}, SRC / "story/workflows.py", True, "a child module"),
     ({"airlie.tools.confine"}, SRC / "tools/confine.py", True, "leaf of `from airlie.tools import confine`"),
     ({"airlie.tools"}, SRC / "tools/confine.py", False, "the package alone names no leaf"),
-    ({"airlie.story.asking"}, SRC / "story/asking/__init__.py", True, "a package by its dir"),
+    # A package is reached by its own `__init__.py`, spelled without the file: `import airlie.update` runs
+    # that file, so the package is a module like any other.
+    ({"airlie.update"}, SRC / "update/__init__.py", True, "a package by its dir"),
+    ({"airlie.update.store"}, SRC / "update/__init__.py", True, "a child module reaches the package too"),
     ({"email.policy"}, SRC / "router/policy.py", False, "same leaf, other package"),
     ({"networkx.algorithms.flow"}, SRC / "serve/flow.py", False, "same leaf, vendored tree"),
-    ({"airlie.chat.pins"}, SRC / "chat/pins.py", True, "positive control: a real importer"),
-    ({"airlie.serve.flow_parts"}, SRC / "serve/flow_parts.py", True, "positive control: split modules"),
+    # serve is split into flow.py and flow_parts.py, and each must reach its own file only.
+    ({"airlie.serve.flow_parts"}, flow_parts, True, "positive control: split modules"),
+    # `airlie.serve.flow` names the leaf serve/flow.py, and must not vouch for a *different* same-prefixed
+    # module: this is how `from email.policy import …` stopped crediting router/policy.py.
+    ({"airlie.serve.flow"}, flow_parts, False, "a sibling with the same prefix is not this module"),
 ]
+
+for _target in {f[1] for f in _fixtures}:
+    if not _target.exists():
+        print(f"\nself-check FAILED: a fixture's target is not in the tree — {_target}")
+        sys.exit(2)
 
 for _spelled, _target, _want, _why in _fixtures:
     _got = reaches(_spelled, _target)
