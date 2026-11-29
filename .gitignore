@@ -20,6 +20,12 @@ src/airlie/serve/web_next/
 **/node_modules/*
 .worktrees/
 .qwen/QWEN.local.md
+# Agent scratch: worktrees nested under .qwen, and the throwaway scripts an agent writes while working.
+# Both stay ignored, and both are excluded from the Python gate as well (ruff extend-exclude in
+# pyproject.toml, [tool.skylos] exclude in skylos.toml) — a scratch file with a syntax error makes
+# skylos' coverage INCOMPLETE, and an ignored-but-scanned scratch def would fail `task lint:dead`
+# on code that was never meant to exist.
+.qwen/tmp/
 .qwen/worktrees/
 .cline
 .tmp
