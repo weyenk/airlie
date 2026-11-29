@@ -317,6 +317,8 @@ def _no_real_state_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         return data
 
     monkeypatch.setattr(load, "_read_yaml_with_includes", own_state)
+
+
 @pytest.fixture
 def local_remotes(monkeypatch: pytest.MonkeyPatch) -> None:
     """Publishing as you also reaches a remote on this machine: for a test that publishes to (or fetches from)
