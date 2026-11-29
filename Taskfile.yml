@@ -532,18 +532,23 @@ tasks:
     cmds:
       - '{{.RUN}} mypy'
 
-  lint:dead:
-    desc: "Dead code, two scanners (skylos for symbols — 0 findings as of 2026-11-29 — scripts/dead_scan.py for orphan modules and unreferenced defs); both exit non-zero on findings — skylos --strict gates first, so dead_scan's verdicts only surface once skylos is clean. Advisory only in that it is not in `task check`; ~2m30s run, ~3m to fail"
+  lint:symbols:
+    desc: "skylos' dead-symbol rules only (--strict, so it gates: exit 2 on any finding); 0 findings as of 2026-11-29, and this is the half of `lint:dead` that is in `task static`. ~2m. Skips with a warning when skylos is not installed — it is a uv tool, not a project dependency, and CI's stage-1 image does not have it"
     cmds:
       - cmd: |
           if ! command -v skylos >/dev/null 2>&1; then
-            echo "lint:dead: skylos not installed — run 'uv tool install skylos'; the check is advisory, so continuing" >&2
+            echo "lint:symbols: skylos not installed — run 'uv tool install skylos'; skipping" >&2
             exit 0
           fi
       # Scope must be `.`: a subdirectory reports names used only by files outside that path as dead.
       # --strict is what gates (exit 2 on any finding) — --gate exits 0 even with findings. `select`
       # works only as a flag; under [tool.skylos] in skylos.toml it is silently ignored.
       - skylos . --config-file skylos.toml --no-upload --select SKY-U001,SKY-U002,SKY-U003,SKY-U004,SKY-U005 --strict
+
+  lint:dead:
+    desc: "Dead code, both scanners: skylos' symbols (via `lint:symbols`) then scripts/dead_scan.py's orphan modules and unreferenced defs. Both exit non-zero on findings, and dead_scan's verdicts only surface once skylos is clean, so it runs second. 0 findings on both as of 2026-11-29; only skylos is in `task static` — dead_scan walks the whole import graph and is ~45s more than a push should wait. ~2m30s run, ~3m to fail"
+    cmds:
+      - task: lint:symbols
       # Own exit code: 0 clean, 1 findings, 2 its own self-check failed. Before this it printed findings and
       # exited 0, so this task could never fail on an orphan module — the category skylos cannot cover for
       # Python at all (see skylos.toml), and the one that hid asking.py, satisfied_check.py,
@@ -551,10 +556,11 @@ tasks:
       - '{{.RUN}} python scripts/dead_scan.py'
 
   static:
-    desc: "Stage 1 of the pipeline and the pre-push gate: lint + typecheck, nothing executed"
+    desc: "Stage 1 of the pipeline and the pre-push gate: lint + typecheck + dead symbols, nothing executed"
     cmds:
       - task: lint
       - task: typecheck
+      - task: lint:symbols
 
   test:unit:
     desc: "Stage 2: the lowest level of the pyramid (tests/unit), on this machine as the AGENTS.md gate runs it; CI runs test:unit:image"

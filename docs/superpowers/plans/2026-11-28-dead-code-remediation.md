@@ -180,11 +180,18 @@ Gate on **dead code only**, which is the axis with a verified ~95% true-positive
 SKY-U001,SKY-U002,SKY-U003,SKY-U004,SKY-U005   # functions, imports, variables, classes, parameters
 ```
 
-`task lint:dead` is **advisory today** — it exits 2 with 29 remaining findings on the current `main`
-(the OIDC sign-in work added 2 and, usefully, flagged nothing in `auth/`), so it cannot join
-`task static` yet. Its first command exits 0 when the `skylos` binary is missing: it is a `uv tool`
-install, not a repo dependency, so an absent binary must not fail Stage 1. After B and C are gone, add
-`skylos baseline .` and promote it to the gate.
+`task lint:dead` was **advisory** when this plan was written — 29 findings on `main`, so it could not join
+`task static`. **As of 2026-11-29 it is promoted, half of it:** the branch (`fix/dead-code-remediation`)
+measured **0 findings on skylos --strict and 0 on `dead_scan.py`**, so `lint:dead` was split — skylos' symbol
+rules moved to `lint:symbols` and joined `task static` (and with it CI stage 1 and the pre-push hook), while
+`lint:dead` keeps both scanners and stays manual. dead_scan is deliberately *not* in the push path: it walks
+the whole import graph (~45s) for the category skylos cannot cover at all, and a push should not wait on it;
+it is what `task lint:dead` is for. Its first command still exits 0 when the `skylos` binary is missing — it
+is a `uv tool` install, not a repo dependency, so an absent binary must not fail Stage 1.
+
+`skylos baseline .` is now the wrong move, not a pending one: with 0 findings there is nothing to baseline,
+and a baseline file would let the next regression through quietly. It is only worth taking again if the
+counters climb and the team would rather ratchet than gate.
 
 `require_complete = false` was measured, not assumed: with it set, the tree's 1 unparseable file
 (1 of 856 sources, `.tmp_dump419.py`) still leaves the exit code decided by the findings rather than
@@ -210,6 +217,18 @@ Cost: 34 s on `src` (cache does not help: 33.4 s cold vs 33.5 s warm), 4m19s for
 Status as of 2026-11-28: **step 2 is done** (`skylos.toml`, `scripts/dead_scan.py`, `task lint:dead`,
 7 markers). Steps 1, 3, 4, 5 are not started — nothing has been deleted yet, and the full AGENTS.md
 gate has not been run since these edits.
+
+**Status as of 2026-11-29, on `fix/dead-code-remediation`: steps 1–5 are done and step 6 is closed as
+"do not do".** Steps 3 and 5 came out as deletions rather than repairs (Noah's ruling each time: delete
+the unreachable machinery, do not mark it exempt), and one ruling this session — the 11 remaining skylos
+findings — also swept the 5 modules only their own tests imported. The counters: skylos --strict 29 on
+`main` → **0**; `dead_scan.py` 4 defs + 5 test-only modules + an orphan pass that could not run behind a
+dirty skylos → **all three lists empty, exit 0**. `src/airlie` is 264 files, from 270 at the start of the
+last batch. Step 4's "then `lint:dead` can be promoted" landed as the split described above: skylos'
+symbol rules in `task static`, dead_scan left manual. The measured counters and the cascade rule
+(every deletion batch needs a re-measure, because deleting a caller is what makes a callee reportable)
+are in the SDD ledger at `.superpowers/sdd/2026-11-28-dead-code-remediation/progress.md`, which is
+gitignored and is the detailed history; this plan is the design.
 
 1. **Unblock the gate** — remove `.tmp_dump419.py` (untracked scratch, currently breaks
    `ruff check .`); delete `line-tick.plist` + its `task line:tick:install` + the doc paragraph.
