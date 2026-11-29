@@ -232,14 +232,6 @@ story:
 
 # ---- The line (planning-line P5; docs/superpowers/specs/2026-10-25-line-scheduler-design.md) ---------------------------
 line:
-  home_repo: null                  # owner/name where fix cards are built; null = the remote of the checkout the line runs from
-  transient_retries: 2             # a story blocked by a fetch or engine failure is retried this often per signature
-  mutation_cards: true             # the nightly mutation sweep's survivors become todo fix cards, one per function
-  tick_s: 60                       # task serve runs a beat of the line this often (the launchd agent is the belt, every 15 minutes)
-  serve_ticks: true
-  fanout: 4                        # short asks (consultations, surveys, reads, renders) run this wide beside the build's decode
-  decode_floor_tps: 12.0           # ... and one at a time while the build's last five steps decode under this
-  consult_context: 8192            # the doctor counts each short ask at this context
   # What a card's stage is expected to cost: recorded in stages/<stage>.json and warned at 80 percent, noted at
   # 100, never enforced (the stage's own caps stay the only stops). Wall-clock seconds and tokens (prompt plus
   # completion). The medians doubled over the recorded cards, `uv run python scripts/stage_medians.py`, 2026-10-25:

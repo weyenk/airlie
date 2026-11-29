@@ -99,7 +99,6 @@ from airlie.story.fixes import home_checkout
 from airlie.story.jobs import publish_workflow
 from airlie.story.mockups import OPTION_FILE, mockup_dir, record_pick
 from airlie.story.model import StoryBusy, StoryError, StoryRunning, StorySetupError
-from airlie.story.phase import paused, set_paused
 from airlie.story.publish import Publisher, PublishError
 from airlie.story.restart import FRESH, RestartError, RestartIncomplete
 from airlie.story.state import STAGES
@@ -479,15 +478,6 @@ class InitiativeRequest(BaseModel):
             if not REPOSITORY.fullmatch(r) or ".." in r.split("/"):
                 raise ValueError(f"{r!r} is not owner/name")
         return list(dict.fromkeys(v))
-
-
-class LineRequest(BaseModel):
-    """The line's one switch (planning-line P5b, D7): `paused` true holds every lane's next job (a running
-    one finishes), false lets them go."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    paused: bool
 
 
 class RestartRequest(BaseModel):
@@ -973,7 +963,6 @@ def create_app(
             "line": {
                 "last_tick": None,
                 "line": None,
-                "paused": paused(cfg.observability.state_dir.expanduser()),
                 "lanes": {"build": None, "plan": None},
             },
         }
@@ -1722,12 +1711,6 @@ def create_app(
             )
         except StoryNotFound as e:
             raise HTTPException(404, str(e)) from None
-
-    @app.post("/v1/airlie/line")
-    async def line_switch(req: LineRequest) -> dict[str, Any]:
-        """Pause or resume the line (`<state_dir>/line.paused`): the line row (no timer tick)."""
-        set_paused(cfg.observability.state_dir.expanduser(), req.paused)
-        return await asyncio.to_thread(line_row, cfg, board, last_tick=None, now=now())
 
     @app.get("/v1/airlie/line")
     async def line_get() -> dict[str, Any]:

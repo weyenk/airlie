@@ -17,7 +17,7 @@ from airlie.story import jobs as factory
 from airlie.story.budgets import card_dir
 from airlie.story.costs import queue_hours, size_of_story
 from airlie.story.diagnosis import latest
-from airlie.story.phase import decode_state, paused
+from airlie.story.phase import decode_state
 from airlie.story.state import lock_held
 
 GATES = ("engine", "github")
@@ -89,7 +89,7 @@ def _lane(cfg: AirlieConfig, store: BoardStore, lane: str, now: float) -> dict[s
 
 
 def line_row(cfg: AirlieConfig, store: BoardStore, *, last_tick: float | None, now: float) -> dict[str, Any]:
-    """`{paused, gates: {engine, github}, lanes: {build, plan}, queue_hours, blocked,
+    """`{gates: {engine, github}, lanes: {build, plan}, queue_hours, blocked,
     last_tick}`:
     a lane is null while it is free; a gate is `ok`, `down`, `mismatch` or `unknown` (not asked yet, or the
     beat stopped before it); `blocked` lists the stories in blocked with their diagnosis's class and kind and
@@ -112,7 +112,6 @@ def line_row(cfg: AirlieConfig, store: BoardStore, *, last_tick: float | None, n
             }
         )
     return {
-        "paused": paused(state),
         "gates": {g: gates.get(g, "unknown") for g in GATES},
         "lanes": {"build": _lane(cfg, store, "build", now), "plan": _lane(cfg, store, "plan", now)},
         "queue_hours": queue_hours(store, state),
