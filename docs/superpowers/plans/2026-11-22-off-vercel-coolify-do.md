@@ -4,6 +4,14 @@
 **Written:** 2026-11-23T01:55Z, after re-probing every system named below.
 **Corrected:** 2026-11-23 — factual fixes from plan review (hub `/health` + Node 24, office orchestrator cron,
 real Astro ISR/`/preview/[id]`, openhand Clerk + `pnpm sync`, bridge URL cutover, deferred NAS tunnel work).
+**Corrected:** 2026-11-28 — tailnet-only scope split. `lhr-mcp-server` and `lhr-office` move to **homenet** (Phase 0)
+and are out of Droplet scope; Vercel Blob is deleted, not retained. Sections written against the old "four apps to the
+Droplet, mcp + office stay on Vercel" shape are marked, not silently rewritten — read the marks before executing.
+**Verified:** 2026-11-30 against lhr `origin/main` `e7e4946` — **Phase 0 has shipped** (`6d66e56` #93, corrected by
+#94/#96/#97/#98). Three claims from the 2026-11-28 revision were wrong and are fixed in place: images are **private**
+GHCR packages (GHCR allows no anonymous push), containers serve **plain HTTP** with Caddy owning TLS at its edge, and
+the deploy path is a **Portainer stack** whose env must be entered as stack Env entries, not `env_file`. Also: Vercel
+**shut these services down**, so there is nothing to pause and no Vercel rollback for them.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps are `- [ ]` checkboxes; when a step
 > actually runs, mark it `- [x] ✅ <UTC>` and paste the command output that proves it. This plan spans reboots and
@@ -11,28 +19,39 @@ real Astro ISR/`/preview/[id]`, openhand Clerk + `pnpm sync`, bridge URL cutover
 
 ## Goal
 
-Move four workloads — `airlie-hub`, `lhr` (Astro + marketing homepage), `lhr-office`, `openhand` (`apps/web`) — off
-Vercel Hobby onto one DigitalOcean Droplet running Coolify, reached through the Cloudflare tunnels and Access
-policies that already exist. `ecff-website` and `lhr-mcp-server` stay on Vercel deliberately. Postgres stays where it
-is (Supabase for these four apps). Droplet disk is disposable; Vercel is deleted last.
+Split five Vercel Hobby workloads by audience. **Publicly reachable** — `airlie-hub`, `lhr` (Astro + marketing
+homepage) and `openhand` (`apps/web`) — go off Vercel Hobby onto one DigitalOcean Droplet running Coolify, reached
+through the Cloudflare tunnels and Access policies that already exist. **Tailnet-only** — `lhr-mcp-server` and
+`lhr-office` — go to `homenet` (the fnOS NAS) as containers instead, which is **Phase 0** of this plan and shrinks the
+remaining Droplet scope to three apps; they are not Droplet workloads and never need public ingress. Only
+`ecff-website` stays on Vercel. Postgres stays where it is (Supabase for all of these apps — including office on
+homenet, which needs **no new NAS Postgres**). Vercel Blob is gone entirely (see Phase 0). Droplet disk is disposable;
+Vercel is deleted last.
 
 ## Where things actually run (verified 2026-11-23T01:5Z from this Mac)
 
-Re-run these before trusting the table; they take seconds.
+Re-run these before trusting the table; they take seconds. **The rows below describe the pre-Phase-0 world** — office
+was still Vercel-only and Blob still existed. Re-verify before executing anything that cites them.
 
 | Fact | Value | Command |
 |---|---|---|
 | Vercel account | `weyenks-projects` (CLI 65.5.0) | `vercel whoami` |
 | Vercel production projects | `airlie-hub` → `airlie-hub.vercel.app` (Node 24.x); `project-y1zt3` → `openhand-nine.vercel.app` (Node 24.x); `lhr` → **`lhr-nine.vercel.app`** (Node 26.x); `lhr-office` → `lhr-office-uggj0hebp-weyenks-projects.vercel.app` (Node 24.x); `ecff-website`; `lhr-mcp-server` | `vercel ls` |
 | Hub source | `~/git/airlie/hub` (package under the airlie repo) — Express 5 + `pg`, engines Node `24.x`, `build: tsc -p tsconfig.build.json`, `start: node dist/index.js`. `src/index.ts:12-16` listens **only when `process.env.VERCEL` is unset**, on `PORT ?? "8787"`, **no host arg** (Node default bind — not loopback; `HOST` is unread today). Health is **`GET /health`** (`createApp.ts:36-38`), not `/api/health`. `api/index.ts` re-exports the app default (Vercel form). **No Dockerfile.** Deps: express, pg only — no Vercel Blob, no Clerk, no SIGTERM handler. | read `hub/package.json`, `hub/src/index.ts`, `hub/src/createApp.ts` |
-| Office source | `~/git/lhr/apps/lhr-office` (workspace name `lhr-office`, engines `26.x`) — Express + `@lhr/db` (`pg`); `src/server.ts` exports `createApp(db)`; `api/index.ts` does `export default createApp(db)` and **never listens**; local listen lives only in `scripts/dev.ts` (`PORT ?? 3001`). Bundle: esbuild (`scripts/bundle.mjs`). Cron: **`/api/cron/orchestrator`** (`vercel.json` `0 13 * * *`, bearer `CRON_SECRET`). Health: **`GET /health`**. Tests: single script `vitest run`. Bridge env: `AIRLIE_HUB_URL` + `AIRLIE_HUB_TENANT_KEY` (`src/bridge/config.ts`). | read those files |
+| Office source | **Superseded — Phase 0 shipped; see that section.** Written when office was still a Droplet candidate: `~/git/lhr/apps/lhr-office` (workspace name `lhr-office`, engines `26.x`) — Express + `@lhr/db` (`pg`); `src/server.ts` exports `createApp(db)`; `api/index.ts` did `export default createApp(db)` and never listened. That is no longer the shape: **`src/listen.ts`** now owns the entry (binds `PORT ?? 3001` on `0.0.0.0`, runs the orphan reaper), `src/server.ts` keeps exporting the app for tests, and `scripts/bundle-container.mjs` esbuilds **every dependency into one self-contained file** after six failed strategies for resolving `packages/*` at runtime. Bundle: esbuild (`scripts/bundle.mjs`) for Vercel, `bundle-container.mjs` for the image. Health: **`GET /health`**. Tests: `vitest run`. Bridge env: `AIRLIE_HUB_URL` + `AIRLIE_HUB_TENANT_KEY` — **`AIRLIE_HUB_TENANT_KEY` is required**, `packages/llm` calls `requireEnv` on it, so every LLM-backed step throws when unset while health/auth/CRUD still work. There is **no Prisma**; `vercel.json` still declares the (now uncalled) `crons` entry. | `git show origin/main:apps/lhr-office/src/listen.ts`, `deploy/homenet/README.md` |
 | Astro site source | `~/git/lhr` root — Astro 5 + **`@astrojs/vercel`** with `isr: { expiration: 300, bypassToken: process.env.ISR_BYPASS_TOKEN, exclude: ['/preview/[id]'] }` (`astro.config.mjs:8-14`). Draft preview is `/preview/[id]`, not `/api/preview`. | read `astro.config.mjs` |
 | openhand source | `~/git/openhand` — pnpm + turbo: `apps/{api,mobile,web}`, `infra/Dockerfile.api` exists (**no web Dockerfile**; base `node:25-bookworm-slim`); `apps/web` is Next.js (`prebuild: pnpm sync`, `build: next build`, `start: next start --port 3001`) with **no `output: 'standalone'`**. Still depends on **`@clerk/nextjs`**. | read `apps/web/package.json`, `next.config.ts` |
-| Database | Hub `pg`; `@lhr/db` (`packages/db/src/client.ts`) is a `pg` Pool over **`DATABASE_URL`** with Supabase pooler semantics (`ssl: { rejectUnauthorized: false }`, pool-mode comment). Office uses the same. → these four apps need **no DB move**, only env carry-over. | read `client.ts` |
+| Database | Hub `pg`; `@lhr/db` (`packages/db/src/client.ts`) is a `pg` Pool over **`DATABASE_URL`** with Supabase pooler semantics (`ssl: { rejectUnauthorized: false }`, pool-mode comment). Office uses the same. → all five apps need **no DB move**, only env carry-over — including office on homenet, which
+keeps pointing at Supabase rather than a NAS Postgres. | read `client.ts` |
 | This Mac's tools | present: `doctl` (account *My Team*, droplet limit 10, **0 SSH keys uploaded**), `tailscale`, `gh`, `vercel`, `node 26.5.0` (nvm), `pnpm`; **absent: `cloudflared`, `wrangler`, 1Password CLI (`op`), `docker`** | `command -v …`, `doctl account get` |
 | Tailnet (this Mac 100.96.196.123) | `HomeNet` 100.85.74.36 (NAS), `MacStudio` 100.93.122.125, `tangled-up-wireless-lan` 100.116.97.2, `Robins-Wife-iPhone` | `tailscale status` |
 | SSH aliases (`~/.ssh/config`) | `homenet` → `weyenk@192.168.4.79` (fnOS NAS; `docker` needs root and `sudo -n` is refused → NAS docker work is **operator-run**); `studio` → `weyenkruswicki@192.168.4.33` (hostname `MacStudio`, node 26 + pnpm, and the only host found with `/usr/local/bin/cloudflared`); `air` → `weyenk@100.93.34.15` (host key not yet accepted). **No `droplet` alias yet.** | `grep -A4 '^Host ' ~/.ssh/config` |
 | Nothing here is the Droplet | no DO droplets exist (`doctl compute droplet list` is empty), no Docker on this Mac | verified |
+| Phase 0 — **shipped on lhr `origin/main` `e7e4946`** | `deploy/homenet/` holds `docker-compose.yml` (`ghcr.io/weyenk/lhr-mcp-server:latest` → **3100**, `ghcr.io/weyenk/lhr-office:latest` → **3101**, `pull_policy: always`, `restart: unless-stopped`, curl `/health` checks) plus a 162-line `README.md` runbook and both `*.env.example` files. **Deploy path is a Portainer stack** (`portainer.home.arpa`, plain HTTP:80 behind Caddy, `POST /api/stacks/create/standalone/string?endpointId=3`, capitalised payload keys — `POST /api/stacks` returns **405** on 2.45.2), not `docker compose up` from a host checkout. **`env_file:` does not work under Portainer** — register values as stack Env entries and delete the two blocks. Reach: AdGuard rewrite → Caddy → host port; **containers serve plain HTTP**, so passkeys/WebAuthn do not work there and a docker-bridge container cannot resolve `.home.arpa` (use `http://lhr-office:3101`). | `git show origin/main:deploy/homenet/README.md` |
+| Images are **private**, not public | The first draft of Phase 0 said public; `6e02209` (#94) proved that unimplementable — GHCR has no anonymous push path (the token endpoint 403s an anonymous `pull,push` scope), and `visibility: public` is not an input of build-push-action v6, so it was silently ignored. Publishes authenticate as `GITHUB_TOKEN` with `packages: write`. The NAS's existing GHCR login already pulls both packages (verified by pull + digest compare), so no new PAT unless that breaks. Rollback = the previous `:sha` tag. | `git show origin/main:.github/workflows/build-homenet-images.yml` |
+| Vercel **shut these down** | Phase 0 was forced, not chosen for cost alone: "Vercel shut down these services". There is no `lhr-mcp-server` / `lhr-office` project left to pause, and the README says to treat the Vercel path as unavailable for rollback. | `deploy/homenet/README.md` §Rollback |
+| docker **does** work over `ssh homenet` | `docker` + compose v5.3.1 work as `weyenk` (docker group), no sudo; only `sudo -n` is refused. The SSH-aliases row above ("NAS docker work is **operator-run**") and this plan's blanket `⟪operator: NAS⟫` markings inherit the older wrong note. | README §Portainer caveats |
+| Vercel Blob is gone | `blobStore.ts` / `clientStore.ts` / `oauthStore.ts` / `githubOAuth.ts` deleted in #93; no `@vercel/blob` outside `package-lock.json` on `origin/main`. `MCP_AUTH_TOKEN` gates `/mcp`, checked and discarded; writes use `GITHUB_TOOL_TOKEN` → `AUTHOR_GITHUB_TOKEN`, deliberately separate so a client secret can never become a repo write credential. R2 uploads unchanged. Do **not** carry `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` / `BLOB_READ_WRITE_TOKEN` into the homenet env. | `git show 6d66e56 --stat` |
 
 ## Corrections to the spec's inventory table
 
@@ -44,10 +63,14 @@ Re-run these before trusting the table; they take seconds.
 3. The Astro site's production URL is `lhr-nine.vercel.app` and the Vercel account is `weyenks-projects`, not a
    "kruse-group" team.
 4. Port assumptions: hub listens on **8787** by default; office `scripts/dev.ts` defaults to **3001**; openhand web
-   on **3001**. Coolify service ports must match the container's real bind, not a guessed 3000.
+   on **3001**. Coolify service ports must match the container's real bind, not a guessed 3000. office on homenet
+   binds **3101** (mcp-server **3100**) — the `*.home.arpa` → container-port pair in Phase 0, not 3001.
 5. Spec open note claiming office needs `prisma migrate deploy` is **wrong** — office uses `@lhr/db` / `pg` only.
-   Spec Done-when "five apps" / topology drawing `lhr-mcp` on the Droplet also disagree with the deliberate
-   "mcp + ecff stay on Vercel" decision this plan follows (four apps move).
+6. **(2026-11-28 rewrite of the earlier correction #5.)** The earlier note read the spec's "five apps" / topology
+   drawing `lhr-mcp` on the Droplet as an error against a "mcp + ecff stay on Vercel" decision. The decision changed:
+   both apps now go to **homenet**, and the spec has been redrawn to show them behind AdGuard → Caddy on the NAS. The
+   spec's "five apps" line is gone (three apps move to the Droplet). What still holds is the underlying rule — the
+   topology must match where each app actually lands, and it now does.
 
 ## Still unknown — Task 1 resolves these; do not guess them later
 
@@ -75,7 +98,7 @@ Re-run these before trusting the table; they take seconds.
 - **Ports / TLS path (pick once in Task 1, then stick to it):** Coolify UI is **tailnet-only** (never public 8000).
   App traffic is either (A) existing Cloudflare tunnels → Droplet tailnet IP:container-port, or (B) Cloudflare-proxied
   DNS A/AAAA → Droplet public **80/443** (Caddy/Coolify proxy). Task 4 opens ufw 80/443 so (B) is possible; if Task 1
-  records that all four hostnames stay on tunnels (A), those ports stay unused from the public internet and cutovers
+  records that all three hostnames stay on tunnels (A), those ports stay unused from the public internet and cutovers
   only edit tunnel ingress. Do not mix paths per hostname without writing it in the inventory.
 - **Verification loop, every step:** make the change → `curl --resolve <host>:443:<droplet-ip> -sS https://<host><path>`
   or the service's own health endpoint → `curl -sS https://<real-hostname><path>` through Cloudflare → paste output in
@@ -95,17 +118,110 @@ Re-run these before trusting the table; they take seconds.
 | 4 | Coolify installed, GitHub + GHCR wired, tailscaled on Droplet | Droplet |
 | 5 | Tailnet reachability (tunnel → Droplet, Droplet → NAS if needed) | tailnet policy ⟪operator⟫ |
 | 6 | `hub` image + CI push to GHCR | lhr/airlie repos, GHCR |
-| 7 | `lhr-office` gains a real entrypoint + image | lhr repo, GHCR |
+| — | **Phase 0 (lhr side): `lhr-office` + `lhr-mcp-server` → homenet — DONE** (`6d66e56`; verify per P0.1/P0.2) | homenet NAS |
+| 7 | ~~`lhr-office` gains a real entrypoint + image~~ — **done in Phase 0** (`src/listen.ts` + Dockerfile + GHCR), not a Droplet task | — |
 | 8 | `openhand` web image (standalone) | openhand repo, GHCR |
 | 9 | Astro off `@astrojs/vercel` (ISR replacement) + image | lhr repo, GHCR |
-| 10 | Staging on the Droplet: all four behind `staging.*` + Access | Droplet, Cloudflare |
-| 11 | Orchestrator scheduler consolidated in office (Vercel cron removed after cutover) | lhr repo |
+| 10 | Staging on the Droplet: the three remaining apps behind `staging.*` + Access | Droplet, Cloudflare |
+| 11 | Orchestrator / scheduled jobs — **DEFERRED to the very end, reassess before touching** (out of the migration pass) | none in this pass |
+| 18 | Scheduled jobs — **deferred end-of-plan slot**: reassess whether these 8 jobs keep a schedule, then decide driver/cadence/guard/alert | TBD by reassessment |
 | 12 | Cutover: `airlie-hub` + point bridge/office at new origin | Cloudflare, airlie + lhr config |
 | 13 | Cutover: `web.lhr.life` (Astro site) | Cloudflare |
-| 14 | Cutover: `lhr-office` then `openhand.help` | Cloudflare |
+| 14 | Cutover: ~~`lhr-office` then~~ `openhand.help` | Cloudflare |
 | 15 | Pull-based monitoring (NAS Prometheus) + orchestrator health signal | NAS ⟪operator⟫ |
 | 16 | Backups + Droplet rebuild drill | NAS |
-| 17 | Decommission: pause the four Vercel projects, docs (NAS tunnel retirement = optional follow-up) | Vercel, Cloudflare |
+| 17 | Decommission: pause the remaining Vercel projects, docs (NAS tunnel retirement = optional follow-up) | Vercel, Cloudflare |
+
+**Phase 0 is numbered below, not above,** because the table above is the Droplet sequence and this section is the
+homenet sequence that runs before it. The homenet tasks are numbered `P0.1`/`P0.2` (their own phase heading below), so
+they cannot be confused with Tasks 0–17, whose ground-truth phase keeps its original "Phase 0 — Ground truth" heading.
+
+## Phase 0 (lhr side) — homenet takes the tailnet-only apps — **DONE, lhr `origin/main` `e7e4946`**
+
+Verified 2026-11-30 against `origin/main`, not a branch. Landed as `6d66e56` (#93) and then corrected by #94 (CI push +
+missing mcp Dockerfile), #96 (Portainer is the deploy path), #97 (`env_file` cannot work under Portainer) and #98
+(which office env vars are load-bearing). Treat this section as a record plus a verification checklist; the Droplet work
+below is a three-app migration.
+
+Two things were **forced**, not chosen: Vercel shut these services down, and the images are **private** because GHCR
+permits no anonymous push. A first draft of this revision claimed public images and Caddy-terminated TLS on the
+container — both wrong; corrected below against the merged runbook.
+
+Reach pattern — the same chain `airlie.home.arpa` already uses:
+
+| Name | Chain | Container port |
+|---|---|---|
+| `http://lhr-mcp.home.arpa` | AdGuard rewrite → Caddy `reverse_proxy` → host port | **3100** |
+| `http://lhr-office.home.arpa` | AdGuard rewrite → Caddy `reverse_proxy` → host port | **3101** |
+
+**Caddy owns TLS at its own edge; the containers serve plain HTTP.** Two consequences that matter later: passkeys and
+WebAuthn do not work over a non-secure context (use `https://homenet.taila5f450.ts.net` if one is needed, as airlie
+does), and a container on the docker bridge gets neither AdGuard's DNS nor a tailnet route — so app-to-app calls use
+the compose service name (`http://lhr-office:3101`), never the `.home.arpa` name. Nothing is internet-exposed: no
+public DNS for `*.home.arpa`, no tunnel ingress. Supabase stays the office database — **no new Postgres on the NAS**.
+
+Ship path: `apps/lhr-office/Dockerfile` + `mcp-server/Dockerfile`, composed by `deploy/homenet/docker-compose.yml`;
+`build-homenet-images.yml` builds on merge to `main` and pushes `ghcr.io/weyenk/lhr-mcp-server` and
+`ghcr.io/weyenk/lhr-office` (`latest` + SHA) authenticated as `GITHUB_TOKEN` with `packages: write`; the NAS pulls with
+its pre-existing GHCR login. Deploy is a **Portainer stack** (`lhr-homenet`), like the rest of the NAS.
+
+**Scheduled jobs are off deliberately — and that is not a no-op.** Vercel's cron (`apps/lhr-office/vercel.json`,
+`0 13 * * *` → `/api/cron/orchestrator`) was the only caller and Vercel is gone; there is no in-process scheduler, so all
+**8 registered jobs** in `apps/lhr-office/src/registry.ts` stop firing: `recipe-variant-generator`,
+`recipe-variant-finisher`, `trends-watcher`, `competitor-analysis`, `product-sourcing-criteria`,
+`product-sourcing-search`, `product-sourcing-monetize`, `product-sourcing-brand`. The Agents & Jobs tabs render rows
+those jobs write, so they go visibly stale — not idle. Any later step that assumes a job ran on a clock is **wrong**.
+A driver is documented but **not installed**, and **no driver will be installed in this migration pass** — the operator
+deferred all scheduled/cron work to the very end for reassessment (2026-11-30), so the candidates below are inputs to
+that decision, not a to-do. The documented option is one root-crontab line POSTing `/api/cron/orchestrator` with
+`Authorization: Bearer <CRON_SECRET>`, no app change. Its two cautions: **one hit runs exactly one due
+job**, so a daily hit cannot drain the four daily-cadence jobs (go hourly or revisit cadences), and these pipelines
+commit to the repo and spend Job Bus LLM budget. Task 11 was written as this driver for a Droplet-hosted office, and
+its `ENABLE_ORCHESTRATOR_SCHEDULER` design is superseded.
+
+### Task P0.1: Verify the deployed services (was: stand them up)
+
+**Files:** `~/git/lhr/deploy/homenet/{docker-compose.yml,README.md,*.env.example}`,
+`.github/workflows/build-homenet-images.yml`.
+
+- [ ] Confirm `origin/main` still carries it and the checkout is not stale — this bit once already: `git -C ~/git/lhr
+      fetch && git rev-list --left-right --count main...origin/main` (it was `0 14`). Read lhr facts with
+      `git show origin/main:<path>`, never from a lagging worktree.
+- [ ] Confirm both packages exist and know they are **private** — do not "fix" this by making them public with a
+      manual GitHub UI flip. It does not affect the Droplet phase, but the Droplet's own images **will** be pulled by
+      Coolify, and its pull identity differs from the NAS's `docker login`; settle that in Task 4 rather than assuming
+      the NAS precedent transfers. `gh cr view ghcr.io/weyenk/lhr-mcp-server` / `...lhr-office`.
+- [ ] Pull path proof: `docker pull ghcr.io/weyenk/lhr-mcp-server:latest && docker pull ghcr.io/weyenk/lhr-office:latest`
+      (the box's existing login should already cover both; only create a packages-read PAT if this starts failing).
+- [ ] `curl -sS http://lhr-mcp.home.arpa/health` and `http://lhr-office.home.arpa/health` — **http, not https**. Then
+      confirm from a non-tailnet context that neither name resolves at all; that is the requirement, not an oversight.
+- [ ] Auth actually gates (this is the check that matters, not `/health`): unauthenticated `POST /mcp` → **401**, with
+      `Authorization: Bearer $MCP_AUTH_TOKEN` → 200 **with a non-empty tool list**. An empty list means the GitHub
+      credential is wrong, not that auth works.
+- [ ] Record in `inventory/`: both names, both ports, running digests
+      (`docker image inspect --format '{{index .RepoDigests 0}}'`), and that **digest-pinning is still owed** — the
+      compose file pins `latest` with `pull_policy: always`, and its own comment says to pin after the first deploy.
+
+**Done when:** both answer `/health` over `*.home.arpa` from the tailnet, the 401/200 pair is proven, and the digests
+are recorded.
+
+### Task P0.2: Close out the Vercel side and keep both out of Droplet scope
+
+- [ ] Record the actual state instead of pausing: Vercel shut these down, so verify whether the projects still exist
+      (`vercel ls`) and write what you find. **Do not treat Vercel as a rollback path** — the runbook says to assume it
+      is gone; rollback is the previous `:sha` image tag, so keep a last-known-good digest from P0.1.
+- [ ] Cross-reference with Task 17 — neither project belongs in the Droplet-decommission list.
+- [ ] Vercel Blob store: nothing reads it anymore (no `@vercel/blob` outside `package-lock.json`), so the managed store
+      can be released — after confirming no dashboard-stored data is still wanted. Keep
+      `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` / `BLOB_READ_WRITE_TOKEN` out of the homenet env; the OAuth-era names
+      must not be carried over.
+- [ ] Config debt to log, not fix here: the images are digest-unpinned (`latest` + `pull_policy: always`), and
+      `SUPABASE_JWT_SECRET` is absent from the 9 documented office names while `deploy/homenet/README.md`'s own auth
+      walkthrough says the passkey is verified against it — so the env list may be incomplete.
+- [ ] Commit the inventory diff.
+
+**Done when:** Vercel state is recorded as shut-down (not paused), the Blob store disposition is written down, both apps
+stay out of every later Droplet task, and the config debt above is in the inventory.
 
 ## Phase 0 — Ground truth before anything changes
 
@@ -128,13 +244,17 @@ Re-run these before trusting the table; they take seconds.
 
 **Files:** `~/git/infrastructure/inventory/2026-11-23-baseline.md`.
 
-- [ ] **Vercel side, per project** (the four names from `vercel project ls`):
+- [ ] **Vercel side, per project** (the three Droplet names from `vercel project ls`; the two Phase 0 projects are
+      inventoried too, since P0.2 pauses them):
       `vercel env ls production <project> | awk '{print $1}'` → key **names** only, into the inventory under each app.
       Also `vercel project inspect <project>` for build command / output dir / framework preset — those become the
       Dockerfile's `CMD`/`ENV`, so they must be transcribed, not remembered.
-- [ ] **Orchestrator cron evidence:** `vercel ls lhr-office | tail -5`, then in the Vercel cron log
+- [ ] **Orchestrator cron evidence — record only, decide nothing.** The cron is **deferred to the very end**
+      (2026-11-30) and will be reassessed, so capture the facts now while they are still observable and draw no
+      conclusion: `vercel ls lhr-office | tail -5`, then in the Vercel cron log
       ⟪operator: vercel.com ⟫ record whether `/api/cron/orchestrator` (`vercel.json` schedule `0 13 * * *`)
-      has fired in the last 7 days.
+      has fired in the last 7 days. Note that Vercel shut the project down, so "no recent fire" is expected and is
+      not itself a finding.
 - [ ] **Who serves the tunnels.** On each tailnet host that owns the `lhr.life` zone traffic:
       `sudo launchctl list | grep -i cloudflared; ps aux | grep -i [c]loudflared; sudo ls /etc/cloudflared /usr/local/etc/cloudflared 2>/dev/null`
       (this Mac: nothing; NAS: no `~/.cloudflared`; check `studio` first, then the NAS container list).
@@ -167,15 +287,53 @@ empty, stop and ask — do not fill it in from memory.
   lives there and where the live copy is (this is what makes the repo the source of truth).
 - `~/git/infrastructure/.gitignore` — `.secrets/`, `*.env`, `inventory/*-secrets.md`.
 
-- [ ] Write the four files. `preflight.sh` checks: `doctl compute droplet list` reachable; `ssh nas true`,
-      `ssh studio true`; `tailscale status --peers=false`; `docker` **absent is OK and prints**
-      `MISSING docker — images are built in GitHub Actions (Task 6+), not here`; `op` may be missing (recorded in
-      Global rules).
-- [ ] `cd ~/git/infrastructure && git init -b main && gh repo create infrastructure --private --source=. --push`
-      (verify the created repo name/visibility in the output).
-- [ ] `script/preflight.sh` → paste output into the checkbox line.
+- [x] ✅ 2026-11-30T18:40Z Written: `script/lib.sh`, `script/preflight.sh`, the five directory READMEs,
+      `.gitignore` (already carried the three patterns; added `.DS_Store`). `op` is named as
+      expected-absent. Reviewed by an independent reviewer, 2 Important findings fixed (see
+      `.superpowers/sdd/2026-11-22-off-vercel-coolify-do/ledger.md`).
+- [~] ⛔ 2026-11-30 — **this step is wrong and was not executed.** `~/git/infrastructure` was already a git
+      repo on branch `master` with two inventory commits (`b97627d`, `000a312`) and **no remote**.
+      `git init -b main` and `gh repo create … --push` were both skipped; operator ruled the repo stays
+      local-only until it has a chosen push destination. Commits since: `eeb416e`, `8af3888`, `1a802c1`.
+- [x] ✅ 2026-11-30T18:40Z `script/preflight.sh` → exit 0. Full output below; also saved at
+      `.superpowers/sdd/2026-11-22-off-vercel-coolify-do/task-2-preflight-output.txt`.
+      Note `droplet limit 10` (this plan's tooling table says the limit reads null — it does not), and
+      `doctl compute droplet list` returns zero rows because **no droplet exists yet**.
 
-**Commit:** `infrastructure: skeleton, preflight, guardrails`.
+      ```
+      tooling
+        OK       doctl /opt/homebrew/bin/doctl
+        OK       gh /opt/homebrew/bin/gh
+        OK       git /opt/homebrew/bin/git
+        OK       jq /opt/homebrew/bin/jq
+        OK       cloudflared /opt/homebrew/bin/cloudflared
+        OK       tailscale /usr/local/bin/tailscale
+        OK       ssh /usr/bin/ssh
+        OK       vercel /Users/noahkruswicki/.nvm/versions/node/v26.12.1/bin/vercel
+        DEGRADED op — expected absent: secrets come from the iCloud folder, not 1Password
+        DEGRADED MISSING docker — images are built in GitHub Actions (Task 6+), not here
+
+      identities (account names only, never values)
+        OK       doctl compute accessible
+        OK       doctl authenticated
+        OK       gh as weyenk
+        OK       vercel as weyenk
+
+      reachability
+        OK       nas via homenet
+        OK       studio via studio
+        DEGRADED droplet — no target configured (expected before the Droplet exists)
+
+      tailnet
+        OK       tailscale up: 100.93.34.15
+
+      secrets vault
+        DEGRADED MISSING ~/Library/Mobile Documents/com~apple~CloudDocs/lhr-secrets — the plan's Global
+        rules name this as the env store; it is not on this box
+      ```
+
+**Commit:** `infrastructure: skeleton, preflight, guardrails` — delivered instead as three commits on
+`master` (`eeb416e` skeleton, `8af3888` review fixes, `1a802c1` op).
 
 ## Phase 1 — The Droplet ("dobby") exists and is the only new box
 
@@ -255,6 +413,9 @@ pull — `docker image inspect --format '{{index .RepoDigests 0}}'` on the Dropl
 Each app also needs its **staging** deploy key, because staging on the Droplet uses `pull_policy: always` (that is what
 the "local staging" finding means — it is not Vercel's staging).
 
+**Scope after Phase 0:** three apps here — `hub` (T6), `openhand` web (T8), the Astro site (T9). `lhr-office` no longer
+builds a Droplet image; its image comes from the homenet workflow instead.
+
 ### Task 6: `hub` — image + CI, deployed to staging
 
 **Files:**
@@ -291,7 +452,14 @@ the "local staging" finding means — it is not Vercel's staging).
 
 **Done when:** CI pushes `:staging`, and the container answers **`/health`** on the Droplet over its tailnet IP.
 
-### Task 7: `lhr-office` — make it runnable outside Vercel, then image it
+### Task 7: `lhr-office` — **out of Droplet scope (moved to Phase 0)**
+
+Kept for the record; do not execute it as a Droplet task. Office already shipped to homenet — the entry is
+`apps/lhr-office/src/listen.ts`, the image is `ghcr.io/weyenk/lhr-office` built by `build-homenet-images.yml`, and the
+deploy is the Portainer stack in `deploy/homenet/` (Phase 0), so all the "make it runnable" work below is done. Read it
+only for facts that still hold (workspace name `lhr-office`, `GET /health`, esbuild bundling, no Prisma) and for
+Task 12's `AIRLIE_HUB_URL`. Note the container bundles **every** dependency into one file — copy that shape for any new
+image here, since plain `node_modules` resolution of `packages/*` failed six ways before that worked.
 
 Today production has **no long-lived listen**: `api/index.ts` is `export default createApp(db)` for Vercel, and the
 only listen is `scripts/dev.ts`. The cron that must keep working is **`/api/cron/orchestrator`** (not a daily-brief).
@@ -400,26 +568,52 @@ has pushed a `:staging` image.
 **Files:** `~/git/infrastructure/cloudflared/ingress.md` (paste-back blocks per tunnel, live host recorded in Task 1).
 
 - [ ] Coolify: one **staging** environment (already exists on the old LAN box; recreate it here so the new box is
-      self-contained) and point each of the four services at their `:staging` tag with `pull_policy: always`.
+      self-contained) and point each of the three services at their `:staging` tag with `pull_policy: always`.
 - [ ] DNS ⟫operator⟫: one A record `staging.lhr.life → <dobby public IP>` (proxied is fine and preferred, so the
       origin needs no public listener besides 80/443). Caddy on the Droplet serves
-      `staging.airlie-hub.<host-from-Task-1>`, `staging.web.lhr.life`, `staging.lhr-office.<host>`,
+      `staging.airlie-hub.<host-from-Task-1>`, `staging.web.lhr.life`,
       `staging.openhand.help` — a wildcard `*.staging.lhr.life` is simpler if you prefer it; pick one and write it in
       `caddy/Caddyfile`.
 - [ ] Cloudflare Access ⟫operator⟫: one self-hosted application covering the staging hostnames, policy = allow your
       email only. Verify from this Mac with `curl -sI` (expect a redirect to `dash.cloudflare.com/...access`), which is
       also the proof required in spec §7.
-- [ ] All four staging services restarted once and re-checked (hub **`/health`**, office **`/health`**, Astro pages,
+- [ ] All three staging services restarted once and re-checked (hub **`/health`**, Astro pages,
       openhand `/` + a static chunk). Commit.
 
-**Done when:** the four staging URLs respond through Access, each returning the container's own health body, and
+**Done when:** the three staging URLs respond through Access, each returning the container's own health body, and
 `ssh dobby 'docker ps'` shows no restart loop.
 
-### Task 11: Orchestrator — move the clock out of Vercel without double-running
+### Task 11: Orchestrator — **DEFERRED to the very end (operator decision 2026-11-30); reassess before touching**
 
-Production today: `vercel.json` cron `0 13 * * *` → **`/api/cron/orchestrator`**, handled in `src/server.ts` via
-`handleCron` → `runDueJob(db, registry)` with bearer `CRON_SECRET`. There is **no** `daily-brief` route. Staging and
-production will exist **at the same time**, so an unguarded in-process scheduler double-fires due jobs.
+**Do not execute this task during the migration pass.** The operator is reassessing whether these jobs keep their
+schedule, or a different shape entirely, so nothing here — not the driver, not the cadence, not the guard — is
+settled. The plan's own answer (the NAS crontab line below) is one *candidate*, not a decision, and the
+`ENABLE_ORCHESTRATOR_SCHEDULER` in-process scheduler below is a **superseded design** that should not be built unless
+the reassessment lands on it.
+
+Reassessment inputs worth having in hand, from the runbook: `registry.ts` registers 8 jobs (4 daily, 4 weekly);
+one hit to `/api/cron/orchestrator` runs exactly **one** due job, so a daily driver cannot drain the four daily jobs;
+the jobs are real side-effecting pipelines (they commit to the repo and spend Job Bus LLM budget); the Agents & Jobs
+tabs render rows they write, so they go visibly stale rather than quietly idle.
+
+Historical context, kept because it explains the task's shape. This task assumed office would run on the Droplet, where an in-process scheduler behind
+`ENABLE_ORCHESTRATOR_SCHEDULER` was a clean replacement for Vercel cron. That assumption is gone: office runs on
+homenet (Phase 0, shipped), Vercel shut down before it could be paused, and **no Droplet task drives the orchestrator
+anymore**. All 8 registered jobs are unscheduled.
+
+The driver question is no longer open in the abstract, but it is **still not decided** — `deploy/homenet/README.md`
+documents one candidate: a **root-crontab line**
+on the NAS hitting `/api/cron/orchestrator` with `Authorization: Bearer <CRON_SECRET>` (GET or POST both work, 401
+otherwise), no app change. Before installing it, read its two cautions: one hit runs exactly **one** due job (a daily
+hit cannot drain the four daily-cadence jobs — go hourly or revisit cadences), and these pipelines commit to the repo
+and spend Job Bus LLM budget. **Both belong to the deferred reassessment:** do not add the line and do not record a
+cadence decision yet.
+
+If the reassessment keeps scheduled work at all, it will still need the double-fire guard and `/health` observability
+(one hit per due job is a serialization guarantee, not an idempotency proof) — those two items are safe to keep in
+reserve, but are **not** to be built as part of the migration pass.
+
+The rest of this task is kept as written and is **superseded where it names Coolify or a Droplet deploy target**:
 
 **Files:**
 - Keep cron handlers in `~/git/lhr/apps/lhr-office/src/server.ts` (already the single source)
@@ -465,8 +659,10 @@ Everything else calls the hub, so it moves before its consumers — then **point
 - [ ] **Consumer config (required by the design):**
       - airlie: set `bridge.job_bus_url` to `https://<hub-host>/api/v1` in the live config (`airlie.local.yaml` /
         deploy host — see `src/airlie/config/schema.py`; unset raises). Restart/reload the bridge so it uses it.
-      - office Coolify (staging + prep production env): `AIRLIE_HUB_URL` (+ `AIRLIE_HUB_TENANT_KEY`) to the new
-        origin. A competitor/bridge call that hits the hub proves the wire.
+      - office: `AIRLIE_HUB_URL` (+ `AIRLIE_HUB_TENANT_KEY`, which is **required** — `packages/llm` calls `requireEnv`
+        on it) updated on the **homenet Portainer stack** — as stack Env entries, not an `env_file` on the NAS — pointed
+        at the new **public** hub origin. Office sits on the tailnet, so a `*.home.arpa` value here is wrong; the hub is
+        a Droplet service. A competitor/bridge call that hits the hub proves the wire.
 - [ ] Hub auth smoke: one tenant-authenticated API call and one worker claim/heartbeat against the new origin; watch
       logs for auth failures (hub has **no** Clerk).
 - [ ] Record hostname, old/new ingress (or DNS), timestamps. Commit `infrastructure` (+ config diffs in airlie/lhr as
@@ -490,26 +686,20 @@ Hub does **not** serve a marketing `/` today (no `hub/src/routes/marketing.ts`);
 
 **Done when:** `web.lhr.life` is Astro on the Droplet, draft preview still works, hub cutover from Task 12 still green.
 
-### Task 14: `lhr-office`, then `openhand.help`
+### Task 14: `openhand.help` (office cutover removed — it left Vercel in Phase 0)
 
-Same procedure, two hostnames, not one commit.
-
-- [ ] Office: re-point → verify `/health` + Supabase sign-in + one real action (e.g. jobs/candidates UI) + one
-      orchestrator tick evidence (`lastOrchestratorIso` or cron-compatible manual `GET /api/cron/orchestrator` with
-      `CRON_SECRET`). **Then** set `ENABLE_ORCHESTRATOR_SCHEDULER=true` in Coolify production, confirm the next due
-      window runs **once** (Vercel cron still present until the next step — prefer disabling Vercel cron the same day
-      after the first good in-process run, or pause the Vercel project only after scheduler proof). Remove the `crons`
-      block from `apps/lhr-office/vercel.json` once the in-process scheduler is proven so a Vercel redeploy cannot
-      double-fire.
 - [ ] openhand: re-point `openhand.help` → verify `/` + static chunks from the new origin, **Clerk** sign-in, one
       protected action. Postgres/InstantDB stay as today; missing `.next/static` is still the usual 200-with-broken-JS
       failure — check assets before suspecting auth.
-- [ ] Between the two, `curl -sI https://openhand.help` to prove office's change did not disturb it if they share a
-      tunnel restart.
-- [ ] Commit `infrastructure` with both ingress/DNS diffs.
+- [ ] Nothing here touches office: it is a homenet container at `http://lhr-office.home.arpa` with no public hostname
+      and no Cloudflare ingress to re-point. An old `office.loveheatrelationship.com` / `*.vercel.app` name is dead —
+      Vercel shut it down in Phase 0 — so leave that DNS alone rather than "rolling back" to it. If Supabase auth needs
+      a secure redirect, that is the plain-HTTP constraint in Phase 0, not a Droplet problem: use
+      `https://homenet.taila5f450.ts.net` the way airlie does.
+- [ ] Commit `infrastructure` with the ingress/DNS diff.
 
-**Done when:** all four hostnames are on the Droplet, each with a logged auth walkthrough, orchestrator is not
-double-firing, and no Vercel project is deleted yet.
+**Done when:** all three public hostnames are on the Droplet, each with a logged auth walkthrough, and no Vercel
+project is deleted yet.
 
 ## Phase 5 — Monitoring, backups, decommission
 
@@ -519,12 +709,20 @@ double-firing, and no Vercel project is deleted yet.
       the Droplet over Tailscale. Record which exporters need to exist and make them real Coolify services on the
       Droplet (`node-exporter`, and cAdvisor if you want per-container CPU) — bound to the **tailscale interface only**,
       never public `0.0.0.0`.
-- [ ] Alert rules (existing system only — no second alert stack): `up == 0` per Droplet target for 5m; one alert on
-      office `/health` orchestrator fields from Task 11 (`lastOrchestratorIso` older than ~36h, or
-      `lastOrchestratorError` non-empty — metric or `blackbox_exporter` JSON probe; match existing convention). Also
-      blackbox HTTPS probes for the four public hostnames (spec).
-- [ ] Keep Vercel-era uptime checks for what stays on Vercel (`ecff-website` / `www.ecff.club`, `lhr-mcp-server`) and
-      for NAS apps the Droplet does not front.
+- [ ] Alert rules (existing system only — no second alert stack): `up == 0` per Droplet target for 5m. Also
+      blackbox HTTPS probes for the three public hostnames (spec).
+- [ ] **Do NOT build the orchestrator-freshness alert yet.** The `lastOrchestratorIso` / `lastOrchestratorError` rule
+      from Task 11 is part of the **deferred** scheduling reassessment — the fields do not exist yet and the clock may
+      not come back in this shape. Ship Task 15 without it, and add it in the same pass that decides the driver.
+- [ ] Probe the two homenet services over **`http://lhr-mcp.home.arpa/health`** and `http://lhr-office.home.arpa/health`
+      (plain HTTP — a `https://` or `:3100` probe target is wrong; Caddy proxies by `server_name`, so probe the name,
+      not the port). They have no public hostname, so no public blackbox probe can see them; scrape from the NAS or
+      another tailnet/LAN host. The NAS's **monitoring stack is Portainer stack id 4**, so this is an existing-Prometheus
+      change, not a new deployment. Office still has **no cron driver and none is being installed in this pass** — the
+      scheduling work is deferred (see Task 11), so nothing here should assume an orchestrator clock exists.
+- [ ] Keep Vercel-era uptime checks for what still lives on Vercel (`ecff-website` / `www.ecff.club`) — but confirm the
+      project exists first; Vercel already shut down `lhr-mcp-server` and `lhr-office` without asking. Their uptime
+      checks are gone with them, and the homenet probe above replaces the MCP server's.
 - [ ] Verify by deleting one target deliberately, watching the alert fire, then restoring it. Commit
       `infrastructure/monitoring/`.
 
@@ -536,7 +734,7 @@ double-firing, and no Vercel project is deleted yet.
       we back it up. What **is** ours: Coolify's own Postgres (its config/env), which Coolify can back up on a schedule;
       enable that and confirm a dump exists on disk. `ssh dobby 'ls -la /data/coolify/backups 2>/dev/null || true'`.
 - [ ] **Rebuild drill** (the spec's "test it by rebuilding the Droplet"): create a throwaway Droplet from the latest
-      snapshot, run the recorded bootstrap script, and confirm the four services come back from images + Coolify env
+      snapshot, run the recorded bootstrap script, and confirm the three services come back from images + Coolify env
       without your hands. Destroy the throwaway immediately after; record timings in
       `~/Library/Mobile\ Documents/com~apple~CloudDocs/secrets/deploy-credentials.md` under a `recovery` heading.
 
@@ -544,10 +742,12 @@ double-firing, and no Vercel project is deleted yet.
 
 Only after every app has soaked ≥1 day behind the Droplet.
 
-- [ ] Vercel ⟫operator⟫: pause `airlie-hub`, `lhr`, `lhr-office`, `openhand` (dashboard, not `vercel rm`). Keep
-      `ecff-website` and `lhr-mcp-server`. Note: pausing stops Hobby crons — Task 14 must already have proven the
-      in-process orchestrator.
-- [ ] Re-point nothing back; verify each app twice more over the next two days, then delete the four Vercel projects
+- [ ] Vercel ⟫operator⟫: pause `airlie-hub`, `lhr`, `openhand` (dashboard, not `vercel rm`) — **verify each still exists
+      first**. Keep `ecff-website`. `lhr-mcp-server` and `lhr-office` are **not** in this list: **Vercel shut them down
+      on its own** in Phase 0, so do not write further steps that assume a project survives there, and do not count on
+      Vercel as a rollback origin. Pausing stops Hobby crons; office lost its cron earlier, in Phase 0, so this is not
+      the moment scheduling ends (Task 11).
+- [ ] Re-point nothing back; verify each app twice more over the next two days, then delete the three Vercel projects
       and remove dead `vercel.json` / adapter leftovers from the moved apps' repos.
 - [ ] Old LAN Coolify: delete *duplicated apps* only (`⟪operator⟫`); the box itself stays ("delete apps, not boxes").
 - [ ] Docs: append `## Outcome` to the design spec (each hostname → what serves it); update
@@ -555,16 +755,19 @@ Only after every app has soaked ≥1 day behind the Droplet.
 - [ ] Close-out: pending commits in affected repos; `git status` clean where you expected clean.
 
 **Out of scope for this plan (optional follow-up):** retiring NAS `cloudflared` routes for apps that never left the
-NAS (`pool`, `homelab`, …) in favor of LAN Caddy. Do not block decommission of the four Vercel apps on that work.
+NAS (`pool`, `homelab`, …) in favor of LAN Caddy. Do not block decommission of the remaining Vercel apps on that work.
 
 ---
 
 ## Self-review notes (author, 2026-11-23T02:0Z; corrected 2026-11-23 after plan review)
 
-- Spec coverage: §1 Droplet ✓ T3-5; §2 images/CI ✓ T6-9; §3 per-app cutover ✓ T10-14 (ecff and `lhr-mcp-server`
-  deliberately excluded); §4 monitoring ✓ T15; §5 backups/rebuild ✓ T16; §6 decommission/docs ✓ T17.
-  Bridge URL cutover (`bridge.job_bus_url`, `AIRLIE_HUB_URL`) is explicit in T12. Orchestrator re-home matches spec
-  cutover step 5 (not a nonexistent daily-brief).
+- Spec coverage: §1 Droplet ✓ T3-5; §2 images/CI ✓ T6-9; §3 per-app cutover ✓ T10-14 (only `ecff-website` was ever
+  going to stay on Vercel; `lhr-mcp-server` and `lhr-office` left Vercel in Phase 0 — which Vercel itself forced — and
+  never joined the Droplet); §4 monitoring ✓ T15;
+  §5 backups/rebuild ✓ T16; §6 decommission/docs ✓ T17.
+  Bridge URL cutover (`bridge.job_bus_url`, `AIRLIE_HUB_URL`) is explicit in T12. Orchestrator re-home is **not** covered
+  by this pass — it is deferred to the end (T11 / T18) pending a reassessment, so the spec's cutover step 5 should be
+  read as "deliberately off", not as work this plan completes.
 - **Corrections applied after review (do not reintroduce):**
   - Hub health **`/health`**; engines/image **Node 24**; listen has no host/`HOST` today; no Clerk; no marketing route.
   - Office cron **`/api/cron/orchestrator`**; workspace **`lhr-office`**; vitest; bridge env
@@ -572,8 +775,10 @@ NAS (`pool`, `homelab`, …) in favor of LAN Caddy. Do not block decommission of
   - Astro ISR shape matches `astro.config.mjs` (`isr` + `/preview/[id]` + `ISR_BYPASS_TOKEN`).
   - openhand still uses **Clerk**; `prebuild` is `pnpm sync`; add `output: 'standalone'`.
   - TLS path A vs B recorded once; Coolify UI tailnet-only; NAS tunnel retirement deferred.
-- Mid-flight revision risks: ISR → per-request cost (T9); staging hostname scheme (T10); orchestrator double-fire
-  window between enabling `ENABLE_ORCHESTRATOR_SCHEDULER` and removing Vercel cron (T14).
+- Mid-flight revision risks: ISR → per-request cost (T9); staging hostname scheme (T10). The old third risk — the
+  orchestrator double-fire window between enabling `ENABLE_ORCHESTRATOR_SCHEDULER` and removing Vercel cron — **no
+  longer applies in this pass**: that scheduler is a superseded design and all scheduling work is deferred to the end
+  (T11 / T18), so there is nothing to double-fire.
 
 
 
