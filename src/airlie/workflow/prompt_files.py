@@ -17,12 +17,6 @@ from airlie.prompts import hub
 from airlie.prompts.hub import PromptError, PromptText
 
 PREFIX = "prompt:"
-FEEDBACK = "feedback"
-
-
-def rule_ids() -> set[str]:
-    """The ids of the hub's rules: the files a node may name without a draft carrying them."""
-    return {p.id for p in hub.load().values() if p.kind == "rule"}
 
 
 def prompt_text(id: str, texts: Mapping[str, PromptText]) -> PromptText:
@@ -51,13 +45,6 @@ def render_value(value: object) -> str:
     if isinstance(value, Mapping | Sequence):
         return json.dumps(value, indent=1, default=str)
     return str(value)
-
-
-def _feedback(reason: str | None, carried: object) -> str:
-    """The `feedback` field: why the last reply did not parse, then what a loop carried back, a blank line
-    between; blank on a first try."""
-    parts = [reason or "", render_value(carried) if carried is not None else ""]
-    return "\n\n".join(p for p in parts if p)
 
 
 def parse_draft_prompts(prompts: Mapping[str, str]) -> dict[str, PromptText]:

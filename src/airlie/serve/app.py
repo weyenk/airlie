@@ -28,6 +28,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from airlie import __version__
 from airlie.auth.api import PUBLIC_PATHS, auth_router, set_session_cookie
+from airlie.auth.oidc_wiring import build_oidc_flow
 from airlie.auth.principal import SESSION_COOKIE, NotInvited, Principal, Resolver
 from airlie.auth.store import AuthStore
 from airlie.board import BoardStore
@@ -98,7 +99,6 @@ from airlie.story.fixes import home_checkout
 from airlie.story.jobs import publish_workflow
 from airlie.story.mockups import OPTION_FILE, mockup_dir, record_pick
 from airlie.story.model import StoryBusy, StoryError, StoryRunning, StorySetupError
-from airlie.story.phase import paused, set_paused
 from airlie.story.publish import Publisher, PublishError
 from airlie.story.restart import FRESH, RestartError, RestartIncomplete
 from airlie.story.state import STAGES
@@ -480,15 +480,6 @@ class InitiativeRequest(BaseModel):
         return list(dict.fromkeys(v))
 
 
-class LineRequest(BaseModel):
-    """The line's one switch (planning-line P5b, D7): `paused` true holds every lane's next job (a running
-    one finishes), false lets them go."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    paused: bool
-
-
 class RestartRequest(BaseModel):
     """Where to start a story over from (`from`): `refine` (from scratch, the default), a later step
     (`layers`, `amigos`, `packages`) or `layer-NN` (airlie.story.restart)."""
@@ -831,15 +822,32 @@ def create_app(
         return response
 
     def _renew_session(request: Request, response: Response) -> None:
-        """A sign-in with under half its days left is extended on use (same token, so a request in flight
-        with the old cookie keeps working); an idle one runs out."""
+        """A sign-in with under half its life left is extended on use (same token, so a request in flight with
+        the old cookie keeps working); an idle one runs out.
+
+        How far it may be extended is the store's answer rather than this function's: `session_renewal`
+        pairs the expiry with a ceiling, and a session minted through an IdP carries one
+        (`auth.oidc.session_hours`, fixed when the callback minted it). Renewing such a session to
+        `session_days` would be exactly the drift the spec names — a person the IdP has already deactivated
+        holding a self-renewing airlie cookie — and this is the only place it can be prevented, because the
+        route that minted the session is not the one renewing it.
+        So the extension is clamped to the ceiling, and a session already at it is left alone entirely: no
+        Set-Cookie, so the browser's own expiry is not pushed out from under it either.
+        """
         token = request.cookies.get(SESSION_COOKIE)
         if token is None:
             return
-        left = store.session_expires_at(token)
-        if left is not None and left - now() < cfg.auth.session_days * 86400 / 2:
-            store.extend_session(token, cfg.auth.session_days)
-            set_session_cookie(response, request, cfg.auth, token, cfg.auth.session_days)
+        left, ceiling = store.session_renewal(token)
+        if left is None:
+            return
+        horizon = cfg.auth.session_days * 86400
+        if left - now() >= horizon / 2:
+            return  # still young: nothing to do, and no Set-Cookie to write
+        limit = horizon if ceiling is None else min(horizon, ceiling - now())
+        if limit <= 0:
+            return  # at or past its ceiling: it ends on its own, and signing in again is the way back
+        store.extend_session(token, limit / 86400)
+        set_session_cookie(response, request, cfg.auth, token, limit)
 
     app.include_router(
         auth_router(
@@ -848,6 +856,7 @@ def create_app(
             cfg.auth,
             now=now,
             update_panel=cfg.update.enabled and cfg.update.panel,
+            oidc=build_oidc_flow(cfg, store=store, transport=transport, now=now),
         )
     )
 
@@ -943,7 +952,8 @@ def create_app(
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        # `line` kept for clients that still read it; the timer ticker is gone — no last_tick / lanes.
+        # `line` kept for clients that still read it; the timer ticker is gone, and with the beat the lanes
+        # that filled it — no last_tick / lanes to report.
         return {
             "status": "ok",
             "roles": list(cfg.roles),
@@ -954,8 +964,6 @@ def create_app(
             "line": {
                 "last_tick": None,
                 "line": None,
-                "paused": paused(cfg.observability.state_dir.expanduser()),
-                "lanes": {"build": None, "plan": None},
             },
         }
 
@@ -1704,21 +1712,15 @@ def create_app(
         except StoryNotFound as e:
             raise HTTPException(404, str(e)) from None
 
-    @app.post("/v1/airlie/line")
-    async def line_switch(req: LineRequest) -> dict[str, Any]:
-        """Pause or resume the line (`<state_dir>/line.paused`): the line row (no timer tick)."""
-        set_paused(cfg.observability.state_dir.expanduser(), req.paused)
-        return await asyncio.to_thread(line_row, cfg, board, last_tick=None, now=now())
-
     @app.get("/v1/airlie/line")
     async def line_get() -> dict[str, Any]:
-        """The line as one row (planning-line P5b, D11): paused, the gates, what each lane is doing, the hours
-        queued, the blocked stories with their diagnosis and fix card."""
+        """The line as one row (planning-line P5b, D11): the gates, the hours queued, the blocked stories with
+        their diagnosis and fix card."""
         return await asyncio.to_thread(line_row, cfg, board, last_tick=None, now=now())
 
     @app.get("/v1/airlie/line/events")
     async def line_events_get(limit: int = Query(100, ge=1, le=1000)) -> dict[str, Any]:
-        """The tail of the line's own log (`line/events.jsonl`): ticks, gates, lanes, pauses, fixes."""
+        """The tail of the line's own log (`line/events.jsonl`): ticks, gates, pauses, fixes."""
         return {"events": line_events_tail(cfg.observability.state_dir.expanduser(), limit)}
 
     @app.get("/v1/airlie/line/stats")

@@ -506,24 +506,3 @@ def bundle_users(cfg: AirlieConfig, drafts: Mapping[str, str]) -> dict[str, list
 def used_by(cfg: AirlieConfig, drafts: Mapping[str, str], name: str) -> list[str]:
     """The other workflows whose `bundle` nodes run workflow `name` (`bundle_users`)."""
     return bundle_users(cfg, drafts).get(name, [])
-
-
-def has_node(spec: WorkflowSpec, name: str) -> bool:
-    return name in spec.nodes
-
-
-def workflow_for(
-    pipe: StoryPipeline, st: StoryState, card: Card, name: str | None = None
-) -> tuple[str, dict[str, WorkflowSpec], dict[str, str]]:
-    """The workflow `st` runs and the drafts' prompt files it may name: its snapshot, else `name` (the
-    card's, `card_workflow`, unless given), resolved (the pipeline's drafts and their prompts read now) and
-    snapshotted into the state, saved."""
-    if st.workflow is not None:
-        return from_snapshot(st.workflow)
-    name = name or card_workflow(card)
-    prompts = pipe.draft_prompts()
-    specs = resolve_workflows(pipe.cfg, pipe.drafts(), name, prompts=prompts)
-    texts = closure_prompts(prompts, drafted(pipe.cfg, specs))
-    st.workflow = snapshot(name, specs, texts)
-    st.save()
-    return name, specs, texts

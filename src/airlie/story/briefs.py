@@ -474,25 +474,6 @@ def built_so_far(diff: str) -> str:
     return _clip("\n".join(lines), BUILT_CHARS)
 
 
-def _layer_context(story: Story, layers: tuple[Layer, ...], i: int, built: str, guide: str = "") -> str:
-    """What a role told about layer `i` reads first: the story, the layer's place in the stack and its
-    scope, the later layers it leaves alone, the digest of the earlier ones (`built`, from built_so_far) and
-    the code guide."""
-    layer = layers[i]
-    later = ", ".join(f"{j + 1:02d} {x.title}" for j, x in enumerate(layers) if j > i) or "none"
-    context = (
-        f"Story: {story.title}. {story.summary}\n"
-        f"This is layer {i + 1} of {len(layers)} of a stacked change: {layer.title}.\n"
-        f"Scope of this layer: {layer.scope}\n"
-        f"Later layers (not yours; leave their work alone): {later}"
-    )
-    if built:
-        context += f"\n\n{built}"
-    if guide:
-        context += f"\n\n## {GUIDE_HEADING}\n{guide}"
-    return context
-
-
 def _files_section(layer: Layer) -> str:
     """The layer's files and the interfaces at its boundary, as the architect split the story."""
     lines = ["## Files and interfaces"]

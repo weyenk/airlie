@@ -389,8 +389,8 @@ class PytestChecks:
 
     async def outcomes(self, worktree: Path, tests: Sequence[str]) -> dict[str, str] | None:
         """The gate's pytest step on the node ids `tests` alone, confined as the suite is: each reported id
-        with PASSED, FAILED, ERROR or SKIPPED (None when the run did not run them). A satisfied reply's tests
-        are run so on the layer's base (satisfied_check)."""
+        with PASSED, FAILED, ERROR or SKIPPED (None when the run did not run them). A satisfied reply once
+        named the tests to run here on the layer's base; that check is retired, so the reader is `run_one`."""
         found, _ = await self._suite(worktree, tests)
         return found
 

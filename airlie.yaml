@@ -169,6 +169,16 @@ observability:
 #   origins: [https://studio.tail1234.ts.net]
 #   session_days: 30
 #   invite_hours: 24
+#   operator_label: your administrator   # who the sign-in and invite screens name as the person to ask for an
+#                                  # invite. This is the shipped default — a role, because a build
+#                                  # cannot know who runs your install. A personal name ("Noah"), an
+#                                  # organization ("Acme Inc") or another role ("your workspace admin")
+#                                  # are all fine. A sentence never adds an apostrophe to it, so write one
+#                                  # in if you want that reading (docs/integrations/sign-in.md)
+#   oidc:                          # company IdP sign-in (Okta / Entra / Google Workspace), off by default:
+#     enabled: false               # docs/integrations/oidc-sign-in.md — it changes who airlie trusts as a
+#     external_url: https://airlie.acme.com   # person, not how a repository is reached. The redirect_uri the
+#     issuer: https://dev-123.okta.com        # IdP registers is external_url + /v1/auth/oidc/callback, always
 
 # ---- Stories (task story; docs/integrations/story.md) -------------------------------------------------------------
 # A Jira issue (or --text) → product's story → architect's layers → each layer built from the architect's package
@@ -223,14 +233,6 @@ story:
 
 # ---- The line (planning-line P5; docs/superpowers/specs/2026-10-25-line-scheduler-design.md) ---------------------------
 line:
-  home_repo: null                  # owner/name where fix cards are built; null = the remote of the checkout the line runs from
-  transient_retries: 2             # a story blocked by a fetch or engine failure is retried this often per signature
-  mutation_cards: true             # the nightly mutation sweep's survivors become todo fix cards, one per function
-  tick_s: 60                       # task serve runs a beat of the line this often (the launchd agent is the belt, every 15 minutes)
-  serve_ticks: true
-  fanout: 4                        # short asks (consultations, surveys, reads, renders) run this wide beside the build's decode
-  decode_floor_tps: 12.0           # ... and one at a time while the build's last five steps decode under this
-  consult_context: 8192            # the doctor counts each short ask at this context
   # What a card's stage is expected to cost: recorded in stages/<stage>.json and warned at 80 percent, noted at
   # 100, never enforced (the stage's own caps stay the only stops). Wall-clock seconds and tokens (prompt plus
   # completion). The medians doubled over the recorded cards, `uv run python scripts/stage_medians.py`, 2026-10-25:
