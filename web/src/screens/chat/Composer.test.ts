@@ -166,35 +166,31 @@ const chosen = (el: { element: Element }): string => {
 };
 const patches = (): unknown[] => server.calls.filter((c) => c.method === "PATCH").map((c) => c.body);
 
-test("the footer names the model and persona, and a repository chat says it asks before pushing", async () => {
+test("the footer names the model, and a repository chat says it asks before pushing", async () => {
   const { w } = await open();
   expect(chosen(w.get("[data-model-select]"))).toBe("Gemma 4");
-  expect(chosen(w.get("[data-persona-select]"))).toBe("chat");
+  expect(w.find("[data-persona-select]").exists()).toBe(false); // the persona dropdown is gone: agents are @-mentioned
   const ask = w.get("[data-ask-first]");
   expect(ask.text()).toBe("Ask before pushing");
   expect(ask.attributes("title")).toBe("Asks you first: push_branch, open_pr, build_image");
 });
 
-test("the person can choose a model and persona; each choice PATCHes the chat with what changed", async () => {
+test("the person can choose a model; the choice PATCHes the chat with it", async () => {
   const { w } = await open();
   expect(w.findAll("[data-model-select] option").map((o) => o.text())).toEqual(["Gemma 4", "Qwen 3.8 27B"]);
-  expect(w.findAll("[data-persona-select] option").map((o) => o.attributes("value"))).toEqual(["chat", "architect"]);
   await w.get("[data-model-select]").setValue("Qwen3.8-27B-oQ4e-mtp");
   await flushPromises();
-  await w.get("[data-persona-select]").setValue("architect");
-  await flushPromises();
-  expect(patches()).toEqual([{ model: "Qwen3.8-27B-oQ4e-mtp" }, { persona: "architect" }]);
+  expect(patches()).toEqual([{ model: "Qwen3.8-27B-oQ4e-mtp" }]);
   expect(server.calls.filter((c) => c.method === "PATCH").every((c) => c.url === "/v1/airlie/chat/threads/chat-1")).toBe(true);
   expect(chosen(w.get("[data-model-select]"))).toBe("Qwen 3.8 27B");
-  expect(chosen(w.get("[data-persona-select]"))).toBe("architect");
 });
 
 test("a refused choice goes back to what the chat has and says why", async () => {
   server.patch = () => Response.json({ error: "this thread has a turn running; wait for it to finish" }, { status: 409 });
   const { w } = await open();
-  await w.get("[data-persona-select]").setValue("architect");
+  await w.get("[data-model-select]").setValue("Qwen3.8-27B-oQ4e-mtp");
   await flushPromises();
-  expect((w.get("[data-persona-select]").element as HTMLSelectElement).value).toBe("chat");
+  expect((w.get("[data-model-select]").element as HTMLSelectElement).value).toBe("gemma4");
   expect(w.get("[role=alert]").text()).toContain("a turn running");
 });
 
@@ -205,7 +201,6 @@ test("the selects wait while a reply streams", async () => {
   await w.get("form").trigger("submit");
   await flushPromises();
   expect(w.get("[data-model-select]").attributes("disabled")).toBeDefined();
-  expect(w.get("[data-persona-select]").attributes("disabled")).toBeDefined();
 });
 
 test("a model no longer offered still shows as the chat's pick", async () => {
@@ -283,6 +278,39 @@ test("arrows move, Enter or a click chooses, Escape closes", async () => {
   await box(w).setValue("/");
   await box(w).trigger("keydown", { key: "Escape" });
   expect(w.find("[data-test=slash-menu]").exists()).toBe(false);
+});
+
+test("typing @ opens the agent menu, which narrows as you type", async () => {
+  const { w } = await open();
+  await box(w).setValue("@");
+  expect(w.findAll("[data-test=agent-menu] [role=option]").map((o) => o.find("strong").text())).toEqual([
+    "@architect",
+    "@reviewer",
+  ]);
+  await box(w).setValue("@ar");
+  expect(w.findAll("[data-test=agent-menu] [role=option]").map((o) => o.find("strong").text())).toEqual([
+    "@architect",
+  ]);
+  await box(w).setValue("mail me@archi"); // not an address: no word break before the @
+  expect(w.find("[data-test=agent-menu]").exists()).toBe(false);
+});
+
+test("choosing an agent names it in the box and keeps what came before", async () => {
+  const { w, chat } = await open();
+  await box(w).setValue("please @ar");
+  await box(w).trigger("keydown", { key: "Enter" });
+  expect(chat.draft).toBe("please @architect ");
+  expect(turnBodies()).toEqual([]);
+  expect(w.find("[data-test=agent-menu]").exists()).toBe(false);
+});
+
+test("a message that @names an agent is sent as typed", async () => {
+  server.turn = () => new Response(null, { status: 500 });
+  const { w } = await open();
+  await box(w).setValue("@reviewer look at this");
+  await w.get("form").trigger("submit");
+  await flushPromises();
+  expect(turnBodies()[0]).toMatchObject({ messages: [{ parts: [{ text: "@reviewer look at this" }] }] });
 });
 
 test("Enter on a command typed in full runs it instead of choosing it", async () => {
