@@ -109,6 +109,7 @@ from airlie.tools.web import SearXNGProvider, UrllibClient, WebFetch, WebSearch
 from airlie.topology.studio import PlanOutcome, StudioOrchestrator, check_plan
 from airlie.topology.studio_plan import Plan, PlanError, pin, plan_from_dict, plan_to_dict
 from airlie.update.identity import running_release
+from airlie.squads.store import SquadStore
 from airlie.update.store import UpdateStore
 
 _STORY_DIR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -662,6 +663,7 @@ def create_app(
     story_adopt: Callable[..., Any] | None = None,
     auth_store: AuthStore | None = None,
     update_store: UpdateStore | None = None,
+    squads: SquadStore | None = None,
     now: Callable[[], float] = time.time,
     next_dir: Path | None = None,
     manager: Manager | None = None,
@@ -1199,6 +1201,10 @@ def create_app(
     app.include_router(
         pins_router(store, lambda topic, key: feed.publish(topic, key), repo_access, known_repos)
     )
+    if squads is not None:
+        from airlie.squads.api import squads_router
+
+        app.include_router(squads_router(squads))
     app.include_router(
         sources_router(
             repo_access,
