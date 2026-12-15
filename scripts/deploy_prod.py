@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 IMAGE_PREFIX = os.environ.get("IMAGE_PREFIX", "ghcr.io/weyenk/airlie")
 DEFAULT_HOST = os.environ.get("HOMENET_SSH_HOST", "homenet")
@@ -34,15 +35,17 @@ STACK_DIR = "/volume1/Docker/airlie"
 COMPOSE_FILE = "docker-compose.yml"
 HEALTH_URL = "http://127.0.0.1:18090/health"
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+HEALTH_WAIT_S = 60  # the container needs a few seconds to boot before /health answers
+PULL_TIMEOUT_S = 1800  # a multi-GB image (torch included) can take well over 5 min to pull
 
 
-def ssh(cmd: str, host: str, key: str) -> str:
+def ssh(cmd: str, host: str, key: str, timeout: int = 300) -> str:
     """Run `cmd` on the NAS over SSH; return stdout. The host key must already be known."""
     argv = ["ssh"]
     if key:
         argv += ["-i", key, "-o", "IdentitiesOnly=yes"]
     argv += [host, cmd]
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"ssh {host} failed ({result.returncode}): {result.stderr.strip()}")
     return result.stdout.strip()
@@ -63,6 +66,18 @@ def health_ok(host: str, key: str) -> bool:
     """Whether /health answers 200 from the NAS itself."""
     code = ssh(f"curl -s -o /dev/null -w '%{{http_code}}' {HEALTH_URL} || echo 000", host, key)
     return code == "200"
+
+
+def wait_healthy(host: str, key: str, timeout_s: int = HEALTH_WAIT_S) -> bool:
+    """Poll /health until it answers 200 or the timeout passes. The container needs a few seconds to
+    boot before the port is live, so an immediate check would give a false negative and roll back a
+    healthy deploy."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if health_ok(host, key):
+            return True
+        time.sleep(3)
+    return False
 
 
 def main() -> int:
@@ -87,14 +102,14 @@ def main() -> int:
     print(f"[deploy] currently running: {previous}")
 
     print(f"[deploy] pulling {image} ...")
-    ssh(f"docker pull {image}", host, key)
+    ssh(f"docker pull {image}", host, key, timeout=PULL_TIMEOUT_S)
 
     print("[deploy] swapping the compose image and recreating ...")
     set_image(host, key, stack_dir, image)
     ssh(f"cd {stack_dir} && docker compose up -d --no-deps airlie", host, key)
 
     print("[deploy] health checking ...")
-    if health_ok(host, key):
+    if wait_healthy(host, key):
         print(f"[deploy] ok — {host} now runs {image}")
         print(f"[deploy] previous was {previous}; roll back with: deploy_prod.py --digest <its digest>")
         return 0
@@ -102,7 +117,7 @@ def main() -> int:
     print("[deploy] health check failed — rolling back ...", file=sys.stderr)
     set_image(host, key, stack_dir, previous)
     ssh(f"cd {stack_dir} && docker compose up -d --no-deps airlie", host, key)
-    if health_ok(host, key):
+    if wait_healthy(host, key):
         print(f"[deploy] rolled back to {previous} and healthy", file=sys.stderr)
     else:
         print(f"[deploy] ROLLBACK FAILED — {host} is not healthy; inspect manually", file=sys.stderr)
