@@ -37,8 +37,9 @@ def wrap_peer_message(message: Queued) -> str:
 def claimable(store: SquadStore, owner: str, name: str, member: str) -> Task | None:
     """What `member` should take next, or None when the squad has nothing left for it. Qwen's rule: pending,
     no owner, and every task that blocks it already done."""
-    done = {t.id for t in store.get(owner, name).tasks if t.status is TaskStatus.done}
-    for task in store.get(owner, name).tasks:
+    tasks = store.get(owner, name).tasks
+    done = {t.id for t in tasks if t.status is TaskStatus.done}
+    for task in tasks:
         if task.status is not TaskStatus.pending or task.owner is not None:
             continue
         if not set(task.blocked_by) <= done:
@@ -49,8 +50,7 @@ def claimable(store: SquadStore, owner: str, name: str, member: str) -> Task | N
 
 def deliver(store: SquadStore, owner: str, name: str, member: str, text: str, sender: str = "") -> None:
     """Queue `text` for `member`. Refuses rather than drops once the backlog is full."""
-    held = store.pending(owner, name, member)
-    if len(held) >= MAX_PENDING_MESSAGES:
+    if store.queued(owner, name, member) >= MAX_PENDING_MESSAGES:
         raise ValueError(
             f"{member} has too many pending messages ({MAX_PENDING_MESSAGES}). "
             "Wait for it to work through its backlog before sending more."

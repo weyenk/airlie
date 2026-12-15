@@ -172,6 +172,18 @@ class SquadStore:
         )
         self._touch(owner, name)
 
+    def queued(self, owner: str, name: str, member: str) -> int:
+        """How many messages wait for `member`, counted rather than read: a full queue is refused, not
+        hydrated."""
+        squad_id = self._squad_id(owner, name)
+        return cast(
+            int,
+            self.conn.execute(
+                "select count(*) from squad_messages where squad_id = ? and member = ?",
+                (squad_id, member),
+            ).fetchone()[0],
+        )
+
     def pending(self, owner: str, name: str, member: str) -> list[Queued]:
         """What is waiting for `member`, oldest first."""
         squad_id = self._squad_id(owner, name)
