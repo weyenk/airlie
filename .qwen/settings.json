@@ -5,8 +5,34 @@
   "permissions": {
     "allow": [
       "Bash(qwen *)",
-      "Bash(ls *)"
+      "Bash(*)"
     ]
   },
-  "$version": 4
+  "$version": 4,
+  "visionModel": "openai:gemma-4-26B-A4B-it-oQ4e-mtp",
+  "channels": {
+    "Airlie-Github": {
+      "type": "github",
+      "useLocalGh": true,
+      "groupPolicy": "open",
+      "repoFilterMode": "allowlist",
+      "repoFilter": [
+        "weyenk/airlie"
+      ],
+      "deliverToBoundSessions": true,
+      "requireBoundWatch": true,
+      "prCommentWatch": true,
+      "prWatchEvents": [
+        "ci_failure",
+        "merge_conflict",
+        "head_change",
+        "state_change"
+      ],
+      "sessionScope": "chat_thread",
+      "multiSession": false
+    }
+  },
+  "serve": {
+    "channels": []
+  }
 }

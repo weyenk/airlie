@@ -1,6 +1,9 @@
-# Off Vercel — Coolify on DigitalOcean: implementation plan
+# Off Vercel — one OVH VPS with Caddy behind Cloudflare DNS: implementation plan
 
-**Status:** not started · **Spec:** [`../specs/2026-11-22-off-vercel-coolify-do-design.md`](../specs/2026-11-22-off-vercel-coolify-do-design.md)
+**Status:** Phase 1 in flight (box live + bootstrapped) · **Spec:** [`../specs/2026-11-22-off-vercel-coolify-do-design.md`](../specs/2026-11-22-off-vercel-coolify-do-design.md)
+**Rewritten:** 2026-12-01 — provider Hetzner → **OVH VPS-1** (CX line sold out; box ordered via panel),
+and **Tailscale cut from the box** (operator ruling: services need nothing on the tailnet). Phase 1 now
+says OVH/loopback everywhere; the ledger holds provenance.
 **Written:** 2026-11-23T01:55Z, after re-probing every system named below.
 **Corrected:** 2026-11-23 — factual fixes from plan review (hub `/health` + Node 24, office orchestrator cron,
 real Astro ISR/`/preview/[id]`, openhand Clerk + `pnpm sync`, bridge URL cutover, deferred NAS tunnel work).
@@ -12,6 +15,13 @@ Droplet, mcp + office stay on Vercel" shape are marked, not silently rewritten �
 GHCR packages (GHCR allows no anonymous push), containers serve **plain HTTP** with Caddy owning TLS at its edge, and
 the deploy path is a **Portainer stack** whose env must be entered as stack Env entries, not `env_file`. Also: Vercel
 **shut these services down**, so there is nothing to pause and no Vercel rollback for them.
+**Corrected:** 2026-11-30 (late) — **provider + ingress + hostnames re-ruled by the operator.** One Hetzner `cx23`
+(~$6.50/mo flat — the flat price is the spending cap; Fly rejected: no hard cap) replaces the $24 Droplet; **Coolify
+is out entirely** (probed: no panel exists on any box — it was a fresh install, not a migration); deployment is plain
+docker compose + systemd pulling private GHCR images (the Phase 0 pattern); ingress is **one Cloudflare Tunnel, zero
+public listeners**; all five hostnames move off lhr.life onto `loveheatrelationship.com` (apex+www Astro — its actual
+live URL), `hub.loveheatrelationship.com`, `openhand.help`, `api.openhand.help`. Phase 1/3/4 tasks were rewritten in
+place; superseded originals are marked, not silently deleted.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps are `- [ ]` checkboxes; when a step
 > actually runs, mark it `- [x] ✅ <UTC>` and paste the command output that proves it. This plan spans reboots and
@@ -20,13 +30,14 @@ the deploy path is a **Portainer stack** whose env must be entered as stack Env 
 ## Goal
 
 Split five Vercel Hobby workloads by audience. **Publicly reachable** — `airlie-hub`, `lhr` (Astro + marketing
-homepage) and `openhand` (`apps/web`) — go off Vercel Hobby onto one DigitalOcean Droplet running Coolify, reached
-through the Cloudflare tunnels and Access policies that already exist. **Tailnet-only** — `lhr-mcp-server` and
-`lhr-office` — go to `homenet` (the fnOS NAS) as containers instead, which is **Phase 0** of this plan and shrinks the
-remaining Droplet scope to three apps; they are not Droplet workloads and never need public ingress. Only
-`ecff-website` stays on Vercel. Postgres stays where it is (Supabase for all of these apps — including office on
-homenet, which needs **no new NAS Postgres**). Vercel Blob is gone entirely (see Phase 0). Droplet disk is disposable;
-Vercel is deleted last.
+homepage) and `openhand` (`apps/web`) — go off Vercel Hobby onto **one Hetzner CX23 box reached through a single
+Cloudflare Tunnel** (rewritten 2026-11-30; formerly a DigitalOcean Droplet running Coolify), on the hostnames in the
+rewrite note above. **Tailnet-only** — `lhr-mcp-server` and `lhr-office` — go to `homenet` (the fnOS NAS) as
+containers instead, which is **Phase 0** of this plan and shrinks the remaining box scope to three apps; they are not
+box workloads and never need public ingress. Only `ecff-website` stays on Vercel. Postgres stays where it is (Supabase
+for all of these apps — including office on homenet, which needs **no new NAS Postgres**); openhand's live DB is
+**InstantDB**, so **no database of any kind lands on the box**. Vercel Blob is gone entirely (see Phase 0). Box disk
+is disposable; Vercel is deleted last.
 
 ## Where things actually run (verified 2026-11-23T01:5Z from this Mac)
 
@@ -62,8 +73,11 @@ keeps pointing at Supabase rather than a NAS Postgres. | read `client.ts` |
    cron log **before** any in-process scheduler is enabled — otherwise due jobs run twice.
 3. The Astro site's production URL is `lhr-nine.vercel.app` and the Vercel account is `weyenks-projects`, not a
    "kruse-group" team.
-4. Port assumptions: hub listens on **8787** by default; office `scripts/dev.ts` defaults to **3001**; openhand web
-   on **3001**. Coolify service ports must match the container's real bind, not a guessed 3000. office on homenet
+4. Port assumptions: these are the apps' **internal / dev defaults** — hub listens on **8787** by default; office
+   `scripts/dev.ts` defaults to **3001**; openhand web on **3001**. They are **not** the host-side map: the
+   **Port map** in Global rules is what Caddy targets, and it renames every host binding to the `30xx` prefix
+   (hub → `127.0.0.1:3020`, openhand web → `127.0.0.1:3011`, openhand API → `127.0.0.1:3010`). The values below are
+   quoted inside image/container work only. Coolify service ports must match the container's real bind, not a guessed 3000. office on homenet
    binds **3101** (mcp-server **3100**) — the `*.home.arpa` → container-port pair in Phase 0, not 3001.
 5. Spec open note claiming office needs `prisma migrate deploy` is **wrong** — office uses `@lhr/db` / `pg` only.
 6. **(2026-11-28 rewrite of the earlier correction #5.)** The earlier note read the spec's "five apps" / topology
@@ -73,6 +87,12 @@ keeps pointing at Supabase rather than a NAS Postgres. | read `client.ts` |
    topology must match where each app actually lands, and it now does.
 
 ## Still unknown — Task 1 resolves these; do not guess them later
+
+**Amended 2026-11-30 (late):** two items below are CLOSED by the rewrite — "which host serves each
+tunnel's ingress" (there is one tunnel, created in Task 5 on dobby; nothing pre-existing to discover) and
+"the Coolify panel URL" (no panel exists on any box; Coolify is out). "Cloudflare API access for DNS" is
+now concrete: `cloudflared login` + NS delegation per zone, both Task 5 ⟪operator⟫ steps. What remains
+open: live Vercel env names, and each app's real bind ports/health paths.
 
 - **Which host serves each tunnel's ingress.** `cloudflared` is not on this Mac and there is no `~/.cloudflared` on the
   NAS; `studio` has the binary. Task 1 finds the running service (or a container) and dumps
@@ -95,14 +115,39 @@ keeps pointing at Supabase rather than a NAS Postgres. | read `client.ts` |
   "Per-cutover procedure"). Rollback = re-point that one hostname, never a global rollback.
 - **operator-run** steps need the NAS password, `sudo` on another host, or a dashboard. Mark them
   `⟪operator: <host>⟫` and wait — do not fake the output.
-- **Ports / TLS path (pick once in Task 1, then stick to it):** Coolify UI is **tailnet-only** (never public 8000).
-  App traffic is either (A) existing Cloudflare tunnels → Droplet tailnet IP:container-port, or (B) Cloudflare-proxied
-  DNS A/AAAA → Droplet public **80/443** (Caddy/Coolify proxy). Task 4 opens ufw 80/443 so (B) is possible; if Task 1
-  records that all three hostnames stay on tunnels (A), those ports stay unused from the public internet and cutovers
-  only edit tunnel ingress. Do not mix paths per hostname without writing it in the inventory.
-- **Verification loop, every step:** make the change → `curl --resolve <host>:443:<droplet-ip> -sS https://<host><path>`
-  or the service's own health endpoint → `curl -sS https://<real-hostname><path>` through Cloudflare → paste output in
-  the checkbox line.
+
+- **Port map (operator ruled 2026-12-01): per-app `30xx` loopback prefix.** Supersedes every
+  earlier port number in this document, including the `8787` / `3001` / `4000` values still
+  quoted in older task text below — where they conflict with this table, the table wins.
+  Chosen so that nothing on the box can collide with the dev-tooling defaults those same apps
+  use locally (`pnpm dev`), and so one table answers "what port is X on" without archaeology.
+  Containers listen on whatever their image wants internally; only the **host** side is renamed.
+
+  | Host port (loopback) | Service | Caddy hostname | Status |
+  | --- | --- | --- | --- |
+  | `127.0.0.1:3010` | openhand **API** | `api.openhand.help` | **live 2026-12-01** |
+  | `127.0.0.1:3011` | openhand **web** (Next) | `openhand.help` | Task 8 |
+  | `127.0.0.1:3020` | airlie **hub** | `hub.loveheatrelationship.com` | Task 6 |
+  | `127.0.0.1:3030` | Astro site | `loveheatrelationship.com`, `www.` | Task 9 |
+  | `127.0.0.1:3040` | reserved — next app | — | — |
+
+  Nothing binds `0.0.0.0`. Caddy is the only public listener besides `sshd` (`*:80`, `*:443`).
+
+- **Ports / ingress (REWRITTEN 2026-12-01 — operator ruling: NAKED CADDY):** public 80/443 open in ufw;
+  **Caddy on the box owns TLS** (ACME against the Cloudflare-hosted zones — NS delegation is the
+  prerequisite, HTTP-01 works fine with proxying off). Three vhosts: `loveheatrelationship.com`+`www.` →
+  Astro `:3030` (apex↔www redirect decided at Task 13), `hub.loveheatrelationship.com` → hub `:3020`,
+  `openhand.help`/`api.openhand.help` → openhand web :3011 / API :3010. Containers bind `127.0.0.1:<port>`; **only
+  sshd and Caddy have public listeners.** Cloudflare: NS delegation + records; a hostname is grey-cloud
+  (DNS-only) while Caddy issues its cert, then optionally orange-cloud for edge cache/DDoS — never
+  orange-before-cert. Apps read `X-Forwarded-For` (Caddy) and keep trusting `CF-Connecting-IP` only for
+  orange-clouded names. `*.staging.*` and the Coolify-style UI rule stay loopback-only via `ssh -L`.
+  No cloudflared, no tunnel, no credentials JSON. The old "TLS path A vs B" fork is closed — there is
+  one path now, and it is B.
+- **Verification loop, every step:** make the change → `ssh dobby 'curl -sS http://localhost:<port><path>'`
+  (origin check — the box has **no public 443 and no tailnet**; loopback is the only origin address) →
+  `curl -sS https://<real-hostname><path>` through Cloudflare → paste output in the checkbox line.
+  The old `--connect-to …:<dobby-tailnet-ip>` form is DEAD (Tailscale cut 2026-12-01, operator ruling).
 - **Commits:** `~/git/lhr`, `~/git/airlie`, `~/git/openhand` are separate remotes; one branch per repo
   (`prod-deploy-do`), and the new `~/git/infrastructure` repo holds all Droplet/Coolify/tunnel configuration so every
   change is reviewable.
@@ -114,22 +159,22 @@ keeps pointing at Supabase rather than a NAS Postgres. | read `client.ts` |
 | 0 | Preconditions, tooling, secrets audit | none |
 | 1 | Authoritative inventory (tunnels, Coolify, Vercel env names) | none |
 | 2 | `~/git/infrastructure` skeleton + preflight | new repo |
-| 3 | Droplet created + hardened | DigitalOcean |
-| 4 | Coolify installed, GitHub + GHCR wired, tailscaled on Droplet | Droplet |
-| 5 | Tailnet reachability (tunnel → Droplet, Droplet → NAS if needed) | tailnet policy ⟪operator⟫ |
+| 3 | ~~VPS ordering~~ — **DONE 2026-12-01: OVH VPS-1 ordered via console** (`vps-9151ac92`, London, 57.129.200.183) | done |
+| 4 | ~~Harden box~~ — **DONE 2026-12-01** (ufw SSH-only, sshd key-only, swap, fail2ban, docker+compose). Open: GHCR login ⟪operator⟫ token. **Tailscale CUT** (operator ruling — box never joins the tailnet) | box |
+| 5 | **Caddy on the box (naked-Caddy ruling 2026-12-01 — replaces Coolify install + tunnel draft)**; NS delegation ⟪operator⟫ | Cloudflare DNS, box |
 | 6 | `hub` image + CI push to GHCR | lhr/airlie repos, GHCR |
 | — | **Phase 0 (lhr side): `lhr-office` + `lhr-mcp-server` → homenet — DONE** (`6d66e56`; verify per P0.1/P0.2) | homenet NAS |
 | 7 | ~~`lhr-office` gains a real entrypoint + image~~ — **done in Phase 0** (`src/listen.ts` + Dockerfile + GHCR), not a Droplet task | — |
 | 8 | `openhand` web image (standalone) | openhand repo, GHCR |
 | 9 | Astro off `@astrojs/vercel` (ISR replacement) + image | lhr repo, GHCR |
-| 10 | Staging on the Droplet: the three remaining apps behind `staging.*` + Access | Droplet, Cloudflare |
+| 10 | Staging on the box: the three remaining apps behind `staging.*` + Access | box, Cloudflare |
 | 11 | Orchestrator / scheduled jobs — **DEFERRED to the very end, reassess before touching** (out of the migration pass) | none in this pass |
 | 18 | Scheduled jobs — **deferred end-of-plan slot**: reassess whether these 8 jobs keep a schedule, then decide driver/cadence/guard/alert | TBD by reassessment |
-| 12 | Cutover: `airlie-hub` + point bridge/office at new origin | Cloudflare, airlie + lhr config |
-| 13 | Cutover: `web.lhr.life` (Astro site) | Cloudflare |
-| 14 | Cutover: ~~`lhr-office` then~~ `openhand.help` | Cloudflare |
-| 15 | Pull-based monitoring (NAS Prometheus) + orchestrator health signal | NAS ⟪operator⟫ |
-| 16 | Backups + Droplet rebuild drill | NAS |
+| 12 | Cutover: hub → `hub.loveheatrelationship.com` + point bridge/office at new origin | Cloudflare, airlie + lhr config |
+| 13 | Cutover: Astro → `loveheatrelationship.com` + `www.` | Cloudflare |
+| 14 | Cutover: `openhand.help` + `api.openhand.help` | Cloudflare |
+| 15 | Uptime checks (Cloudflare Zone Analytics — NAS Prometheus scraping CUT 2026-12-01, security ruling: nothing dials home) | Cloudflare ⟪operator⟫ |
+| 16 | Backups (OVH panel snapshot) + box rebuild drill | OVH panel ⟪operator⟫ |
 | 17 | Decommission: pause the remaining Vercel projects, docs (NAS tunnel retirement = optional follow-up) | Vercel, Cloudflare |
 
 **Phase 0 is numbered below, not above,** because the table above is the Droplet sequence and this section is the
@@ -229,8 +274,8 @@ stay out of every later Droplet task, and the config debt above is in the invent
 
 **Files:** `~/git/infrastructure/.secrets-note.md` (does not hold values — it holds *locations*).
 
-- [ ] `brew install cloudflared jq` (this Mac has neither; both are needed for Tasks 1 and 12-14).
-      Verify: `cloudflared --version && jq --version`.
+- [x] `jq` is present. **`brew install cloudflared` is cut** — the binary was only ever needed to author a
+      tunnel, which the naked-Caddy ruling removed; `jq --version` is the only remaining check here.
 - [ ] Confirm identities still valid, and record the *account* names only:
       `doctl account get | head -3`; `gh api user -q .login`; `vercel whoami`.
 - [ ] `ls -l ~/Library/Mobile\ Documents/com~apple~CloudDocs/lhr-secrets/` and note which repos have `.env.local`.
@@ -260,9 +305,11 @@ stay out of every later Droplet task, and the config debt above is in the invent
       (this Mac: nothing; NAS: no `~/.cloudflared`; check `studio` first, then the NAS container list).
       Record: host, config path, and `tunnel --config <path> route list` output (hostname → service) for
       `airlie-hub`, `web.lhr.life`, `openhand.help`, and the office/staging hostnames the spec wants added.
-- [ ] **Cloudflare auth for DNS:** try `cloudflared tunnel list` after sourcing a token from the secrets folder
-      (`CLOUDFLARE_API_TOKEN`); if no token exists, write "DNS = dashboard only" in the inventory and mark every DNS
-      step ⟪operator⟫.
+- [x] **Cloudflare auth for DNS — resolved 2026-12-01, with a caveat.** Zones and the five grey-cloud A
+      records were created through the `cf` CLI's OAuth grant. That grant has since **regressed**:
+      `cf dns records list` returns `403 [10000] Authentication error`. So until the operator issues a
+      Zone/DNS/Edit-scoped token, DNS is **dashboard only** and every record edit is ⟪operator⟫. Do not
+      re-try `cloudflared tunnel list` — there is no tunnel and no binary.
 - [ ] **Coolify:** get the existing panel URL/version (Task 1 asks: `docker ps --filter name=coolify` on the box that
       has it, or the LAN address Noah supplies ⟪operator⟫). Record whether the Droplet gets a *fresh* panel (expected,
       per spec: "Droplet becomes the only box") and what happens to whatever runs on the LAN box today.
@@ -335,72 +382,112 @@ empty, stop and ask — do not fill it in from memory.
 **Commit:** `infrastructure: skeleton, preflight, guardrails` — delivered instead as three commits on
 `master` (`eeb416e` skeleton, `8af3888` review fixes, `1a802c1` op).
 
-## Phase 1 — The Droplet ("dobby") exists and is the only new box
+## Phase 1 — REWRITTEN 2026-12-01: the OVH box ("dobby") exists and is the only new box
 
-### Task 3: Create the Droplet
+**Rewrite note (operator rulings, 2026-11-30 → 2026-12-01).** This phase replaces the DigitalOcean/Coolify
+shape entirely. Provider moved Hetzner → **OVHcloud** on 2026-12-01: the entire Hetzner CX cost-optimized
+line has been sold out since June (`hcloud` can't order what doesn't exist), and OVH VPS-1 (2 vCPU / 4 GB /
+40 GB, **$4.54/mo**, London) won on price/spec. Ordering is console-only (the order API doesn't expose VPS —
+the operator clicked once in the panel); everything after ordering — reboot, reinstall, firewall/CTC, backup
+— is API/CLI-manageable (`ovhcloud` CLI built from source at `~/go/bin/ovhcloud`, official OVH Terraform
+provider with `ovh_vps` for future reorders; the consumer-key validation track is paused per operator ruling
+"solve the api connection after"). `--yes` guard discipline unchanged.
 
-**Files:** `~/git/infrastructure/droplet/create.sh` (idempotent: refuses if a droplet named `dobby` already exists).
+- **Provider FACTS (ordered 2026-12-01):** `vps-9151ac92.vps.ovh.net` / **57.129.200.183** / London (UK) /
+  Ubuntu 24.04.4 / user `ubuntu` with passwordless sudo / renewal Nov 30, 2027, no commitment. OVH quirks
+  baked into the runbook: SSH keys apply **only via the panel Reinstall form** (no key tab in the 2027
+  panel); the Ubuntu image ships an **expired-password forced-change gate** that only a real TTY clears;
+  the login banner **echoes typed input** (never send secrets through a pty here); panel KVM console exists
+  as the last-resort door.
+- **No Coolify.** The plan's own probe settled it: no Coolify panel exists on any box, so it was a fresh
+  panel install, not a migration — and it was the main justification for the $24 box. Deployment shape is
+  now plain **docker compose per app, run by systemd**, with **GHCR private pulls** (the pattern Phase 0
+  proved on the NAS: `pull_policy: always`, `:latest` for current, rollback = `:sha` tag). Config lives in
+  `~/git/infrastructure/vps/` — reviewable, no panel DB to back up.
+- **Ingress (REWRITTEN 2026-12-01): Caddy on the box, public 80/443 — operator ruling "naked caddy".**
+  ufw: 22 + 80 + 443; Caddy owns TLS via ACME against the Cloudflare-hosted zones; containers bind
+  loopback; the box IP appears in DNS as grey-cloud A records. cloudflared/tunnel is dead — no binary on
+  the box, no credentials JSON. Cloudflare still earns its place: zone hosting + delegation (how the 402
+  corpses get repointed, rollback = one record edit), grey→orange upgrade path per hostname later.
+- **NO Tailscale on dobby (operator ruling 2026-12-01: "Those services do not need access to anything on
+  my tailnet").** All containers bind `127.0.0.1:<port>`; Caddy proxies to them on the same box;
+  administration is SSH over the public IP (key-only) — and Coolify-style UIs, if any ever appear,
+  bind loopback and are reached with `ssh -L`. The tailnet stays exactly where it is: NAS + Mac + studio.
+- **Hostnames (operator FINAL — no lhr.life names anywhere):** `loveheatrelationship.com` + `www.` (Astro —
+  this is what it already is; both currently serve 402 DEPLOYMENT_DISABLED from Vercel),
+  `hub.loveheatrelationship.com` (hub; NXDOMAIN today = free), `openhand.help` + `api.openhand.help`
+  (openhand web + API; mobile app discontinued, so the api hostname may move freely).
+- **DNS prerequisite, ⟪operator⟫ per zone:** `loveheatrelationship.com` and `openhand.help` both verified
+  `dig NS` = `dns1/dns2.registrar-servers.com` — **still Namecheap**. Delegate both zones' nameservers to
+  Cloudflare (free plan) before any proxied record or tunnel can exist. `lhr.life` stays on Route 53,
+  untouched — it hosts nothing in the final shape.
+- **Naming:** the box is still `dobby` (`Host dobby` → `ubuntu@57.129.200.183`, `IdentityFile
+  ~/.ssh/dobby_ovh`); OVH's own name is `vps-9151ac92`. Old DO words (`doctl`, `ams3`, Coolify) and old
+  Hetzner words (`hcloud`, `cx23`, snapshots-via-create-image) are both dead: backups are the OVH panel
+  **Snapshot** option (Task 16), and no task calls `hcloud` anymore.
 
-- [ ] Key pair + upload:
-      `ssh-keygen -t ed25519 -f ~/.ssh/dobby_do -N '' -C "dobby-$(date +%F)"` then
-      `doctl compute ssh-key import dobby --public-key-file ~/.ssh/dobby_do.pub`.
-      Verify: `doctl compute ssh-key list | grep dobby`.
-- [ ] Size before spending: `doctl compute size list | awk '$1 ~ /^s-(2|4)vcpu/ {print}'` — confirm `s-2vcpu-4gb` is
-      $24/mo and note the price in the checkbox. The spec's "s-4vcpu-8gb" was a slug error ($48); builds happen in CI.
-- [ ] `doctl compute droplet create dobby --image ubuntu-24-04-x64 --size s-2vcpu-4gb --region ams3 \
-      --ssh-keys <id-from-previous-step> --enable-monitoring --backups --tag-name lhr-prod`
-      Record the droplet id + public IP in `inventory/2026-11-23-baseline.md`.
-      Region: `ams3` is Amsterdam; if Noah wants London, use `lon1` — decide once here and write it down.
-- [ ] Wait for active: `until doctl compute droplet get dobby -f Status | grep -q active; do sleep 10; done`
-- [ ] `ssh-keyscan -H <IP> >> ~/.ssh/known_hosts` and add a `Host dobby` block to `~/.ssh/config`
-      (`HostName <IP>`, `User root`, `IdentityFile ~/.ssh/dobby_do`). Verify `ssh dobby 'echo $(hostname) $(lsb_release -rs)'`.
-- [ ] Commit `create.sh` immediately — this is the script that recreates the box if the disk dies.
+### Task 3 — **DONE 2026-12-01 (console path, retro-validates the fallback)**
 
-**Done when:** `doctl compute droplet get dobby` shows active + backups enabled, and `ssh dobby uname -a` works as root
-with the key only.
+OVH VPS-1 ordered by the operator in the panel (order API doesn't cover VPS — verified 404 across v1/v2
+endpoints). Key installed via Reinstall form (Ubuntu 24.04 + `dobby_ovh` key selected). Recorded in the
+ledger `THE BOX EXISTS` section. The `vps/create.sh` idea is replaced by
+`~/git/infrastructure/vps/rebuild-runbook.md` — a written rebuild drill (panel Reinstall → key dropdown →
+run bootstrap script) since Terraform-ordered re-create needs the paused API-key track.
 
-### Task 4: Harden, then Tailnet **before** any service or container
+### Task 4 — **DONE 2026-12-01 except GHCR login**
 
-Doing tailscale first is why the Postgres-only-on-LAN rule survives (spec §5).
+Executed over SSH (`~/git/infrastructure/script/dobby-bootstrap-1.sh` + follow-ups), matching the old
+checklist minus tailscale: password rotated + expiry cleared, root pw mirrors ubuntu's hash, **ufw active
+deny-in with 22/tcp only**, sshd key-only (`99-hardening.conf`, `sshd -t` clean), fail2ban active,
+unattended-upgrades, 2G swapfile + fstab, Docker CE 29.10.1 + compose v5.8.1 enabled, `ubuntu` in docker
+group, ghcr.io reachable. `noahkrus` skipped — `ubuntu` is the sudo admin (OVH image pins the user;
+operator never asked for the extra account). **Open:** `docker login ghcr.io` with a `read:packages` PAT
+⟪operator⟫ — then this task closes.
 
-**Files:** `~/git/infrastructure/droplet/bootstrap.sh` (runs over ssh, idempotent).
+*(Superseded Hetzner-era Task 3/4 checklists — `hcloud` ordering, `noahkrus` user, tailscale join,
+`Host dobby-tail`, tailnet ACLs — deleted 2026-12-01: provider moved to OVH (CX line sold out; box ordered
+via panel) and the operator cut Tailscale from the box. The ledger carries the provenance.)*
 
-- [ ] `bootstrap.sh`: create `noahkrus` with sudo, `PermitRootLogin no`, `PasswordAuthentication no`, install ufw
-      (`allow OpenSSH`; also `80, 443` so TLS path B from Global rules remains possible — Coolify **8000** stays
-      denied on public), fail2ban for the coolify ssh user too (docker.sock is root-equivalent), unattended-upgrades,
-      and `/swapfile` (2G) — Coolify image pulls benefit even though app builds run in CI.
-      Re-verify ssh **before** closing the door: keep one session open while a second `ssh dobby` works as the new user.
-- [ ] `⟪operator: Tailscale admin⟫` create a reusable auth key (exponential expiry off, tag `lhr-prod`).
-      Then `bootstrap.sh` part 2: install tailscale, `tailscale up --authkey=$TS_KEY --hostname=dobby --ssh`.
-- [ ] `⟪operator: Tailscale admin⟫` review the ACL so `tag:lhr-prod` may reach the NAS on **5432 only** (and
-      9100/node-exporter from the Droplet), and nothing else. Do not enable SSH-for-Tailscale to the NAS.
-- [ ] Prove both directions: `ssh dobby 'tailscale ip -4'` → from the NAS
-      `⟪operator: nas ⟫ sudo ufw status numbered` (fnOS manages the firewall — record what actually gates 5432), and
-      `pg_isready -h <nas-tailscale-ip> -p 5432` from the Droplet.
-      If Postgres still binds LAN-only, the fix is a **tailscale serve / socat stunnel on the Droplet side**, not
-      `listen_addresses = '*'` — write whichever was used into the inventory.
-- [ ] Pin the tailnet IP in `~/.ssh/config` (`Host dobby-tail`) so later tasks do not depend on the public IP.
-- [ ] Commit.
+### Task 5 (REWRITTEN 2026-12-01): Caddy on the box (replaces both "Coolify install" and the tunnel draft)
 
-**Done when:** `tailscale ping` works both ways and Postgres answers **from the Droplet over the tailnet** while
-`nc -zvw2 <droplet-public-ip> 5432` still fails from this Mac.
+The operator ruled **naked Caddy**: public 80/443, Caddy issues real certs via ACME, no cloudflared
+anywhere. Container/env wiring per app stays in Tasks 10/12/13/14.
 
-### Task 5: Install Coolify on the Droplet (checksum first, then run)
+- [ ] `⟪operator: Cloudflare ⟫` **NS delegation per zone, before anything else:** create both zones
+      (`loveheatrelationship.com`, `openhand.help`) on the Cloudflare free plan, copy each zone's two
+      nameservers, paste them into Namecheap's per-domain custom-nameserver fields. `lhr.life` stays on
+      Route 53 — untouched.
+- [ ] **Grey-cloud (DNS-only) A records** `@`, `www`, `hub`, `openhand`/`api` hosts → `57.129.200.183`.
+      Grey while Caddy issues certs — orange-cloud proxies ACME oddly and hides the origin you still need
+      to see. (Orange later = per-hostname decision at Task 10+, not now.)
+- [ ] Install Caddy on the box: official apt repo (signed), `caddy` + systemd unit already packaged.
+      Version + install method in the inventory.
+- [ ] Write `~/git/infrastructure/caddy/Caddyfile` — the FINAL hostnames only (Global rules list), each
+      `reverse_proxy 127.0.0.1:<port>` using the **host** port from the Port map, plus access-log defaults;
+      `caddy validate` remotely before any
+      reload; certs live in Caddy's own storage — nothing on the box to back up, rebuilds re-issue.
+- [ ] ufw: `ufw allow 'WWW Full'` (80+443) — the **only** time a port opens beyond 22. Re-verify
+      `ufw status verbose` after enabling; record the rule set in the inventory.
+- [ ] Cert issuance proof: `curl -sI https://<hostname>` returns 200/301 with a real cert
+      (`openssl s_client` one-liner) for every hostname as its app comes live (Task 10/12/13/14 add them;
+      Caddy issues on first request).
+- [ ] **Caching (operator ruling 2026-12-01, amended to fit naked-Caddy):** the box now carries its own
+      traffic — Caddy `reverse_proxy` + `file_cache` is the **primary** cache tier (on for Astro's
+      prerendered pages + static assets; off for hub/openhand API by default). Cloudflare edge cache is
+      the **optional upgrade per hostname**: flip that record orange-cloud only after its ACME cert
+      exists, keeping grey fallback. Astro static assets: long `Cache-Control` (`public,
+      max-age=31536000, immutable`) — Task 9 deliverable. API caching stays per-endpoint at cutover.
+- [ ] Record in the inventory: Caddy version, Caddyfile path, per-hostname proxy table, per-hostname
+      grey/orange state, cert state.
 
-- [ ] Download and hash before executing anything:
-      `curl -fsSL -o /tmp/coolify-install.sh https://cdn.coollabs.io/coolify/install.sh && shasum -a 256 /tmp/coolify-install.sh`
-      Record the hash; fetch the published checksum for the release being installed ⟫operator: web⟫ and compare.
-      Only on a match: `scp /tmp/coolify-install.sh dobby:/root/ && ssh dobby 'bash /root/coolify-install.sh'`.
-- [ ] `⟪operator: browser ⟫` finish setup at `http://<dobby-tailnet-ip>:8000` (never expose 8000 publicly; ufw stays
-      closed on it). Create the admin user, then **Settings → Private key**: generate a key pair in Coolify and add the
-      public half to `dobby:~/.ssh/authorized_keys` (the spec's flow — no secret leaves the box).
-- [ ] Add localhost as a Coolify resource: `ssh dobby 'test -S /var/run/docker.sock && echo socket-present'`.
-- [ ] Record in the inventory: panel version (`docker inspect coolify --format '{{.Config.Image}}'`), admin URL, and
-      that 8000 is tailnet-only.
-- [ ] Commit `droplet/coolify-install.md` with the exact steps + hashes.
+**Done when:** Caddy active on dobby with 80/443 the only non-SSH listeners, `curl -sI` over HTTPS returns
+a valid cert for at least one hostname whose app exists, and the box's IP is in DNS **only** as grey-cloud
+A records.
 
-**Done when:** panel reachable over the tailnet, self-hosted instance listed, and `ssh dobby 'docker ps'` shows
-coolify + its postgres + redis + realtime containers healthy.
+*(Superseded originals, kept for history: old Task 3 = `doctl compute droplet create dobby --size
+s-2vcpu-4gb --region ams3 --backups`; old Task 4 = ufw 80/443 for TLS path B + NAS-5432 tailnet ACL; old
+Task 5 = Coolify install + panel. All three were written against the $24 Droplet premise; the ledger
+records why it died — ~2 visitors/day, no Coolify anywhere, one-VPS shape with nothing stateful.)*
 
 ## Phase 2 — Images, built in CI (this Mac has no Docker; that is fine)
 
@@ -450,7 +537,7 @@ builds a Droplet image; its image comes from the homenet workflow instead.
       `TENANT_SERVICE_KEYS` / `ALLOWED_KINDS`), health check **`/health`**, restart `unless-stopped`.
 - [ ] Commit on `prod-deploy-do` (hub stays on Vercel until Task 12 — nothing outward changes here).
 
-**Done when:** CI pushes `:staging`, and the container answers **`/health`** on the Droplet over its tailnet IP.
+**Done when:** CI pushes `:staging`, and the container answers **`/health`** on dobby (`ssh dobby 'curl -s localhost:<port>/health'`).
 
 ### Task 7: `lhr-office` — **out of Droplet scope (moved to Phase 0)**
 
@@ -513,7 +600,8 @@ still green.
 - [ ] Runtime stage copies `.next/standalone` **and separately** `.next/static` → `apps/web/.next/static` and
       `public/` → `apps/web/public`. Missing either yields 200 HTML with 404 chunks — verify assets:
       `curl -sI https://staging.openhand.help/<a-real-_next-static-asset>` → 200 + JS content-type.
-- [ ] Port **3001**, `HOSTNAME=0.0.0.0` in the image (matches `start --port 3001`). Prefer bookworm-slim like
+- [ ] Port **3001** *inside the image* (`HOSTNAME=0.0.0.0`; matches `start --port 3001`); the **host** binding is
+      `127.0.0.1:3011` per the Port map. Prefer bookworm-slim like
       `Dockerfile.api`, not alpine/wget.
 - [ ] CI → `ghcr.io/<owner>/openhand-web:{sha,staging}`; Coolify staging with Clerk + app env from inventory
       ⟫operator⟫ (Clerk keys still required — Clerk is **not** removed from this app).
@@ -563,25 +651,34 @@ has pushed a `:staging` image.
 
 ## Phase 3 — Staging, then one hostname at a time
 
-### Task 10: Staging on the Droplet, gated by Cloudflare Access
+### Task 10 (rewritten 2026-11-30): Staging on the box, gated by Cloudflare Access
 
-**Files:** `~/git/infrastructure/cloudflared/ingress.md` (paste-back blocks per tunnel, live host recorded in Task 1).
+No Coolify environments exist — staging is a second compose project per app (`-staging` suffix, `:staging`
+tag, `pull_policy: always`) with env files from the iCloud `infrastructure/<service>.staging.env`
+(⟪operator paste⟫), plus tunnel routes + Access.
 
-- [ ] Coolify: one **staging** environment (already exists on the old LAN box; recreate it here so the new box is
-      self-contained) and point each of the three services at their `:staging` tag with `pull_policy: always`.
-- [ ] DNS ⟫operator⟫: one A record `staging.lhr.life → <dobby public IP>` (proxied is fine and preferred, so the
-      origin needs no public listener besides 80/443). Caddy on the Droplet serves
-      `staging.airlie-hub.<host-from-Task-1>`, `staging.web.lhr.life`,
-      `staging.openhand.help` — a wildcard `*.staging.lhr.life` is simpler if you prefer it; pick one and write it in
-      `caddy/Caddyfile`.
-- [ ] Cloudflare Access ⟫operator⟫: one self-hosted application covering the staging hostnames, policy = allow your
-      email only. Verify from this Mac with `curl -sI` (expect a redirect to `dash.cloudflare.com/...access`), which is
-      also the proof required in spec §7.
-- [ ] All three staging services restarted once and re-checked (hub **`/health`**, Astro pages,
-      openhand `/` + a static chunk). Commit.
+**Files:** `~/git/infrastructure/vps/compose/<app>.staging.yml`, `~/git/infrastructure/cloudflared/ingress.md`.
 
-**Done when:** the three staging URLs respond through Access, each returning the container's own health body, and
-`ssh dobby 'docker ps'` shows no restart loop.
+- [ ] One systemd unit per staging service (template the Task 5 unit); all bound to `127.0.0.1` only. A staging stack
+      on the **same** box needs its own `31xx` prefix — two compose stacks cannot bind the same host port, so staging
+      cannot reuse the production `30xx` numbers from the Port map.
+- [ ] Staging hostnames on the `staging.` prefix of the FINAL zones (no lhr.life names):
+      `staging.loveheatrelationship.com`, `staging.hub.loveheatrelationship.com`,
+      `staging.openhand.help`. Grey-cloud (DNS-only) `A` records → the box IP, one per hostname
+      (`⟪operator⟫` in the Cloudflare dashboard, or the API once a Zone/DNS/Edit token exists — the cf
+      CLI's OAuth grant cannot read or write DNS today). Then one Caddy vhost per staging hostname →
+      `reverse_proxy 127.0.0.1:<31xx-port>`, `sudo caddy validate --config /etc/caddy/Caddyfile` before
+      `sudo systemctl reload caddy`. **No `cloudflared` and no tunnel config** — that predates the
+      naked-Caddy ruling.
+- [ ] `api.openhand.help` staging gets no separate name — the API's staging is exercised through
+      `staging.openhand.help`'s config; record whichever the openhand app actually wires.
+- [ ] Cloudflare Access ⟪operator⟫: one self-hosted application covering `staging.*` on both zones, policy =
+      allow your email only. Verify from this Mac with `curl -sI` (expect redirect to
+      `dash.cloudflare.com/...access`) — the spec §7 proof.
+- [ ] Restart each staging service once and re-check (hub **`/health`**, Astro pages, openhand `/` +
+      static chunk). `ssh dobby 'docker ps'` shows no restart loop. Commit.
+
+**Done when:** the three staging URLs respond through Access with the container's own health body.
 
 ### Task 11: Orchestrator — **DEFERRED to the very end (operator decision 2026-11-30); reassess before touching**
 
@@ -646,69 +743,116 @@ record, if Task 1 chose path B) changes; verify through Cloudflare with `curl --
 auth surface (hub = tenant/worker bearer keys; office = Supabase Auth; openhand = Clerk; Astro preview = signed
 preview token). Token refresh against a new origin is the failure `curl /health` will not catch.
 
-### Task 12: `airlie-hub` first
+### Task 12 (rewritten 2026-11-30): hub first → `hub.loveheatrelationship.com`
 
-Everything else calls the hub, so it moves before its consumers — then **point those consumers at the new origin**.
+Everything else calls the hub, so it moves before its consumers — then **point those consumers at the new
+origin**. The hostname is decided (operator: lhr is the hub's primary customer): **NXDOMAIN today = free to
+take**; it is a new proxied CNAME the tunnel creates, after the zone's NS delegation (Task 5) is done.
 
-- [ ] Coolify: production service on the immutable sha tag just verified; production hostname from Task 1; turn **off**
-      "Generate localhost" for it.
-- [ ] Re-point per Task 1's TLS path: tunnel ingress → `http://<dobby-tailnet-ip>:8787`, **or** DNS/Caddy to the
-      published port. Timestamped config copy; `cloudflared tunnel ingress validate` before any tunnel restart.
-- [ ] From this Mac: `curl -sS https://<hub-host>/health` → container body `{"ok":true}`, and
-      `curl -sI https://web.lhr.life` still the pre-cutover origin (proves nothing else moved).
+- [ ] Compose service `hub` on the immutable `:sha` tag verified in staging; env from
+      `infrastructure/hub.env` (⟪operator paste⟫, stack-file per Phase 0 precedent — compose on this box is
+      plain docker compose, so `env_file:` works here, unlike Portainer). Bind `127.0.0.1:3020` (hub listens on
+      **8787** internally; the host binding is renamed per the Port map).
+- [ ] Caddy vhost `hub.loveheatrelationship.com` → `reverse_proxy 127.0.0.1:3020`;
+      `sudo caddy validate --config /etc/caddy/Caddyfile` before `sudo systemctl reload caddy`. The grey-cloud
+      `hub` A record already exists (deployed 2026-12-01), so there is nothing to route — **no `cloudflared`**.
+- [ ] From this Mac: `curl -sS https://hub.loveheatrelationship.com/health` → `{"ok":true}`; and
+      `curl -sI https://loveheatrelationship.com` still the pre-cutover Vercel 402 (proves nothing else moved).
 - [ ] **Consumer config (required by the design):**
-      - airlie: set `bridge.job_bus_url` to `https://<hub-host>/api/v1` in the live config (`airlie.local.yaml` /
-        deploy host — see `src/airlie/config/schema.py`; unset raises). Restart/reload the bridge so it uses it.
-      - office: `AIRLIE_HUB_URL` (+ `AIRLIE_HUB_TENANT_KEY`, which is **required** — `packages/llm` calls `requireEnv`
-        on it) updated on the **homenet Portainer stack** — as stack Env entries, not an `env_file` on the NAS — pointed
-        at the new **public** hub origin. Office sits on the tailnet, so a `*.home.arpa` value here is wrong; the hub is
-        a Droplet service. A competitor/bridge call that hits the hub proves the wire.
-- [ ] Hub auth smoke: one tenant-authenticated API call and one worker claim/heartbeat against the new origin; watch
-      logs for auth failures (hub has **no** Clerk).
-- [ ] Record hostname, old/new ingress (or DNS), timestamps. Commit `infrastructure` (+ config diffs in airlie/lhr as
-      needed, **no secrets in git**).
+      - airlie: `bridge.job_bus_url` → `https://hub.loveheatrelationship.com/api/v1` in the live config
+        (`airlie.local.yaml` / deploy host — see `src/airlie/config/schema.py`; unset raises). Restart/reload
+        the bridge so it uses it. **Probe first**: whatever `bridge.job_bus_url` points at today is a 402 or
+        worse — record the before-value in the inventory as part of this step.
+      - office: `AIRLIE_HUB_URL` (+ `AIRLIE_HUB_TENANT_KEY`, **required** — `packages/llm` `requireEnv`)
+        updated on the **homenet Portainer stack** as stack Env entries (not `env_file`), pointed at the new
+        **public** origin. Office sits on the tailnet; a `*.home.arpa` value here is wrong. A competitor/
+        bridge call that hits the hub proves the wire.
+- [ ] Hub auth smoke: one tenant-authenticated API call and one worker claim/heartbeat against the new
+      origin; watch logs for auth failures (hub has **no** Clerk).
+- [ ] Record hostname, ingress diff, timestamps. Commit `infrastructure` (+ config diffs in airlie/lhr,
+      **no secrets in git**).
 
-**Done when:** the hub hostname is served by the Droplet, `bridge.job_bus_url` and office `AIRLIE_HUB_URL` point at it,
-a real consumer call succeeds, and the Vercel hub deployment remains as rollback.
+**Done when:** `hub.loveheatrelationship.com` is served by the box, `bridge.job_bus_url` and office
+`AIRLIE_HUB_URL` point at it, a real consumer call succeeds, and the Vercel hub project remains as rollback.
 
-### Task 13: `web.lhr.life` — Astro site
+### Task 13 (rewritten 2026-11-30): Astro site → `loveheatrelationship.com` + `www.`
 
-Hub does **not** serve a marketing `/` today (no `hub/src/routes/marketing.ts`); this cutover is Astro-only.
+The site's real production URL **is** `loveheatrelationship.com` (apex + `www.` both serve 402
+DEPLOYMENT_DISABLED from Vercel right now — this project burned the Hobby bandwidth). The plan's old
+`web.lhr.life` is a corpse (dead AWS IPs, 502) and lhr.life stays on Route 53 untouched; the operator ruled
+**no lhr.life hostnames**. Hub does **not** serve a marketing `/`; this cutover is Astro-only.
 
-- [ ] Coolify service for `lhr-site` with production domain `web.lhr.life`; confirm bind port matches the published
-      port before touching DNS/tunnel.
-- [ ] Re-point `web.lhr.life` per Task 1's TLS path (same copy/validate/restart discipline).
-- [ ] Verify what actually breaks: `/` (fix any remaining `*.vercel.app` absolute asset URLs — leave the old Vercel
-      app up as asset origin or rewrite to this origin), a content/docs page that previously relied on ISR (edited
-      recently → new copy shows without waiting on a CDN ISR clock), **`/preview/[id]`** with a valid signed preview
-      token (not `/api/preview`), and trailing-slash behaviour if configured (match today's redirects).
-- [ ] Commit `infrastructure` + any URL fixes in `lhr`. **Do not** delete nonexistent hub marketing routes.
+- [ ] Compose service `lhr-site` (image from Task 9), bind `127.0.0.1:3030` (the Astro standalone entry
+      listens on `4321` internally per Task 9; the host binding is renamed per the Port map); Caddy vhost
+      for **both** `loveheatrelationship.com` and `www.loveheatrelationship.com` →
+      `http://localhost:3030`; `caddy validate` → reload. **No `cloudflared route dns` and no tunnel** —
+      that phrasing predates the naked-Caddy ruling; the A records already exist and stay grey-cloud while
+      the cert issues.
+- [ ] Verify what actually breaks: `/` (fix any remaining `*.vercel.app` absolute asset URLs — leave the
+      old Vercel app up as asset origin until clean), a content/docs page that previously relied on ISR
+      (recently edited → new copy shows without a CDN ISR clock), **`/preview/[id]`** with a valid signed
+      preview token (not `/api/preview`), trailing-slash behaviour matching today's redirects, and the
+      apex↔`www` redirect direction you want (pick one canonical, Caddy-era redirects don't exist now —
+      Astro config or a tunnel-level choice; write it in the inventory).
+- [ ] **Client IP note:** proxied Cloudflare means `req.socket.remoteAddress` is Cloudflare — log/limit
+      code should read `CF-Connecting-IP`. Check whether Astro's node standalone server or any middleware
+      cares.
+- [ ] Commit `infrastructure` + URL fixes in `lhr`.
 
-**Done when:** `web.lhr.life` is Astro on the Droplet, draft preview still works, hub cutover from Task 12 still green.
+**Done when:** `loveheatrelationship.com` + `www.` serve Astro from the box, draft preview works, hub
+cutover from Task 12 still green.
 
-### Task 14: `openhand.help` (office cutover removed — it left Vercel in Phase 0)
+### Task 14 (rewritten 2026-11-30): `openhand.help` + `api.openhand.help`
 
-- [ ] openhand: re-point `openhand.help` → verify `/` + static chunks from the new origin, **Clerk** sign-in, one
-      protected action. Postgres/InstantDB stay as today; missing `.next/static` is still the usual 200-with-broken-JS
-      failure — check assets before suspecting auth.
-- [ ] Nothing here touches office: it is a homenet container at `http://lhr-office.home.arpa` with no public hostname
-      and no Cloudflare ingress to re-point. An old `office.loveheatrelationship.com` / `*.vercel.app` name is dead —
-      Vercel shut it down in Phase 0 — so leave that DNS alone rather than "rolling back" to it. If Supabase auth needs
-      a secure redirect, that is the plain-HTTP constraint in Phase 0, not a Droplet problem: use
-      `https://homenet.taila5f450.ts.net` the way airlie does.
-- [ ] Commit `infrastructure` with the ingress/DNS diff.
+Both zones verified NS = `dns1/dns2.registrar-servers.com` (Namecheap) — delegation to Cloudflare is part
+of this task's ⟪operator⟫ steps if Task 5 didn't already do it. **Mobile app is discontinued (operator,
+2026-11-30)**, so `api.openhand.help` may move freely; the old "permanent, keep warm for the store build"
+constraint is lifted. Render's api service currently times out (000) — **probe it live first; if openhand's
+API is down in production, that's a pre-existing outage to report, not a regression this migration caused.**
 
-**Done when:** all three public hostnames are on the Droplet, each with a logged auth walkthrough, and no Vercel
-project is deleted yet.
+- [ ] openhand web: compose service (image from Task 8), bind `127.0.0.1:3011`; Caddy vhost for
+      `openhand.help` (the grey-cloud A record already exists — nothing to route, no `cloudflared`);
+      verify `/` + static chunks from the new origin, **Clerk** sign-in, one protected
+      action. Missing `.next/static` is still the usual 200-with-broken-JS failure — check assets before
+      suspecting auth.
+- [x] openhand api: **DEPLOYED 2026-12-01**, out of order and without GHCR — image built on the
+      box from `infra/Dockerfile.api` at `fd2d9e8`, so Task 6's Actions pipeline is not a
+      prerequisite for this app. Compose unit + secrets live in
+      `~/git/infrastructure/deploy/openhand/` (not `infrastructure/openhand-api.env` as first
+      planned). Container listens on 3000 internally, host binding `127.0.0.1:3010` because
+      `infra/Dockerfile.api` has `EXPOSE 4000` while the app reads `PORT`, so matching ports
+      mismap silently. Caddy vhost live with a real LE cert; `/health` → 200 and an
+      unauthenticated Clerk route → 401. **Remaining:** repoint the DNS record to the box, and a
+      signed-in Clerk test. The image has **no env directory** (`docker exec openhand-api ls env/`
+      → `NO_ENV_DIR`) since only `*.example` files are tracked upstream, so compose `env_file` is
+      the sole credential source — three earlier explanations of this deploy were wrong, so read
+      the README's correction table before repeating any of them. **The DB is
+      InstantDB** (`@instantdb/admin` in envelopes/paySchedule/manualBanking/receiptVault) — the legacy
+      Postgres path is demo-reset only, so **no DB arrives on this box** and none may be provisioned here.
+      Clerk webhooks/redirect URLs: check whether the Clerk dashboard pins `api.openhand.help` origins —
+      same hostname, so likely unchanged; record the check.
+- [ ] Nothing here touches office: it is a homenet container (`http://lhr-office.home.arpa`), no public
+      hostname. Old corpses to leave alone until Task 17: `office.loveheatrelationship.com`
+      (`vercel-dns-017`), `hub.apra.in`, `web/www/app.lhr.life`.
+- [ ] Commit `infrastructure` with the ingress diff.
+
+**Done when:** all five FINAL hostnames are served by the box, each with a logged auth walkthrough, and no
+Vercel project is deleted yet.
 
 ## Phase 5 — Monitoring, backups, decommission
 
-### Task 15: Pull-based monitoring (NAS Prometheus), plus the orchestrator health signal
+### Task 15 (amended 2026-11-30): Pull-based monitoring (NAS Prometheus), plus the orchestrator health signal
 
-- [ ] `⟪operator: NAS ⟫` confirm the Prometheus instance and where its `prometheus.yml` lives, then add a scrape job for
-      the Droplet over Tailscale. Record which exporters need to exist and make them real Coolify services on the
-      Droplet (`node-exporter`, and cAdvisor if you want per-container CPU) — bound to the **tailscale interface only**,
-      never public `0.0.0.0`.
+Amendments only — the shape stands. "Droplet" reads as the OVH box. **Scraping shape changed twice
+(2026-12-01):** dobby is not on the tailnet, and per the operator's security ruling the NAS never dials
+the box either (no SSH-tunnel scrape unit — that draft is dead). Public hostnames are probed by **Cloudflare
+Zone Analytics uptime checks** (free, zero infrastructure). dobby's liveness is the tunnel's own
+`+ Connected` state plus a Cloudflare check on one hostname; per-service health rides on blackbox probes
+of the public HTTPS URLs. Exporters are therefore **not deployed at all** — minimum moving parts.
+
+- [ ] `⟪operator: Cloudflare ⟫` enable Zone Analytics (uptime checks) for the zone(s); alert path = Cloudflare
+      notification email. If per-container metrics are ever wanted later, the box-pushes-them option (a
+      remote_write or exporter-shipper container) is a NEW decision, not part of this task.
 - [ ] Alert rules (existing system only — no second alert stack): `up == 0` per Droplet target for 5m. Also
       blackbox HTTPS probes for the three public hostnames (spec).
 - [ ] **Do NOT build the orchestrator-freshness alert yet.** The `lastOrchestratorIso` / `lastOrchestratorError` rule
@@ -726,17 +870,25 @@ project is deleted yet.
 - [ ] Verify by deleting one target deliberately, watching the alert fire, then restoring it. Commit
       `infrastructure/monitoring/`.
 
-### Task 16: Backups you have actually restored
+### Task 16 (rewritten 2026-11-30): Backups you have actually restored
 
-- [ ] DO snapshot policy: `⟪operator: cloud.digitalocean.com ⟫` weekly Droplet snapshot, retained 4 weeks. Verify with
-      `doctl compute droplet get dobby` (or the inventory's recorded check) rather than trusting the toggle.
-- [ ] App data lives in Supabase, which is off our hook — write that plainly in `backups/README.md` instead of implying
-      we back it up. What **is** ours: Coolify's own Postgres (its config/env), which Coolify can back up on a schedule;
-      enable that and confirm a dump exists on disk. `ssh dobby 'ls -la /data/coolify/backups 2>/dev/null || true'`.
-- [ ] **Rebuild drill** (the spec's "test it by rebuilding the Droplet"): create a throwaway Droplet from the latest
-      snapshot, run the recorded bootstrap script, and confirm the three services come back from images + Coolify env
-      without your hands. Destroy the throwaway immediately after; record timings in
-      `~/Library/Mobile\ Documents/com~apple~CloudDocs/secrets/deploy-credentials.md` under a `recovery` heading.
+- [ ] **OVH snapshot policy (panel, ⟪operator⟫):** the VPS panel offers **Order a snapshot** (currently
+      Disabled) and an Automated-backup tier (currently Standard). Decide here: a weekly manual snapshot is
+      one console click — acceptable at this scale, or promote to the paid automated tier. Record price +
+      cadence in the checkbox; snapshots capture the whole disk. No API-driven snapshot until the OVH
+      consumer-key track un-pauses — do not write a script that assumes it.
+- [ ] App data lives in Supabase / InstantDB / Clerk, which is off our hook — write that plainly in
+      `backups/README.md`. What **is** ours now: `~/git/infrastructure` itself (compose files, tunnel
+      config, systemd units) and the iCloud secrets folder. **No Coolify Postgres exists anymore** — the
+      old backup-Coolify's-DB step is deleted. The infra repo has **no remote yet (operator decision)**;
+      decide here whether to add one (a private GitHub remote is the obvious off-box copy).
+- [ ] **Rebuild drill** (the spec's "test it by rebuilding"): ⟪operator⟫ panel-Reinstall a throwaway OVH VPS
+      (or reinstalled-by-accident recovery on the real box), run `vps/rebuild-runbook.md` — bootstrap script
+      over SSH + the compose/systemd files — and confirm all services come back from images + env **without
+      your hands**. Destroy/immediately re-bootstrap after; record timings in
+      `~/Library/Mobile\ Documents/com~apple~CloudDocs/secrets/deploy-credentials.md` under `recovery`. This
+      drill is stronger than the old one: without Coolify, everything must already be in the repo for it to
+      pass.
 
 ### Task 17: Decommission, then the close-out ritual
 
@@ -749,7 +901,10 @@ Only after every app has soaked ≥1 day behind the Droplet.
       the moment scheduling ends (Task 11).
 - [ ] Re-point nothing back; verify each app twice more over the next two days, then delete the three Vercel projects
       and remove dead `vercel.json` / adapter leftovers from the moved apps' repos.
-- [ ] Old LAN Coolify: delete *duplicated apps* only (`⟪operator⟫`); the box itself stays ("delete apps, not boxes").
+- [ ] Old LAN Coolify: **deleted from this task — no Coolify exists on any box (probed 2026-11-30); there
+      is nothing to deduplicate.** The decommission list is DNS corpses instead: `office.loveheatrelationship.com`
+      (vercel-dns), `hub.apra.in` (dead AWS), `web/www/app.lhr.life` (dead AWS), and any `*.vercel.app`
+      references left in app config. Delete records only after the soak, one at a time.
 - [ ] Docs: append `## Outcome` to the design spec (each hostname → what serves it); update
       `~/git/infrastructure/README.md` (`Where everything lives`); set this plan's status to done.
 - [ ] Close-out: pending commits in affected repos; `git status` clean where you expected clean.
