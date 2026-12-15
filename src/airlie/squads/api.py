@@ -4,12 +4,18 @@ and move its tasks — and nothing else."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from airlie.config.schema import AirlieConfig
+from airlie.engine.protocol import Engine
+from airlie.squads.runner import SquadRunner
 from airlie.squads.store import SquadNotFound, SquadStore, TaskNotFound, TaskStatus
+from airlie.tools.protocol import ToolContext
 
 
 class CreateSquad(BaseModel):
@@ -41,7 +47,12 @@ class ChangeTask(BaseModel):
     blocked_by: list[str] | None = None
 
 
-def squads_router(store: SquadStore) -> APIRouter:
+class RunSquad(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    brief: str = Field(min_length=1, max_length=2000)
+
+
+def squads_router(cfg: AirlieConfig, store: SquadStore, engine_for: Callable[[str], Engine]) -> APIRouter:
     """Every route is the signed-in person's own: a squad name is unique per person, and another person's
     squad is a 404 rather than a refusal."""
     router = APIRouter(prefix="/v1/squads", tags=["squads"])
@@ -120,5 +131,16 @@ def squads_router(store: SquadStore) -> APIRouter:
         except (SquadNotFound, TaskNotFound) as e:
             raise HTTPException(404, "no such squad or task") from e
         return task.to_dict()
+
+    @router.post("/{name}/run")
+    async def run_squad(name: str, body: RunSquad, request: Request) -> Any:
+        """Work the squad for one turn and report what each member did. A member whose engine cannot be
+        reached reports that, rather than the route hanging."""
+        owner = owner_of(request)
+        squad(request, name)  # a run of a squad the person does not have is a 404
+        report = await SquadRunner(cfg, engine_for, store).run(
+            ToolContext(worktree=Path.cwd()), owner, name, body.brief
+        )
+        return {"ok": report.ok, "text": report.text}
 
     return router

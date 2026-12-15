@@ -91,6 +91,7 @@ from airlie.sources.access import RepoAccess
 from airlie.sources.github import GitHubSource
 from airlie.sources.protocol import RepoSource
 from airlie.sources.vault import TokenVault
+from airlie.squads.store import SquadStore
 from airlie.story.board import BoardError
 from airlie.story.diagnosis import diagnosis_json, latest, read_diagnosis
 from airlie.story.epic import REPOSITORY
@@ -109,7 +110,6 @@ from airlie.tools.web import SearXNGProvider, UrllibClient, WebFetch, WebSearch
 from airlie.topology.studio import PlanOutcome, StudioOrchestrator, check_plan
 from airlie.topology.studio_plan import Plan, PlanError, pin, plan_from_dict, plan_to_dict
 from airlie.update.identity import running_release
-from airlie.squads.store import SquadStore
 from airlie.update.store import UpdateStore
 
 _STORY_DIR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -1202,9 +1202,15 @@ def create_app(
         pins_router(store, lambda topic, key: feed.publish(topic, key), repo_access, known_repos)
     )
     if squads is not None:
+        from airlie.cli import _http_engine
+        from airlie.engine.protocol import Engine
         from airlie.squads.api import squads_router
 
-        app.include_router(squads_router(squads))
+        def squad_engine(role: str) -> Engine:
+            """The engine a squad member runs on: its role's own, as a tool's run is."""
+            return _http_engine(cfg, cfg.engine_for_role(role), transport=transport)
+
+        app.include_router(squads_router(cfg, squads, squad_engine))
     app.include_router(
         sources_router(
             repo_access,

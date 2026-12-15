@@ -107,3 +107,23 @@ def test_the_squads_routes_need_someone_signed_in(tmp_path: Path) -> None:
 
     assert c.get("/v1/squads").status_code == 401
     store.close()
+
+
+def test_running_a_squad_reports_what_its_members_did(rig: tuple[TestClient, SquadStore]) -> None:
+    """The route the Agents screen calls. The members' engines are not reachable here, so each reports the
+    failure rather than the route hanging; what the route owns is that it ran and said so."""
+    c, _ = rig
+    c.post("/v1/squads", json={"name": "ship-it", "leader": "architect", "description": "ship it"})
+    c.post("/v1/squads/ship-it/tasks", json={"subject": "fix the gate"})
+
+    r = c.post("/v1/squads/ship-it/run", json={"brief": "get the gate green"})
+
+    assert r.status_code == 200
+    assert "ship-it" in r.json()["text"]
+    assert "architect" in r.json()["text"]
+
+
+def test_running_a_squad_that_is_not_there_is_404(rig: tuple[TestClient, SquadStore]) -> None:
+    c, _ = rig
+
+    assert c.post("/v1/squads/nope/run", json={"brief": "go"}).status_code == 404
