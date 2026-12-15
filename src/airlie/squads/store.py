@@ -29,6 +29,10 @@ create table if not exists tasks (
     subject text not null, description text not null, active_form text not null,
     status text not null, owner text, blocked_by text not null, seq integer not null);
 create index if not exists tasks_squad on tasks (squad_id, seq);
+create table if not exists squad_messages (
+    squad_id text not null references squads(id) on delete cascade,
+    member text not null, seq integer not null, body text not null, sender text not null,
+    primary key (squad_id, member, seq));
 """
 
 
@@ -47,6 +51,14 @@ class SquadNotFound(Exception):
 
 class TaskNotFound(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Queued:
+    """One message waiting in a member's own queue. The type lives here because its rows do."""
+
+    text: str
+    sender: str = ""
 
 
 @dataclass(frozen=True)
@@ -126,6 +138,56 @@ class SquadStore:
         except sqlite3.IntegrityError as e:
             raise ValueError(f"a squad named {name} already exists") from e
         return self.get(owner, name)
+
+    def claim(self, owner: str, name: str, task_id: str, member: str) -> Task:
+        """Give `task_id` to `member` and mark it in progress. Refused when it is not claimable: one that
+        already has an owner, is not pending, or is blocked by a task that is not done. Qwen's own guard
+        (`claimTask` with `checkAgentBusy`), without the process check airlie has no use for."""
+        squad_id = self._squad_id(owner, name)
+        found = next((t for t in self._tasks(squad_id) if t.id == task_id), None)
+        if found is None:
+            raise TaskNotFound(task_id)
+        done = {t.id for t in self._tasks(squad_id) if t.status is TaskStatus.done}
+        if found.status is not TaskStatus.pending or found.owner is not None:
+            raise ValueError(f"task {task_id} is not claimable")
+        if not set(found.blocked_by) <= done:
+            raise ValueError(f"task {task_id} is blocked by tasks that are not done")
+        self.conn.execute(
+            "update tasks set owner = ?, status = 'in_progress' where id = ? and squad_id = ?",
+            (member, task_id, squad_id),
+        )
+        self._touch(owner, name)
+        return next(t for t in self._tasks(squad_id) if t.id == task_id)
+
+    def enqueue(self, owner: str, name: str, member: str, message: Any) -> None:
+        """Queue a message for `member`: their own backlog, so no two members contend for one queue."""
+        squad_id = self._squad_id(owner, name)
+        seq = self.conn.execute(
+            "select coalesce(max(seq) + 1, 1) from squad_messages where squad_id = ? and member = ?",
+            (squad_id, member),
+        ).fetchone()[0]
+        self.conn.execute(
+            "insert into squad_messages (squad_id, member, seq, body, sender) values (?, ?, ?, ?, ?)",
+            (squad_id, member, seq, message.text, message.sender),
+        )
+        self._touch(owner, name)
+
+    def pending(self, owner: str, name: str, member: str) -> list[Queued]:
+        """What is waiting for `member`, oldest first."""
+        squad_id = self._squad_id(owner, name)
+        rows = self.conn.execute(
+            "select body, sender from squad_messages where squad_id = ? and member = ? order by seq",
+            (squad_id, member),
+        ).fetchall()
+        return [Queued(r[0], r[1]) for r in rows]
+
+    def drain(self, owner: str, name: str, member: str) -> list[Queued]:
+        """Take everything waiting for `member`, oldest first, and clear the queue: the member has been woken
+        to work through it."""
+        held = self.pending(owner, name, member)
+        squad_id = self._squad_id(owner, name)
+        self.conn.execute("delete from squad_messages where squad_id = ? and member = ?", (squad_id, member))
+        return held
 
     def _tasks(self, squad_id: str) -> list[Task]:
         rows = self.conn.execute(
