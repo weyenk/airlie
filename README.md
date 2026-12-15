@@ -108,6 +108,28 @@ What the line is building right now, every story's stage, and — for one story 
   <img src="docs/readme/workflow.png" alt="One workflow: pipeline stages and the coder's build input and output" width="720" />
 </p>
 
+### Agents
+
+Squads: a leader and the agents it hands work to. `/agents` lists the ones you have, and each holds a task
+list. **Run** works a squad for one turn: every member takes the next task that is unowned, unblocked and
+pending — Qwen Code's own rule, from its `TeamManager` — works it, marks it done, and leaves its report in
+the others' queues, wrapped so the text arrives as that member's claim and not as yours. A member with
+nothing claimable and nothing waiting is finished, so the turn ends without a wasted generation.
+
+A squad is per person, like a chat, and lives in `squads.sqlite`. It is **per turn**: a member is started
+for the work it has and returns, the way the `task` tool does. There is no resident agent and no daemon —
+Qwen Code's teammates are long-lived processes that get woken, and airlie has nothing to wake.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/squads` | the person's squads, each with its members and task list |
+| `POST /v1/squads` | makes one; `{name, leader, description}`; 409 when the name is taken |
+| `GET` / `DELETE /v1/squads/{name}` | reads or removes one; 404 when it is not the person's |
+| `POST /v1/squads/{name}/members` | puts a role on the squad |
+| `POST /v1/squads/{name}/tasks` | adds a task; `{subject, description, active_form}` |
+| `PATCH /v1/squads/{name}/tasks/{id}` | changes a task: `status` (`pending`, `in_progress`, `done`), `assignee`, `blocked_by` |
+| `POST /v1/squads/{name}/run` | works it for one turn and reports what each member did |
+
 ### Metrics
 
 Where to look when something feels off: generation and prefill speed, stories in flight, fix rounds per layer.

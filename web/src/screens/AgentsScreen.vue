@@ -140,8 +140,8 @@ onMounted(async () => {
       <div>
         <h1 class="m-0 text-2xl font-semibold">Agents</h1>
         <p class="m-0 mt-1 text-sm text-muted-foreground">
-          A squad is a leader and the agents it hands work to. @ the squad in any chat and the leader splits
-          the work and reports back.
+          A squad is a leader and the agents it hands work to. Run one and each member takes the next task
+          that is free, works it, and reports to the others.
         </p>
       </div>
       <Button data-test="new-squad" @click="making = !making">
