@@ -123,12 +123,8 @@ class Task:
             tools = subagent_tools(self._cfg, self._kind)
             if self._kind == "repository" and tools and ctx.box is None:
                 return ToolResult(False, "error: need a box")
-            if tools and ctx.box is not None:
-                registry: _Observed = cast(_Observed, _Observed.boxed(tools, ctx))
-            elif tools:
-                registry = cast(_Observed, ToolRegistry.builtin(tools, ctx))
-            else:
-                registry = cast(_Observed, ToolRegistry([], ctx))  # no tools: the agent only answers
+            build = _Observed.boxed if ctx.box is not None else ToolRegistry.builtin
+            registry = cast(_Observed, build(tools, ctx))
             registry.observer = OBSERVER.get()
             req = GenRequest(
                 role=role,

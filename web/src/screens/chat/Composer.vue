@@ -79,12 +79,14 @@ const shown = computed(() => {
 const menuOpen = computed(() => !!typing.value && !dismissed.value && skills.value.length > 0);
 
 // the @ menu: the agent being named at the end of the draft. The @ must open its word, so an email address or
-// a path typed in the box is not read as an address (the server reads mentions the same way).
+// a path typed in the box is not read as an address (the server reads mentions the same way). A prefix match
+// ranks above a substring match, then alphabetical, the way Qwen Code's own menu ranks.
 const agents = computed(() => {
   const m = /(?:^|\s)@([a-z0-9_-]*)$/i.exec(chat.draft);
   if (!m) return [];
   const q = m[1].toLowerCase();
-  return info.options.agents.map((a) => a.id).filter((a) => a.includes(q)).sort((a, b) => Number(b.startsWith(q)) - Number(a.startsWith(q)) || a.localeCompare(b));
+  const hits = info.options.agents.map((a) => a.id).filter((a) => a.includes(q));
+  return hits.sort((a, b) => Number(b.startsWith(q)) - Number(a.startsWith(q)) || a.localeCompare(b));
 });
 const agentOpen = computed(() => agents.value.length > 0 && !dismissed.value);
 const agentCap = computed(() => Math.max(agents.value.length - 1, 0));
@@ -272,7 +274,7 @@ onMounted(async () => {
     <div class="relative mx-auto flex max-w-[780px] flex-col gap-2 px-5 pt-2.5 pb-3.5 max-[640px]:px-3 max-[640px]:pt-2 max-[640px]:pb-2.5">
       <AgentMenu v-if="agentOpen" :agents="agents" :active="Math.min(active, agentCap)" @choose="chooseAgent" />
       <SlashMenu v-else-if="menuOpen" :skills="shown" :active="Math.min(active, cap)" @choose="choose" />
-      <AttachTray v-if="att.pending.value.length && !menuOpen" :items="att.pending.value" @remove="att.remove" />
+      <AttachTray v-if="att.pending.value.length && !menuOpen && !agentOpen" :items="att.pending.value" @remove="att.remove" />
       <div class="flex items-end gap-2">
         <button
           type="button"

@@ -208,7 +208,7 @@ class _Run:
     clock: Clock
     status: Callable[[], list[Status]]
     out: asyncio.Queue[str | None]
-    role_name: str = "chat"  # the persona: the role whose sampling, thinking and budget the model gets
+    role_name: str = "chat"  # the role whose sampling, thinking and budget the model gets
     message_id: str = field(default_factory=lambda: f"msg-{uuid.uuid4().hex}")
     gone: bool = False  # the client closed the stream; keep going, stop writing
     parts: list[dict[str, Any]] = field(default_factory=list)

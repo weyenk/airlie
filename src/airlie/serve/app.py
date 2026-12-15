@@ -1093,7 +1093,7 @@ def create_app(
     async def attach_for(
         principal: Principal, msgs: list[dict[str, Any]], vision: bool
     ) -> list[dict[str, Any]]:
-        """`vision` is the chat's persona's: whether its model takes pictures."""
+        """`vision` is the chat role's: whether its model takes pictures."""
         return await attach_uploads(msgs, uploads, can_see=lambda u: may_see(principal, u), vision=vision)
 
     chat_threads = ThreadStore(
