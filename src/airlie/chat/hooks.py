@@ -5,7 +5,7 @@ A hook that raises is logged and never stops the turn; only a `before_turn` guar
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -57,7 +57,7 @@ class TurnContext:
     prompt_error: str | None = None  # why session_start could not build the system prompt
     attachments: int = 0
     skill: str | None = None
-    persona: str = "chat"  # the role whose prompt the chat runs with
+    addressed: tuple[str, ...] = ()  # the agents the message @named: the roster the chat model may route to
 
 
 @dataclass(frozen=True)
@@ -151,27 +151,43 @@ def slash_section(chat_skills: Mapping[str, Skill], skill: str | None) -> str:
     return f"{out.rstrip()}\n\n## Skill: /{found.name}\n\n{found.text.strip()}\n".lstrip()
 
 
+def agent_section(cfg: AirlieConfig, addressed: Sequence[str]) -> str:
+    """The agents a person may address with `@name`, and how to reach one: the roster the chat model routes a
+    question through. Empty when nothing is addressed, so an ordinary turn's prompt is unchanged."""
+    named = [a for a in addressed if a in cfg.chat.agents]
+    if not named:
+        return ""
+    return (
+        "## Agents\n\n"
+        f"This message addresses {', '.join(f'@{a}' for a in named)}. Each is a specialist you may route the "
+        "question to with the `task` tool: name the role and give it the question, complete in itself. Its "
+        "answer comes back to you; ask it again, or another agent, as often as the question needs."
+    )
+
+
 def build_system_prompt(
     cfg: AirlieConfig,
     kind: ChatKind,
     library: SuperpowersLibrary | None,
     chat_skills: Mapping[str, Skill],
     *,
-    persona: str = "chat",
+    addressed: Sequence[str] = (),
     subagent: bool = False,
     skill: str | None = None,
 ) -> str:
-    """The superpowers bootstrap and skills listing (platform), the kind's note, the persona's role prompt,
-    then the slash commands and the slash skill being run: what changes least comes first, so a prefix cache
-    keeps the most across personas and skills. Rebuilt every turn and never stored; the same inputs give the
-    same bytes."""
+    """The superpowers bootstrap and skills listing (platform), the kind's note, the chat role's prompt, the
+    addressed agents, then the slash commands and the slash skill being run: what changes least comes first,
+    so a prefix cache keeps the most across turns and skills. Rebuilt every turn and never stored; the same
+    inputs give the same bytes."""
     parts: list[str] = []
     if library is not None and cfg.chat.superpowers.enabled and not subagent:
         parts.append(library.bootstrap().rstrip())
         parts.append(f"## Skills\n\n{library.listing()}")
     if kind == "plain":
         parts.append(PLAIN_NOTE)
-    parts.append(prompt_text(cfg.roles[persona].prompt).rstrip())
+    parts.append(prompt_text(cfg.roles["chat"].prompt).rstrip())
+    if agents := agent_section(cfg, addressed):
+        parts.append(agents)
     known = skill if skill in chat_skills else None
     slash = slash_section(chat_skills, known)
     if slash:
@@ -192,7 +208,7 @@ def default_hooks(
     async def session_start(ctx: TurnContext) -> None:
         try:
             ctx.system_prompt = build_system_prompt(
-                cfg, ctx.kind, library, chat_skills, persona=ctx.persona, skill=ctx.skill
+                cfg, ctx.kind, library, chat_skills, addressed=ctx.addressed, skill=ctx.skill
             )
         except Exception as e:
             ctx.prompt_error = f"{type(e).__name__}: {e}"

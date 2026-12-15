@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from airlie.chat.hooks import build_system_prompt
-from airlie.chat.kinds import needs_yes
+from airlie.chat.kinds import ChatKind, needs_yes
 from airlie.chat.superpowers import SuperpowersLibrary
 from airlie.config.schema import AirlieConfig
 from airlie.engine.protocol import Engine
@@ -53,11 +53,12 @@ class _Observed(ToolRegistry):
         return result
 
 
-def subagent_tools(cfg: AirlieConfig) -> list[str]:
-    """The repository kind's VM tools a subagent may use: not the ones it must not reach, and not any the
-    kind needs a person's yes for (a `Confirmed` tool cannot be answered from inside a subagent)."""
-    asked = needs_yes("repository", cfg)
-    names = cfg.chat.kinds.repository.tools
+def subagent_tools(cfg: AirlieConfig, kind: ChatKind = "repository") -> list[str]:
+    """The tools a subagent may use on `kind`: not the ones it must not reach, and not any the kind needs a
+    person's yes for (a `Confirmed` tool cannot be answered from inside a subagent). A plain chat's subagent
+    has no VM, so it gets none of the boxed file tools: it only answers."""
+    asked = needs_yes(kind, cfg)
+    names = cfg.chat.kinds.repository.tools if kind == "repository" else cfg.chat.kinds.plain.tools
     return [n for n in names if n in BOXED and n not in NOT_FOR_SUBAGENTS and n not in asked]
 
 
@@ -71,11 +72,13 @@ class Task:
         *,
         library: SuperpowersLibrary | None = None,
         chat_skills: Mapping[str, Skill] | None = None,
+        kind: ChatKind = "repository",
     ) -> None:
         self._cfg = cfg
         self._engine_for = engine_for
         self._library = library
         self._chat_skills: Mapping[str, Skill] = chat_skills or {}
+        self._kind = kind
         spec = cfg.chat.task
         self.roles = [r for r in spec.roles if r in cfg.roles]
         self.default_role = spec.default_role
@@ -103,9 +106,7 @@ class Task:
 
     def _system(self, role: str) -> str:
         if role == "chat":
-            return build_system_prompt(
-                self._cfg, "repository", self._library, self._chat_skills, subagent=True
-            )
+            return build_system_prompt(self._cfg, self._kind, self._library, self._chat_skills, subagent=True)
         return prompt_text(self._cfg.roles[role].prompt).rstrip() + "\n"
 
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -119,7 +120,15 @@ class Task:
             )
         spec = self._cfg.roles[role]
         try:
-            registry = cast(_Observed, _Observed.boxed(subagent_tools(self._cfg), ctx))
+            tools = subagent_tools(self._cfg, self._kind)
+            if self._kind == "repository" and tools and ctx.box is None:
+                return ToolResult(False, "error: need a box")
+            if tools and ctx.box is not None:
+                registry: _Observed = cast(_Observed, _Observed.boxed(tools, ctx))
+            elif tools:
+                registry = cast(_Observed, ToolRegistry.builtin(tools, ctx))
+            else:
+                registry = cast(_Observed, ToolRegistry([], ctx))  # no tools: the agent only answers
             registry.observer = OBSERVER.get()
             req = GenRequest(
                 role=role,
