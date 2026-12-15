@@ -29,13 +29,29 @@ async function open(path: string) {
   return { w, router };
 }
 
-test("the shell has the six tabs (Update included when panel enabled), marks the current one, and shows the avatar", async () => {
+test("the shell has the seven tabs (Update included when panel enabled), marks the current one, and shows the avatar", async () => {
   const { w } = await open("/board");
   const tabs = w.find("[data-test=tabs]");
-  expect(tabs.findAll("a").map((a) => a.text())).toEqual(["Chat", "Board", "Workflows", "Metrics", "Admin", "Update"]);
+  expect(tabs.findAll("a").map((a) => a.text())).toEqual([
+    "Chat",
+    "Board",
+    "Workflows",
+    "Agents",
+    "Metrics",
+    "Admin",
+    "Update",
+  ]);
   expect(tabs.find("a[aria-current=page]").text()).toBe("Board");
   const bar = w.find("nav[data-test=tabbar]");
-  expect(bar.findAll("a").map((a) => a.text())).toEqual(["Chat", "Board", "Workflows", "Metrics", "Admin", "Update"]);
+  expect(bar.findAll("a").map((a) => a.text())).toEqual([
+    "Chat",
+    "Board",
+    "Workflows",
+    "Agents",
+    "Metrics",
+    "Admin",
+    "Update",
+  ]);
   expect(w.find("[data-test=avatar]").text()).toBe("NK");
   expect(w.text()).toContain("Board");
   w.unmount();

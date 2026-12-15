@@ -50,6 +50,7 @@ export const useSessionInfo = defineStore("sessionInfo", () => {
 
   return {
     load,
+    loadOptions,
     choose,
     options,
     label: (id: string): string | null => byId[id]?.label ?? null,
