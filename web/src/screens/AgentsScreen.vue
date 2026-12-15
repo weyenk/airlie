@@ -5,7 +5,7 @@
 import { Plus, Users } from "lucide-vue-next";
 import { computed, onMounted, reactive, ref } from "vue";
 import { ApiError } from "@/api";
-import { addSquadMember, addSquadTask, changeSquadTask, createSquad, deleteSquad, listSquads } from "@/api/squads";
+import { addSquadMember, addSquadTask, changeSquadTask, createSquad, deleteSquad, listSquads, runSquad } from "@/api/squads";
 import type { Squad, SquadTaskStatus } from "@/api/squads";
 import ErrorBanner from "@/components/ErrorBanner.vue";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,10 @@ const description = ref("");
 const subject = ref("");
 /** Which member is picked for each squad's "add a member" select, keyed by squad name. */
 const joining = reactive<Record<string, string>>({});
+/** The squad whose run is in flight (empty: none), and what the last run reported, per squad. */
+const running = ref("");
+const reports = reactive<Record<string, string>>({});
+const brief = ref("");
 
 const agents = computed(() => info.options.agents.map((a) => a.id));
 
@@ -100,6 +104,21 @@ async function remove(squad: Squad): Promise<void> {
     await load();
   } catch (e) {
     say(e);
+  }
+}
+
+/** Run the squad for one turn and show what each member did. */
+async function run(squad: Squad, brief: string): Promise<void> {
+  if (!brief.trim() || running.value) return;
+  running.value = squad.name;
+  errorText.value = "";
+  try {
+    reports[squad.name] = (await runSquad(squad.name, brief.trim())).text;
+    await load();
+  } catch (e) {
+    say(e);
+  } finally {
+    running.value = "";
   }
 }
 
@@ -221,6 +240,18 @@ onMounted(async () => {
             </select>
             <Button type="submit" size="sm" :disabled="!joining[s.name]">Add</Button>
           </form>
+
+          <form class="mt-3 flex gap-2 border-t border-border pt-3" @submit.prevent="run(s, brief)">
+            <Input v-model="brief" data-test="squad-brief" placeholder="What should the squad do" />
+            <Button type="submit" size="sm" data-test="run-squad" :disabled="!brief.trim() || running === s.name">
+              {{ running === s.name ? "Running…" : "Run" }}
+            </Button>
+          </form>
+          <pre
+            v-if="reports[s.name]"
+            data-test="run-report"
+            class="m-0 mt-3 overflow-x-auto whitespace-pre-wrap rounded-lg bg-chip p-3 text-xs"
+          >{{ reports[s.name] }}</pre>
         </div>
       </li>
     </ul>

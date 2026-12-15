@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   addSquadMember: vi.fn(),
   addSquadTask: vi.fn(),
   changeSquadTask: vi.fn(),
+  runSquad: vi.fn(),
 }));
 vi.mock("@/api/squads", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/squads")>()),
@@ -56,6 +57,7 @@ beforeAll(() => {
   api.addSquadMember.mockResolvedValue(SQUAD);
   api.addSquadTask.mockResolvedValue(SQUAD.tasks[0]);
   api.changeSquadTask.mockResolvedValue(SQUAD.tasks[0]);
+  api.runSquad.mockResolvedValue({ ok: true, text: "architect — designed it" });
 });
 
 describe("the squads screen", () => {
@@ -122,6 +124,28 @@ describe("the squads screen", () => {
     await pick.setValue("in_progress");
     await flushPromises();
     expect(api.changeSquadTask).toHaveBeenCalledWith("ship-it", "1", { status: "in_progress" });
+    w.unmount();
+  });
+
+  it("runs the squad and shows what its members did", async () => {
+    const w = await open();
+    await w.get("[data-test=squad]").get("button").trigger("click"); // open the task list
+    await flushPromises();
+    const brief = w.get<HTMLInputElement>("[data-test=squad-brief]");
+    brief.element.value = "get the gate green";
+    await brief.trigger("input");
+    await w.get("[data-test=run-squad]").trigger("submit");
+    await flushPromises();
+    expect(api.runSquad).toHaveBeenCalledWith("ship-it", "get the gate green");
+    expect(w.get("[data-test=run-report]").text()).toContain("designed it");
+    w.unmount();
+  });
+
+  it("offers no run without a brief", async () => {
+    const w = await open();
+    await w.get("[data-test=squad]").get("button").trigger("click");
+    await flushPromises();
+    expect((w.get("[data-test=run-squad]").element as HTMLButtonElement).disabled).toBe(true);
     w.unmount();
   });
 });

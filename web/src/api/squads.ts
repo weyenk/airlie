@@ -58,3 +58,10 @@ export function changeSquadTask(
 ): Promise<SquadTask> {
   return request<SquadTask>(`${one(name)}/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body });
 }
+
+/** What a squad run reported: each member's work, in the order they did it. */
+export type SquadRun = { ok: boolean; text: string };
+
+export function runSquad(name: string, brief: string): Promise<SquadRun> {
+  return request<SquadRun>(`${one(name)}/run`, { method: "POST", body: { brief } });
+}
