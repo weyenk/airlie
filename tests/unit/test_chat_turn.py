@@ -16,7 +16,15 @@ from airlie.chat.hooks import Hooks, ToolEvent, TurnContext, TurnSummary
 from airlie.chat.stream import DONE
 from airlie.chat.threads import StoredMessage, ThreadStore
 from airlie.chat.tools import TodoList, TodoTool
-from airlie.chat.turn import TurnHandle, TurnRequest, history_messages, run_turn
+from airlie.chat.turn import (
+    TurnHandle,
+    TurnRequest,
+    _compact_messages,
+    _is_context_overflow_error,
+    _prune_orphaned_tool_calls,
+    history_messages,
+    run_turn,
+)
 from airlie.config import AirlieConfig, load_config
 from airlie.config.schema import RoleSpec
 from airlie.engine.types import (
@@ -882,3 +890,189 @@ async def test_a_stop_once_the_loop_has_returned_is_a_no_op(tmp_path: Path, role
     assert events[-1] == DONE
     assert not rig.saved()[1].interrupted
     assert rig.holder.events[-1][0] == "release"
+
+
+# ---- orphaned tool-call pruning ---------------------------------------------------------------------------
+
+
+def test_prune_orphaned_tool_calls_drops_assistant_with_no_result():
+    """An assistant message whose tool_call has no matching tool-result message is dropped."""
+    call = ToolCall("call-1", "web_search", '{"q": "test"}')
+    messages = [
+        Message(role="user", content="hello"),
+        Message(role="assistant", content="", tool_calls=(call,)),
+        # no tool result for call-1 — orphaned
+    ]
+    out = _prune_orphaned_tool_calls(messages)
+    assert len(out) == 1
+    assert out[0].role == "user"
+
+
+def test_prune_orphaned_tool_calls_keeps_complete_exchange():
+    """An assistant message whose tool_call has a matching tool-result is kept."""
+    call = ToolCall("call-1", "web_search", '{"q": "test"}')
+    messages = [
+        Message(role="user", content="hello"),
+        Message(role="assistant", content="", tool_calls=(call,)),
+        Message(role="tool", content="results", tool_call_id="call-1", name="web_search"),
+    ]
+    out = _prune_orphaned_tool_calls(messages)
+    assert len(out) == 3
+
+
+def test_prune_orphaned_tool_calls_keeps_plain_messages():
+    """Messages without tool_calls pass through unchanged."""
+    messages = [
+        Message(role="user", content="hello"),
+        Message(role="assistant", content="hi"),
+    ]
+    out = _prune_orphaned_tool_calls(messages)
+    assert out == messages
+
+
+def test_prune_orphaned_tool_calls_handles_multiple_calls():
+    """An assistant message with multiple tool_calls is kept only when all have results."""
+    call_a = ToolCall("call-a", "web_search", "{}")
+    call_b = ToolCall("call-b", "web_fetch", "{}")
+    orphaned = [
+        Message(role="user", content="hello"),
+        Message(role="assistant", content="", tool_calls=(call_a, call_b)),
+        Message(role="tool", content="ok", tool_call_id="call-a", name="web_search"),
+        # no result for call-b
+    ]
+    complete = [
+        Message(role="user", content="hello"),
+        Message(role="assistant", content="", tool_calls=(call_a, call_b)),
+        Message(role="tool", content="ok", tool_call_id="call-a", name="web_search"),
+        Message(role="tool", content="ok", tool_call_id="call-b", name="web_fetch"),
+    ]
+    assert _prune_orphaned_tool_calls(orphaned) == [Message(role="user", content="hello")]
+    assert len(_prune_orphaned_tool_calls(complete)) == 4
+
+
+# ---- context-overflow detection ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "This model's maximum context length is 131072 tokens. "
+        "However, your messages resulted in 140000 tokens.",
+        "engine returned 400: context_length_exceeded: too many tokens",
+        "Range of input length should be [1, 131072]",
+        "prompt is too long: 200000 tokens > 131072 maximum",
+        "Input token count is too long for this model",
+        "the context tokens exceed the available context size",
+        "total tokens 200000 exceeds the available context size",
+    ],
+)
+def test_overflow_errors_are_recognised(message: str) -> None:
+    assert _is_context_overflow_error(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "model not found",
+        "rate limit exceeded",
+        "",
+        "request timed out after 30 seconds",
+        "connection timeout while reading the response",
+        "engine returned 500: internal error",
+    ],
+)
+def test_other_errors_are_not_overflow(message: str) -> None:
+    assert not _is_context_overflow_error(message)
+
+
+# ---- compaction after an overflow -------------------------------------------------------------------------
+
+
+def _exchange(n: int, steps: int = 1) -> list[Message]:
+    out = [Message(role="user", content=f"question {n}")]
+    for i in range(steps):
+        out.append(Message(role="assistant", content=f"answer {n} step {i}"))
+    return out
+
+
+def test_compact_keeps_the_newest_whole_exchanges_with_a_note():
+    messages = _exchange(1) + _exchange(2) + _exchange(3)
+    out = _compact_messages(messages, keep=2)
+    assert out is not None
+    assert out[0].role == "user" and "oldest" in out[0].content  # the note stands in for what was dropped
+    assert out[1:] == messages[-2:]  # the newest exchange, intact
+
+
+def test_compact_keeps_tool_pairs_intact():
+    """The newest exchange carries a tool call and its result; the trim keeps both whole."""
+    call = ToolCall("call-9", "echo", '{"word": "x"}')
+    messages = (
+        _exchange(1)
+        + _exchange(2)
+        + [
+            Message(role="user", content="do the thing"),
+            Message(role="assistant", content="", tool_calls=(call,)),
+            Message(role="tool", content="echoed x", tool_call_id="call-9", name="echo"),
+        ]
+    )
+    out = _compact_messages(messages, keep=4)
+    assert out is not None
+    assert _prune_orphaned_tool_calls(out) == out  # nothing orphaned by the trim
+    assert any(m.tool_call_id == "call-9" for m in out)  # the kept exchange's tool pair survived whole
+
+
+def test_compact_returns_none_when_short_enough():
+    messages = _exchange(1)
+    assert _compact_messages(messages, keep=4) is None
+
+
+def test_compact_returns_none_when_nothing_can_be_dropped():
+    """Dropping would take the newest exchange (the question being answered), so the turn fails instead."""
+    messages = _exchange(1) + _exchange(2)
+    assert _compact_messages(messages, keep=4) is None
+
+
+async def test_an_overflow_error_compacts_and_retries_the_turn(tmp_path: Path, role: RoleSpec) -> None:
+    """A context-overflow error drops the oldest exchanges and the turn goes on; the retry replies."""
+    rig = Rig(
+        tmp_path,
+        role,
+        [
+            Step(error=EngineError("This model's maximum context length is 131072 tokens")),
+            Step(reply("back on my feet")),
+        ],
+    )
+    for n in range(1, 16):  # fifteen exchanges: enough that the trim has something to drop
+        rig.store.append("t1", StoredMessage(f"u-{n}", "user", [{"type": "text", "text": f"q{n}"}], float(n)))
+        rig.store.append(
+            "t1", StoredMessage(f"a-{n}", "assistant", [{"type": "text", "text": f"a{n}" * 200}], float(n))
+        )
+    rig.thread = rig.store.get("t1", "u1")  # reload so the turn's history carries the stored exchanges
+
+    events = await collect(rig.turn("final question"))
+
+    chunks = parse(events)
+    assert not any(c["type"] == "error" for c in chunks)  # the turn recovered
+    assert chunks[-1]["type"] == "finish"
+    retry = rig.engine.requests[-1]
+    assert retry.messages[0].role == "system"
+    assert retry.messages[1].role == "user" and "oldest" in retry.messages[1].content  # the note
+    assert (
+        len(retry.messages) < 34
+    )  # the dropped exchanges are gone (16 stored + the user message, minus the note)
+    assert rig.saved()[-1].parts[-1] == {"type": "text", "text": "back on my feet"}
+    assert not rig.finished[0].failed
+
+
+async def test_an_overflow_with_nothing_to_compact_fails_as_before(tmp_path: Path, role: RoleSpec) -> None:
+    """With no stored history the trim cannot drop anything: the error reaches the client unchanged."""
+    rig = Rig(tmp_path, role, [Step(error=EngineError("maximum context length is 131072 tokens"))])
+
+    events = await collect(rig.turn("hello"))
+
+    chunks = parse(events)
+    assert [c["type"] for c in chunks][-3:] == ["error", "finish-step", "finish"]
+    error = next(c for c in chunks if c["type"] == "error")
+    assert error["errorText"] == "maximum context length is 131072 tokens"
+    assert rig.finished[0].failed
+    assert len(rig.engine.requests) == 1  # no retry: nothing to drop

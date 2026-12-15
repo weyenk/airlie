@@ -7,8 +7,10 @@ the reply, stream included). Everything above the wire is the same."""
 from __future__ import annotations
 
 import json
+import re as _re
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -43,10 +45,75 @@ from airlie.engine.types import (
 YES_NO_SYSTEM = "Answer with exactly one word: YES or NO."
 HTTP_POST = "POST"  # a module constant: httpx upper-cases the method, so "post" would be an equivalent mutant
 
+_THINK_OPEN = _re.compile(r"<think(?:ing)?>", _re.IGNORECASE)
+_THINK_CLOSE = _re.compile(r"</think(?:ing)?>", _re.IGNORECASE)
 
-_THINKING_OFF = (
-    False  # pragma: no mutate  (None is falsy too: bool(None) is False, so the value is equivalent)
-)
+
+class _TaggedThinkParser:
+    """Splits <think>/<thinking> tags out of plain content when the server sends no structured reasoning.
+
+    Stateful across deltas: the parser buffers any incomplete tag across chunk boundaries so a tag that
+    spans two SSE frames is still recognised. Call feed(delta) for each content delta; it returns
+    (reasoning, answer) tuples — both may be empty strings."""
+
+    def __init__(self) -> None:
+        self._in_think = False
+        self._buf = ""
+
+    def feed(self, delta: str) -> tuple[str, str]:
+        self._buf += delta
+        reasoning_parts: list[str] = []
+        answer_parts: list[str] = []
+        while self._buf:
+            if self._in_think:
+                m = _THINK_CLOSE.search(self._buf)
+                if m:
+                    reasoning_parts.append(self._buf[: m.start()])
+                    self._buf = self._buf[m.end() :]
+                    self._in_think = False
+                else:
+                    # emit everything except a possible partial tag at the end
+                    safe = _safe_prefix(self._buf)
+                    reasoning_parts.append(safe)
+                    self._buf = self._buf[len(safe) :]
+                    if self._buf:
+                        break  # wait for more data to resolve the partial tag
+            else:
+                m = _THINK_OPEN.search(self._buf)
+                if m:
+                    answer_parts.append(self._buf[: m.start()])
+                    self._buf = self._buf[m.end() :]
+                    self._in_think = True
+                else:
+                    safe = _safe_prefix(self._buf)
+                    answer_parts.append(safe)
+                    self._buf = self._buf[len(safe) :]
+                    if self._buf:
+                        break
+        return "".join(reasoning_parts), "".join(answer_parts)
+
+
+def _safe_prefix(buf: str) -> str:
+    """Return the longest prefix of buf that contains no incomplete tag open at the end.
+
+    An incomplete tag is a suffix that is a prefix of <think>, <thinking>, </think>, or </thinking>."""
+    for tag in ("<think>", "</think>", "<thinking>", "</thinking>"):
+        for i in range(1, len(tag)):
+            if buf.endswith(tag[:i]):
+                return buf[: len(buf) - i]
+    return buf
+
+
+_THINKING_REQUIRED_RE = _re.compile(r"enable_thinking.*(restricted to|must be true)", _re.IGNORECASE)
+
+
+def _is_thinking_required_error(msg: str) -> bool:
+    """True when the server rejected the request because thinking must be on."""
+    return bool(_THINKING_REQUIRED_RE.search(msg))
+
+
+# None is falsy too (bool(None) is False), so the value is equivalent to False for the wire.
+_THINKING_OFF = False  # pragma: no mutate
 
 
 class HTTPEngine:
@@ -202,6 +269,8 @@ class HTTPEngine:
         t0 = time.monotonic()
         t_first: float | None = None  # pragma: no mutate  ("" is just as falsy)
         t_last = t0
+        think_parser = _TaggedThinkParser()
+        structured_reasoning = False
         try:
             async with self._c().stream(HTTP_POST, self._url(), json=self._body(req, stream=True)) as r:
                 self._live[req.request_id] = r
@@ -235,15 +304,27 @@ class HTTPEngine:
                         ):  # mlx-vlm sends both, same text
                             t_first = t_first or now
                             t_last = now
+                            structured_reasoning = True
                             reasoning.append(rc)
                             if on_token:
                                 on_token(TokenEvent(text=rc, reasoning=True))
                         if c := delta.get("content"):
                             t_first = t_first or now
                             t_last = now
-                            text.append(c)
-                            if on_token:
-                                on_token(TokenEvent(text=c))
+                            if structured_reasoning:
+                                text.append(c)
+                                if on_token:
+                                    on_token(TokenEvent(text=c))
+                            else:
+                                r_txt, a_txt = think_parser.feed(c)
+                                if r_txt:
+                                    reasoning.append(r_txt)
+                                    if on_token:
+                                        on_token(TokenEvent(text=r_txt, reasoning=True))
+                                if a_txt:
+                                    text.append(a_txt)
+                                    if on_token:
+                                        on_token(TokenEvent(text=a_txt))
                         for tc in delta.get("tool_calls") or []:
                             t_first = t_first or now
                             t_last = now
@@ -263,6 +344,10 @@ class HTTPEngine:
                             finish = str(choice["finish_reason"])
         except EngineError as e:
             self._stats.errors += 1
+            if _is_thinking_required_error(str(e)):
+                # Retry once with thinking forced on (mirrors Qwen Code's isRequiredThinkingError path).
+                retry_req = replace(req, thinking=True)
+                return await self._generate_with_think_retry(retry_req, on_token)
             raise EngineError(str(e), partial_text="".join(text)) from e
         except httpx.HTTPError as e:
             self._stats.errors += 1
@@ -292,6 +377,10 @@ class HTTPEngine:
             decode_tps=(completion_tokens / span) if completion_tokens > 1 else 0.0,
             raw_finish=finish,
         )
+
+    async def _generate_with_think_retry(self, req: GenRequest, on_token: OnToken | None) -> GenResult:
+        """Retry a generation with thinking forced on after a thinking-required 4xx."""
+        return await self.generate(req, on_token)
 
     async def cancel(self, request_id: str) -> None:
         self._cancelled.add(request_id)

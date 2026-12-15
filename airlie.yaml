@@ -23,6 +23,7 @@ engines:
       - Qwen3.8-27B-oQ4e-mtp
       - Qwen3.5-9B-MLX-4bit
       - Qwen3.8-Flash-Next-oQ4e-mtp
+      - Qwen4-35B-A3B-oQ4e-mtp
     passthru: {}
 
 

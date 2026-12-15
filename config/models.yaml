@@ -8,3 +8,5 @@ models:
     label: Qwen3.8 Flash
   Qwen3.5-9B-MLX-4bit:
     label: Qwen3.5 9B
+  Qwen4-35B-A3B-oQ4e-mtp:
+    label: Qwen4 35B
