@@ -1,0 +1,99 @@
+# Deploy the airlie release image to the only prod environment: the homenet NAS.
+#
+# Runs after the pipeline's release job has published the image and its feed documents, on a push to
+# main only — never on a pull request, never on a feature branch. It reads the pull digest the
+# release job published (release.json's image.pull_digest, the value a manifest must pin) and hands
+# it to scripts/deploy_prod.py, which pulls, swaps, recreates and health-checks on the NAS, rolling
+# back on failure.
+#
+# There is no staging environment: prod is the NAS, and the update-channel runbook
+# (docs/wiki/ops/deploying.md) is the apply procedure this automates. The deploy is gated on the
+# same `release_image` repository variable that gates the image build, so this never runs against a
+# release that published no image.
+#
+# Secrets: HOMENET_SSH_KEY is a private key that can ssh to the NAS as the deploy user. The NAS must
+# already know this workflow's host key and have the stack at the stack-dir variable's path.
+name: Deploy to prod (homenet)
+
+on:
+  workflow_run:
+    workflows: ["pipeline"]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy release image to homenet
+    # Only after a green release run that actually published an image.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: prod
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Read the published pull digest
+        id: digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # The release job publishes release.json as an asset of the version's GitHub Release, whose
+          # body names the commit's sha. Find that release and read image.pull_digest from it — the
+          # registry digest of the tag operators pull, and the only value a manifest may pin
+          # (docs/wiki/ops/deploying.md §"two digests").
+          set -euo pipefail
+          RELEASE=$(gh release list --limit 50 --json tagName,body --jq \
+            ".[] | select(.body | test(\"${HEAD_SHA}\")) | .tagName" | head -1)
+          if [ -z "$RELEASE" ]; then
+            echo "::error::no GitHub Release names commit ${HEAD_SHA}; did the release job run?"
+            exit 1
+          fi
+          gh release download "$RELEASE" --pattern 'release.json' --output release.json
+          PULL_DIGEST=$(python3 -c 'import json; print(json.load(open("release.json"))["image"]["pull_digest"])')
+          if [ -z "$PULL_DIGEST" ]; then
+            echo "::error::release $RELEASE published no image.pull_digest; the image build was skipped (release_image off?)"
+            exit 1
+          fi
+          echo "digest=${PULL_DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "Pull digest to deploy: ${PULL_DIGEST}"
+
+      - name: Set up SSH for the NAS
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.HOMENET_SSH_KEY }}" > ~/.ssh/homenet_deploy_key
+          chmod 600 ~/.ssh/homenet_deploy_key
+          ssh-keyscan -H "${{ vars.HOMENET_SSH_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Deploy
+        env:
+          HOMENET_SSH_HOST: ${{ vars.HOMENET_SSH_HOST }}
+          HOMENET_SSH_KEY: ~/.ssh/homenet_deploy_key
+          IMAGE_PREFIX: ${{ vars.release_registry }}
+        run: |
+          python3 scripts/deploy_prod.py \
+            --digest "${{ steps.digest.outputs.digest }}" \
+            --host "${{ vars.HOMENET_SSH_HOST }}" \
+            --stack-dir "${{ vars.AIRLIE_STACK_DIR }}"
+
+      - name: Verify production health
+        run: |
+          echo "Checking airlie.home.arpa/health ..."
+          code=$(ssh -i ~/.ssh/homenet_deploy_key "${{ vars.HOMENET_SSH_HOST }}" \
+            "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18090/health || echo 000")
+          if [ "$code" != "200" ]; then
+            echo "::error::health check returned ${code} after deploy"
+            exit 1
+          fi
+          echo "Production health ok."

@@ -29,3 +29,4 @@ src/airlie/serve/web_next/
 .qwen/worktrees/
 .cline
 .tmp
+.qwen/tmp/**/*
