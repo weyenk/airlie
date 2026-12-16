@@ -202,6 +202,7 @@ def _http_engine(
             api_key=e.api_key,
             **given,
             dialect=dialect_for(e.format),
+            provider=e.provider,
         )
 
     owners = {role: cfg.engine_for_role(role) for role in cfg.roles}  # a role no engine serves raises

@@ -2,7 +2,12 @@
 
 The engine's dialect picks the wire: ``openai`` posts Chat Completions to ``{base_url}/chat/completions``;
 ``anthropic`` posts Messages to ``{root}/v1/messages`` (``airlie.engine.anthropic`` translates the request and
-the reply, stream included). Everything above the wire is the same."""
+the reply, stream included). Everything above the wire is the same.
+
+A ``provider`` adapter (see ``airlie.engine.providers``) layers provider-specific fields on top of
+the base dialect. The adapter is selected by the ``provider`` field in EngineSpec and applied in
+``_body`` before the request goes on the wire.
+"""
 
 from __future__ import annotations
 
@@ -26,7 +31,8 @@ from airlie.engine.anthropic import (
     tune_anthropic_request,
 )
 from airlie.engine.dialect import Dialect, thinking_fields
-from airlie.engine.protocol import OnToken
+from airlie.engine.protocol import OnToken, ProviderAdapter
+from airlie.engine.providers import get_adapter
 from airlie.engine.sse import iter_sse
 from airlie.engine.types import (
     EngineCapabilities,
@@ -129,6 +135,7 @@ class HTTPEngine:
         transport: httpx.AsyncBaseTransport | None = None,
         timeout_s: float = 600.0,
         dialect: Dialect = "openai",
+        provider: str | None = None,
     ) -> None:
         self.capabilities = EngineCapabilities(
             batching=True,
@@ -141,6 +148,10 @@ class HTTPEngine:
         self._passthru = passthru_name_for_role
         self._role = role_spec_for
         self._dialect: Dialect = dialect
+        self._provider = provider
+        # Look up the provider adapter if one is named. The adapter is a pure-function
+        # translator that adds provider-specific fields on top of the base dialect.
+        self._adapter: ProviderAdapter | None = get_adapter(provider) if provider else None
         if dialect == "anthropic":
             self._headers = anthropic_headers(api_key)
         else:
@@ -248,8 +259,17 @@ class HTTPEngine:
             ]
             body["tool_choice"] = "auto"
         if self._dialect == "anthropic":
-            return tune_anthropic_request(
+            body = tune_anthropic_request(
                 to_anthropic_messages_body(body), thinking=bool(thinking), budget=spec.thinking_budget
+            )
+        # Apply provider-specific augmentation if an adapter is registered.
+        # This adds fields like Alibaba's enable_thinking, Zai's tool_stream, etc.
+        if self._adapter is not None:
+            body = self._adapter.augment_body(
+                body,
+                thinking=bool(thinking),
+                budget=spec.thinking_budget,
+                model=str(body.get("model", "")),
             )
         return body
 

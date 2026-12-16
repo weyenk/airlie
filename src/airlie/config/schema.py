@@ -65,6 +65,36 @@ class Sampling(Strict):
 
 
 EngineFormat = Literal["openai", "anthropic"]
+"""The two wire formats airlie speaks natively. Provider extensions layer on top via ``provider``."""
+
+# Known provider identifiers for the ``provider`` field. Each maps to a ProviderAdapter
+# implementation in airlie.engine.providers. Adding a new provider means adding its id here
+# and implementing the adapter.
+KNOWN_PROVIDERS: frozenset[str] = frozenset(
+    {
+        # OpenAI-compatible extensions (PR 1-5)
+        "alibaba",  # Qwen/DashScope: enable_thinking, thinking_budget, search, etc.
+        "zai",  # GLM: tool_stream, do_sample, thinking.type
+        "venice",  # Venice extensions
+        "openrouter",  # reasoning.* replay, routing headers, cost
+        "xai",  # Grok chat extensions
+        # Non-OpenAI dialects (PR 6-8) — these are full translations, not extensions
+        "gemini",  # Google generateContent
+        "cohere",  # Cohere v2 chat
+        "mistral",  # Mistral chat
+        # Cloud providers (PR 18-19)
+        "bedrock",  # AWS Bedrock Converse
+        "cloudflare",  # Cloudflare Workers AI
+        # Media providers (PR 9-17) — these use the MediaEngine seam, not Engine
+        "minimax",  # MiniMax image/video
+        "seedance",  # Seedance video
+        "elevenlabs",  # ElevenLabs speech/transcription
+        "deepgram",  # Deepgram speech/transcription
+        "cartesia",  # Cartesia speech
+        "assemblyai",  # AssemblyAI transcription
+        "meta",  # Meta image
+    }
+)
 
 
 class ModelSpec(Strict):
@@ -81,6 +111,11 @@ class EngineSpec(Strict):
 
     kind: Literal["http"]
     format: EngineFormat = Field(default="openai", description="the wire dialect the server speaks")
+    provider: str | None = Field(
+        default=None,
+        description="provider extension layer (e.g. 'alibaba', 'zai'). Selects a ProviderAdapter "
+        "that adds provider-specific fields on top of the base dialect. Must be in KNOWN_PROVIDERS.",
+    )
     base_url: str = Field(description="e.g. http://127.0.0.1:8080/v1")
     models: list[str] = Field(min_length=1, description="catalog names this engine serves")
     passthru: dict[str, str] = Field(
@@ -91,6 +126,13 @@ class EngineSpec(Strict):
 
     def passthru_name(self, model: str) -> str:
         return self.passthru.get(model, model)
+
+    @field_validator("provider")
+    @classmethod
+    def _validate_provider(cls, v: str | None) -> str | None:
+        if v is not None and v not in KNOWN_PROVIDERS:
+            raise ValueError(f"unknown provider {v!r}; known providers: {sorted(KNOWN_PROVIDERS)}")
+        return v
 
 
 class WriteScheduleSpec(Strict):
