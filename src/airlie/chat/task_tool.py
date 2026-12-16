@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, cast
@@ -28,6 +28,18 @@ from airlie.tools.registry import BOXED, ToolRegistry
 
 NOT_FOR_SUBAGENTS = frozenset({"task", "push_branch", "open_pr", "skill", "todo"})
 NO_ANSWER = "(the subagent gave no answer)"
+
+
+@dataclass(frozen=True)
+class AgentDef:
+    """One of a person's stored agents, as the `task` tool sees it: a name to address, the role it starts
+    from (its prompt, model and sampling), and the instructions layered on top."""
+
+    name: str
+    description: str
+    instructions: str
+    role: str
+    model: str = ""
 
 
 @dataclass(frozen=True)
@@ -68,32 +80,46 @@ class Task:
     def __init__(
         self,
         cfg: AirlieConfig,
-        engine_for: Callable[[str], Engine],
+        engine_for: Callable[..., Engine],
         *,
         library: SuperpowersLibrary | None = None,
         chat_skills: Mapping[str, Skill] | None = None,
         kind: ChatKind = "repository",
+        agents: Sequence[AgentDef] = (),
     ) -> None:
         self._cfg = cfg
         self._engine_for = engine_for
         self._library = library
         self._chat_skills: Mapping[str, Skill] = chat_skills or {}
         self._kind = kind
+        self._agents = {a.name: a for a in agents}
         spec = cfg.chat.task
         self.roles = [r for r in spec.roles if r in cfg.roles]
         self.default_role = spec.default_role
         self.engines = sorted({cfg.engine_for_role(r) for r in self.roles})
         """The engines its roles run on: the turn relays their manager status while a task runs."""
+        listed = [*self.roles, *self._agents]
         self.description = (
             "Run a subagent with a fresh context on a role, in this VM, and get its final answer back. It "
             "sees only the prompt you give it (write it so it stands alone: what to do, which files, what to "
             "return), has the file, shell and git tools but cannot push, open a pull request or start "
             f"another task. Roles: {', '.join(self.roles)}; none means {self.default_role}."
+            + (
+                f" Agents: {', '.join(self._agents)}; each answers on its own instructions."
+                if self._agents
+                else ""
+            )
         )
         self.parameters: dict[str, Any] = {
             "type": "object",
             "properties": {
-                "role": {"type": "string", "enum": self.roles, "description": "the role to run the task as"},
+                "role": {
+                    "type": "string",
+                    "enum": listed,
+                    "description": "the role or agent to run the task as"
+                    if self._agents
+                    else "the role to run the task as",
+                },
                 "prompt": {"type": "string", "description": "the task, complete in itself"},
             },
             "required": ["prompt"],
@@ -105,6 +131,16 @@ class Task:
         return bool(self.roles) and self.default_role in self.roles
 
     def _system(self, role: str) -> str:
+        agent = self._agents.get(role)
+        if agent is not None:
+            base = (
+                build_system_prompt(self._cfg, self._kind, self._library, self._chat_skills, subagent=True)
+                if agent.role == "chat" or not agent.role
+                else prompt_text(self._cfg.roles[agent.role].prompt).rstrip() + "\n"
+            )
+            return base + (
+                f"\n## Your instructions\n\n{agent.instructions.strip()}\n" if agent.instructions else ""
+            )
         if role == "chat":
             return build_system_prompt(self._cfg, self._kind, self._library, self._chat_skills, subagent=True)
         return prompt_text(self._cfg.roles[role].prompt).rstrip() + "\n"
@@ -114,11 +150,16 @@ class Task:
         if not prompt:
             return ToolResult(False, "error: prompt is required")
         role = str(args.get("role") or self.default_role)
-        if role not in self.roles:
+        agent = self._agents.get(role)
+        if agent is None and role not in self.roles:
             return ToolResult(
-                False, f"error: unknown role '{role}'; the roles for a task are {', '.join(self.roles)}"
+                False,
+                f"error: unknown role '{role}'; the roles for a task are {', '.join(self.roles)}"
+                + (f"; the agents are {', '.join(self._agents)}" if self._agents else ""),
             )
-        spec = self._cfg.roles[role]
+        # An agent runs on its base role's spec (its model override picks the engine's model); a role runs on
+        # its own.
+        spec = self._cfg.roles[agent.role if agent is not None and agent.role else role]
         try:
             tools = subagent_tools(self._cfg, self._kind)
             if self._kind == "repository" and tools and ctx.box is None:
@@ -136,7 +177,14 @@ class Task:
                 max_tokens=spec.max_tokens,
                 thinking=spec.thinking,
             )
-            engine = self._engine_for(role)
+            # The engine_for callable takes the role, and an optional model override for an agent that picks
+            # its own. A caller that takes only the role (the tests' lambdas, a plain role run) is called
+            # with one argument; the override is passed only when there is one.
+            engine_role = agent.role if agent is not None and agent.role else role
+            engine_model = agent.model if agent is not None else None
+            engine = (
+                self._engine_for(engine_role, engine_model) if engine_model else self._engine_for(engine_role)
+            )
             try:
                 res = await generate_with_tools(engine, req, registry, self._cfg.chat.task.max_steps)
             except asyncio.CancelledError:  # Stop: end the generation as the chat's own turn does
