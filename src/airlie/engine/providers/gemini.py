@@ -43,7 +43,14 @@ class GeminiAdapter:
         if thinking:
             # Map budget to thinking level (Gemini uses levels, not token budgets)
             # This is a simplification; full implementation would need more logic
-            level = "high" if budget and budget > 8192 else "medium"
+            if budget and budget > 8192:
+                level = "high"
+            elif budget and budget > 4096:
+                level = "medium"
+            elif budget and budget > 1024:
+                level = "low"
+            else:
+                level = "minimal"
             body["thinkingConfig"] = {"thinkingLevel": level}
         else:
             body["thinkingConfig"] = {"thinkingLevel": "none"}

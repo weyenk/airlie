@@ -81,6 +81,7 @@ as the board (`story.board: jira` in `airlie.local.yaml`), or for the import, wh
    workflow must offer one from where the issue is; a move it does not offer stops the story with the statuses it
    does offer. If your workflow has no *In Review* or *Blocked*, add it, or name a status it has under
    `story.jira.statuses` in `airlie.local.yaml` (`blocked: null` leaves a stopped issue where it is).
+<<<<<<< Updated upstream
    `story.jira.jql` changes which issues the intake query returns (default: the project's *To Do* issues, in rank
    order).
 4. **Repositories:** clone each repository stories are built in under `~/git` (`story.repos_root`), give each
@@ -1307,3 +1308,6 @@ To turn it off, set `story: { supervisor: { enabled: false } }` in `airlie.local
 
 An amigos deliberation (product, the reviewer and architect agreeing a contract), an architect review loop across the
 whole stack, several stories at once, a Vikunja board, and answering review comments automatically.
+=======
+
+>>>>>>> Stashed changes

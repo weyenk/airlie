@@ -24,7 +24,7 @@ def test_gemini_augment_body_thinking_medium():
     assert adapter is not None
 
     body = {"model": "gemini-1.5-pro", "messages": []}
-    result = adapter.augment_body(body, thinking=True, budget=4096, model="gemini-1.5-pro")
+    result = adapter.augment_body(body, thinking=True, budget=5000, model="gemini-1.5-pro")
 
     assert result["thinkingConfig"] == {"thinkingLevel": "medium"}
 
