@@ -284,7 +284,11 @@ class RepoSessions:
             if resource is not None:
                 self._resources[thread.id] = resource
             raise
-        box = resource.box if resource is not None else self._box_for(f"airlie-chat-{slug_of(thread.id)}", thread.backend)
+        box = (
+            resource.box
+            if resource is not None
+            else self._box_for(f"airlie-chat-{slug_of(thread.id)}", thread.backend)
+        )
         try:
             if await box.exists():
                 await box.delete()
