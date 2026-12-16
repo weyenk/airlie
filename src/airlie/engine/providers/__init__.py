@@ -48,10 +48,11 @@ def load_all_providers() -> None:
         alibaba,
         cohere,
         gemini,
+        mistral,
         openrouter,
         venice,
         xai,
         zai,
     )
-    # Phase 2 in progress. Remaining:
-    # from airlie.engine.providers import mistral  # noqa: F401
+    # Phase 2 complete. Phase 3+ (media providers) will add:
+    # from airlie.engine.media.providers import ...  # separate module
