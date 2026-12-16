@@ -4,6 +4,7 @@ real app (HTTP API and Vue UI) and prove behavior without models, secrets or the
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import signal
@@ -131,12 +132,24 @@ def cmd_up(args: argparse.Namespace) -> None:
     cfg["engines"]["main"]["base_url"] = f"http://127.0.0.1:{eport}/v1"
     cfg_path.write_text(yaml.safe_dump(cfg))
 
-    serve = subprocess.Popen(
-        ["uv", "run", "--quiet", "airlie", "serve", "-c", str(cfg_path),
-         "--port", str(port), "--api-key", API_KEY],
-        stdout=open(root / "serve.log", "w"),
-        stderr=subprocess.STDOUT,
-    )
+    with open(root / "serve.log", "w") as serve_log:
+        serve = subprocess.Popen(
+            [
+                "uv",
+                "run",
+                "--quiet",
+                "airlie",
+                "serve",
+                "-c",
+                str(cfg_path),
+                "--port",
+                str(port),
+                "--api-key",
+                API_KEY,
+            ],
+            stdout=serve_log,
+            stderr=subprocess.STDOUT,
+        )
     deadline = time.time() + 90
     up = False
     while time.time() < deadline:
@@ -155,15 +168,20 @@ def cmd_up(args: argparse.Namespace) -> None:
         engine.kill()
         sys.exit(1)
 
-    print(json.dumps({
-        "url": f"http://127.0.0.1:{port}",
-        "state_dir": str(root / "state"),
-        "root": str(root),
-        "api_key": API_KEY,
-        "serve_pid": serve.pid,
-        "engine_pid": engine.pid,
-        "log": str(root / "serve.log"),
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "url": f"http://127.0.0.1:{port}",
+                "state_dir": str(root / "state"),
+                "root": str(root),
+                "api_key": API_KEY,
+                "serve_pid": serve.pid,
+                "engine_pid": engine.pid,
+                "log": str(root / "serve.log"),
+            },
+            indent=2,
+        )
+    )
 
 
 def cmd_doctor(args: argparse.Namespace) -> None:
@@ -173,8 +191,10 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     try:
         with urllib.request.urlopen(f"{url}/health", timeout=5) as r:
             body = json.loads(r.read())
-        print(f"{url}: {r.status} status={body.get('status')} commit={body.get('commit', '?')[:8]} "
-              f"roles={len(body.get('roles', []))} — instance is up and answering")
+        print(
+            f"{url}: {r.status} status={body.get('status')} commit={body.get('commit', '?')[:8]} "
+            f"roles={len(body.get('roles', []))} — instance is up and answering"
+        )
     except Exception as exc:
         print(f"{url}: DOWN ({exc})")
         sys.exit(1)
@@ -183,10 +203,8 @@ def cmd_doctor(args: argparse.Namespace) -> None:
 def cmd_down(args: argparse.Namespace) -> None:
     for pid in (args.serve_pid, args.engine_pid):
         if pid:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
     print("stopped what this run started")
 
 
