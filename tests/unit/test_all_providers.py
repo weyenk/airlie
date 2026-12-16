@@ -142,5 +142,9 @@ def test_provider_count():
     # Media: 7 image + 5 video + 6 speech + 4 transcription + 3 embeddings = 25
     expected_media = 25
 
-    assert len(chat_providers) >= expected_chat, f"Expected >= {expected_chat} chat providers, got {len(chat_providers)}"
-    assert len(media_providers) >= expected_media, f"Expected >= {expected_media} media providers, got {len(media_providers)}"
+    assert len(chat_providers) >= expected_chat, (
+        f"Expected >= {expected_chat} chat providers, got {len(chat_providers)}"
+    )
+    assert len(media_providers) >= expected_media, (
+        f"Expected >= {expected_media} media providers, got {len(media_providers)}"
+    )
