@@ -46,13 +46,17 @@ def load_all_providers() -> None:
     # Each module calls register() at import time.
     from airlie.engine.providers import (  # noqa: F401
         alibaba,
+        cloudflare_decisions,
         cohere,
         gemini,
+        google_decisions,
         mistral,
         openrouter,
         venice,
         xai,
         zai,
     )
-    # Phase 2 complete. Phase 3+ (media providers) will add:
-    # from airlie.engine.media.providers import ...  # separate module
+    # Phase 7 complete. Phase 8 (integration) will add:
+    # - Provider catalog
+    # - task doctor integration
+    # - End-to-end tests
