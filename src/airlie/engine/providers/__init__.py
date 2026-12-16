@@ -46,6 +46,7 @@ def load_all_providers() -> None:
     # Each module calls register() at import time.
     from airlie.engine.providers import (  # noqa: F401
         alibaba,
+        bedrock,
         cloudflare_decisions,
         cohere,
         gemini,
@@ -56,7 +57,8 @@ def load_all_providers() -> None:
         xai,
         zai,
     )
-    # Phase 7 complete. Phase 8 (integration) will add:
-    # - Provider catalog
+    # Phase 7 complete: all chat and decision providers implemented.
+    # Phase 8 (integration) will add:
+    # - Provider catalog (config/providers.yaml)
     # - task doctor integration
     # - End-to-end tests
