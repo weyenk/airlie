@@ -86,8 +86,8 @@ export function listSessions(kind?: ChatKind): Promise<ThreadRow[]> {
   return request<ThreadRow[]>(kind ? `${THREADS}?kind=${kind}` : THREADS);
 }
 
-export function createSession(kind: ChatKind, repo?: string, baseRef?: string): Promise<ThreadRow> {
-  return request<ThreadRow>(THREADS, { method: "POST", body: { kind, repo, base_ref: baseRef } });
+export function createSession(kind: ChatKind, repo?: string, baseRef?: string, backend?: string): Promise<ThreadRow> {
+  return request<ThreadRow>(THREADS, { method: "POST", body: { kind, repo, base_ref: baseRef, backend } });
 }
 
 export function getSession(id: string): Promise<ThreadDetail> {

@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio
 import httpx
@@ -181,6 +181,9 @@ class NewThread(BaseModel):
     kind: ChatKind
     repo: RepoName | None = None
     base_ref: BaseRef | None = None
+    backend: Literal["tart", "local"] | None = None
+    """The execution backend for a repository chat: "tart" (VM) or "local" (host).
+    None: use the server default."""
 
     @model_validator(mode="after")
     def _repo_for_its_kind(self) -> NewThread:
@@ -811,7 +814,13 @@ def chat_router(
             return error(f"you have {EMPTY_CHATS_MAX} chats with no message yet; use one or delete some", 429)
         model, persona = await seed()
         t = threads.create(
-            principal.user_id, body.kind, repo=body.repo, base_ref=body.base_ref, model=model, persona=persona
+            principal.user_id,
+            body.kind,
+            repo=body.repo,
+            base_ref=body.base_ref,
+            model=model,
+            persona=persona,
+            backend=body.backend,
         )
         publish("chat", None)
         if t.repo is not None and await may_prewarm(principal.user_id, t.id, t.repo):

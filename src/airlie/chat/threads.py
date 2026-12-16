@@ -66,6 +66,8 @@ class Thread:
     """The upstream model id the thread's turns run on."""
     persona: str = "chat"
     """The role whose prompt and sampling the thread's turns use."""
+    backend: str | None = None
+    """The execution backend: "tart" (VM) or "local" (host). None: use the server default."""
 
 
 @dataclass(frozen=True)
@@ -135,6 +137,7 @@ class ThreadStore:
             "base_sha",
             "model",
             "persona",
+            "backend",
         ):  # a store made before repository chats
             if column not in have:
                 self.conn.execute(f"alter table threads add column {column} text")
@@ -146,7 +149,7 @@ class ThreadStore:
     def _load(self, thread_id: str, owner: str, kind: ChatKind | None = None) -> Thread:
         row = self.conn.execute(
             "select id, owner, kind, title, todos, created, updated, repo, base_ref, base_sha, "
-            "model, persona from threads where id = ?",
+            "model, persona, backend from threads where id = ?",
             (thread_id,),
         ).fetchone()
         if row is None or row[1] != owner or (kind is not None and row[2] != kind):
@@ -182,6 +185,7 @@ class ThreadStore:
             row[9],
             row[10] or self._default_model,
             row[11] or "chat",
+            row[12],
         )
 
     def exists(self, thread_id: str) -> bool:
@@ -197,6 +201,7 @@ class ThreadStore:
         base_ref: str | None = None,
         model: str | None = None,
         persona: str | None = None,
+        backend: str | None = None,
     ) -> Thread:
         """The thread, created on its first open; `repo` and `base_ref` (a repository chat's) and the
         `model` and `persona` it starts with are kept from that first open and ignored after it."""
@@ -204,8 +209,8 @@ class ThreadStore:
             t = self._now()
             self.conn.execute(
                 "insert into threads (id, owner, kind, title, todos, created, updated, repo, base_ref, "
-                "model, persona) values (?, ?, ?, '', '[]', ?, ?, ?, ?, ?, ?)",
-                (thread_id, owner, kind, t, t, repo, base_ref, model, persona),
+                "model, persona, backend) values (?, ?, ?, '', '[]', ?, ?, ?, ?, ?, ?, ?)",
+                (thread_id, owner, kind, t, t, repo, base_ref, model, persona, backend),
             )
         return self._load(thread_id, owner, kind)
 
@@ -218,6 +223,7 @@ class ThreadStore:
         base_ref: str | None = None,
         model: str | None = None,
         persona: str | None = None,
+        backend: str | None = None,
     ) -> Thread:
         """A new empty thread with an id the server chose (the chat panel's "New")."""
         return self.open(
@@ -228,6 +234,7 @@ class ThreadStore:
             base_ref=base_ref,
             model=model,
             persona=persona,
+            backend=backend,
         )
 
     def set_settings(self, thread_id: str, *, model: str | None = None, persona: str | None = None) -> None:

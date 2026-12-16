@@ -92,7 +92,7 @@ class RepoSessions:
         mirror_for: Callable[[str, Access], Mirror],
         authorize: Authorize,
         may_push: MayPush,
-        box_for: Callable[[str], Box],
+        box_for: Callable[[str, str | None], Box],
         threads: ThreadStore,
         network_check: Callable[[Network], None] = lambda network: None,
     ) -> None:
@@ -124,7 +124,9 @@ class RepoSessions:
         if found is not None:
             return found
         assert thread.repo is not None
-        box = self._box_for(f"airlie-chat-{slug_of(thread.id)}")
+        # Use the thread's backend if set, otherwise fall back to the server default
+        backend = thread.backend or self._cfg.boxes.backend
+        box = self._box_for(f"airlie-chat-{slug_of(thread.id)}", backend)
         resource = VMResource(
             thread.id,
             thread.repo,
@@ -282,7 +284,7 @@ class RepoSessions:
             if resource is not None:
                 self._resources[thread.id] = resource
             raise
-        box = resource.box if resource is not None else self._box_for(f"airlie-chat-{slug_of(thread.id)}")
+        box = resource.box if resource is not None else self._box_for(f"airlie-chat-{slug_of(thread.id)}", thread.backend)
         try:
             if await box.exists():
                 await box.delete()
@@ -320,7 +322,7 @@ class RepoSessions:
         manager mark the running ones ready."""
         for thread in self._threads.repository_threads():
             try:
-                if not await self._box_for(f"airlie-chat-{slug_of(thread.id)}").exists():
+                if not await self._box_for(f"airlie-chat-{slug_of(thread.id)}", thread.backend).exists():
                     continue
                 self._resource(thread)
             except Exception:
@@ -369,6 +371,7 @@ def default_repo_sessions(
     configured (else read from `story.repos_root`, and nothing is pushed); a pinned extra is always read
     from its checkout. `access` is the server's rule for who may use which repository."""
     from airlie.boxes.images import SecretStore
+    from airlie.boxes.local import LocalBox
     from airlie.boxes.mirror import MirrorError
     from airlie.boxes.tart import SOFTNET_HINT, TartBox, softnet_installed
     from airlie.story.checkout import find_checkout
@@ -380,7 +383,12 @@ def default_repo_sessions(
     app = github_app(cfg)
     log_dir = state / "boxes" / "logs"
 
-    def box_for(name: str) -> Box:
+    def box_for(name: str, backend: str | None = None) -> Box:
+        """Create a box for the given backend. If backend is None, use the server default."""
+        backend = backend or cfg.boxes.backend
+        if backend == "local":
+            return LocalBox(name)
+        # Default to Tart
         log_dir.mkdir(parents=True, exist_ok=True)
         return TartBox(name, log_dir=log_dir)
 

@@ -46,10 +46,10 @@ function pick(id: string): void {
   emit("pick", id);
 }
 
-async function create(kind: "plain" | "repository", repo?: string): Promise<void> {
+async function create(kind: "plain" | "repository", repo?: string, backend?: string): Promise<void> {
   failed.value = undefined;
   try {
-    pick((await sessions.create(kind, repo)).id);
+    pick((await sessions.create(kind, repo, backend)).id);
   } catch (e) {
     failed.value = e instanceof Error ? e : new Error(String(e));
   }
