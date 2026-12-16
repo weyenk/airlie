@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import os
 import re
 from pathlib import Path
@@ -12,8 +11,6 @@ import yaml
 from pydantic import ValidationError
 
 from airlie.config.schema import TOPOLOGY_KINDS, AirlieConfig
-
-log = logging.getLogger(__name__)
 
 DEFAULT_CONFIG = "airlie.yaml"
 DEFAULT_LOCAL = "airlie.local.yaml"
@@ -256,21 +253,14 @@ def _expand_engine_env(data: dict[str, Any]) -> None:
                 spec[field] = expanded
 
 
-def _fold_chat_personas(data: dict[str, Any]) -> None:
-    """`chat.personas` became `chat.agents`. A deployed box still carrying the old key would otherwise fail
-    to start — the config is extra="forbid", so an unknown key is fatal — so the old name is read as the
-    agents it named. A config naming both keeps `agents`, which is the newer intent. Remove this once no
-    deployment carries the old key: it is the only reason the old name is still accepted."""
+def _reject_chat_personas(data: dict[str, Any]) -> None:
+    """`chat.personas` became `chat.agents`. The config is extra="forbid", so the old key is fatal — but a
+    bare "Extra inputs are not permitted" leaves an operator to guess the new name, so say it."""
     chat = data.get("chat")
-    if not isinstance(chat, dict) or "personas" not in chat:
-        return
-    old = chat.pop("personas")
-    if "agents" not in chat:
-        chat["agents"] = old
-    log.warning(
-        "config: chat.personas is now chat.agents; the value was read as agents. "
-        "Rename the key in your config."
-    )
+    if isinstance(chat, dict) and "personas" in chat:
+        raise ConfigError(
+            "config invalid:\n  chat.personas: renamed to chat.agents; replace the key with agents"
+        )
 
 
 def load_config(
@@ -292,7 +282,7 @@ def load_config(
         raise ConfigError(
             "config invalid:\n  models.generalist: renamed to architect; replace the key with architect"
         )
-    _fold_chat_personas(data)
+    _reject_chat_personas(data)
     try:
         cfg = AirlieConfig.model_validate(data)
     except ValidationError as e:
