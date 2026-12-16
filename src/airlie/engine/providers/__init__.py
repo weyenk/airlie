@@ -48,8 +48,10 @@ def load_all_providers() -> None:
         alibaba,
         openrouter,
         venice,
+        xai,
         zai,
     )
-    # As more providers are implemented, add their imports here:
-    # from airlie.engine.providers import xai  # noqa: F401
-    # etc.
+    # Phase 1 complete. Phase 2 (non-OpenAI dialects) will add:
+    # from airlie.engine.providers import gemini  # noqa: F401
+    # from airlie.engine.providers import cohere  # noqa: F401
+    # from airlie.engine.providers import mistral  # noqa: F401
