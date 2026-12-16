@@ -1,0 +1,134 @@
+# airlie config for the homenet NAS container. Self-contained: the release image carries no checkout,
+# so nothing is `includes:`-ed — the model catalog and the roles the server serves are inlined here.
+#
+# The image mounts this at /etc/airlie/airlie.yaml (AIRLIE_CONFIG) and the role prompts at
+# /etc/airlie/prompts (the stack's ./prompts bind mount). Role prompt paths resolve against this
+# file's directory, so `prompts/roles/<name>.md` reads /etc/airlie/prompts/roles/<name>.md.
+#
+# This is the serve container's config: it runs `airlie serve` (the web app, chat, board, runs),
+# not the studio's team/story roles. The chat role is what the web app's Chat uses; the personas it
+# offers are the other roles listed under chat.personas. Engine base_url and api_key come from the
+# environment (stack Env entries), expanded at load; an unset base_url is a load error.
+
+version: 1
+
+# ---- Model catalog ------------------------------------------------------------------------------------------------
+# The names roles pick and the label people see; each must be served by the engine below.
+models:
+  Qwen3.8-27B-oQ4e-mtp:
+    label: Qwen3.8 27B
+  Qwen3.8-Flash-Next-oQ4e-mtp:
+    label: Qwen3.8 Flash
+  Qwen3.5-9B-MLX-4bit:
+    label: Qwen3.5 9B
+  Qwen4-35B-A3B-oQ4e-mtp:
+    label: Qwen4 35B
+
+# ---- Inference engine ----------------------------------------------------------------------------------------------
+# airlie never runs a model: one HTTP endpoint serves every catalog model the roles name. The URL and
+# key are stack Env entries (AIRLIE_WORKFLOW_BASE_URL / AIRLIE_WORKFLOW_API_KEY). The container is on
+# a plain Docker bridge and is not Tailscale-aware, so the base_url must be a LAN address.
+engines:
+  workflow:
+    kind: http
+    format: openai
+    base_url: ${AIRLIE_WORKFLOW_BASE_URL}
+    api_key: ${AIRLIE_WORKFLOW_API_KEY}
+    models:
+      - Qwen3.8-27B-oQ4e-mtp
+      - Qwen3.5-9B-MLX-4bit
+      - Qwen3.8-Flash-Next-oQ4e-mtp
+      - Qwen4-35B-A3B-oQ4e-mtp
+    passthru: {}
+
+# ---- Roles --------------------------------------------------------------------------------------------------------
+# The chat role is the web app's Chat. The personas below are the composer dropdown's extra roles;
+# each must be a role here. Sampling and budgets mirror the repo's config/roles.yaml.
+roles:
+  chat:
+    prompt: prompts/roles/chat.md
+    model: Qwen3.8-Flash-Next-oQ4e-mtp
+    tools: []
+    vision: true
+    max_context: 131072
+    max_tokens: 16384
+    thinking: true
+    thinking_budget: 8192
+    sampling:
+      temperature: 0.3
+      top_p: 0.9
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 0.0
+  architect:
+    prompt: prompts/roles/architect.md
+    model: Qwen3.8-27B-oQ4e-mtp
+    max_context: 131072
+    max_tokens: 12288
+    thinking: true
+    thinking_budget: 4096
+    sampling:
+      temperature: 0.3
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 0.0
+      repetition_penalty: 1.05
+  reviewer:
+    prompt: prompts/roles/reviewer.md
+    model: Qwen3.8-Flash-Next-oQ4e-mtp
+    max_context: 131072
+    max_tokens: 16384
+    thinking: false
+    sampling:
+      temperature: 0.2
+      top_p: 0.9
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 0.0
+  product:
+    prompt: prompts/roles/product.md
+    model: Qwen3.8-Flash-Next-oQ4e-mtp
+    max_tokens: 8192
+    max_context: 131072
+    thinking: false
+    sampling:
+      temperature: 0.5
+      top_p: 0.9
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 0.0
+
+# ---- Serve-only sections ----------------------------------------------------------------------------------------------
+# The serve container runs the web app, chat, board and runs — not the studio's teams, LTS memory or
+# fork. Config load still validates the role references these sections carry (schema.py
+# validate_references checks them unconditionally), so each names a role that exists here. None of
+# these paths is exercised by serve; they only have to resolve.
+teams:
+  role: architect
+lts:
+  enabled: false
+  summarizer:
+    role: chat
+  controller:
+    judge_role: chat
+aggregator:
+  role: chat
+  judge_role: chat
+fork:
+  hypothesis_role: chat
+
+# ---- Chat -----------------------------------------------------------------------------------------------------------
+chat:
+  personas: [architect, reviewer, product]
+  attachments:
+    max_image_mb: 20
+    max_video_mb: 100
+    max_file_mb: 25
+    max_text_kb: 200
+    max_per_message: 10
+    keep_days: 30
+    max_image_px: 1536
+    video_fps: 1.0
+    video_max_frames: 32
+    video_frame_px: 448

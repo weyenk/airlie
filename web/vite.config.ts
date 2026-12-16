@@ -13,7 +13,8 @@ function swBuildId(): Plugin {
   return {
     name: "airlie-sw-build-id",
     apply: "build",
-    configResolved(config) {
+    // Vite calls this hook by name on the plugin object; nothing in this repo does.
+    configResolved(config) {  // skylos: ignore[SKY-U001]
       outDir = buildOutDir(config.root, config.build.outDir);
     },
     closeBundle() {

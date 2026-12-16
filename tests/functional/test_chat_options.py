@@ -1,6 +1,7 @@
-"""A chat's model and persona: new chats are seeded with the chat role and its default model (or the first
-allowed one), `GET /v1/airlie/chat/options` lists what may be picked, and `PATCH .../threads/{id}` changes a
-chat's pick after checking it against the allowlist and the configured roles. Live model ids are faked."""
+"""A chat's model: new chats are seeded with the chat role's default model (or the first allowed one),
+`GET /v1/airlie/chat/options` lists what may be picked and the agents a person may address, and
+`PATCH .../threads/{id}` changes a chat's model after checking it against the allowlist. Live model ids are
+faked."""
 
 from __future__ import annotations
 
@@ -52,12 +53,11 @@ def new_thread(c: TestClient) -> dict:
     return c.post("/v1/airlie/chat/threads", json={"kind": "plain"}).json()
 
 
-def test_new_thread_seeds_chat_persona_and_the_roles_default_model(tmp_path: Path) -> None:
+def test_new_thread_seeds_the_roles_default_model(tmp_path: Path) -> None:
     c = make(tmp_path, ["other", "base"])
 
     t = new_thread(c)
 
-    assert t["persona"] == "chat"
     assert t["model"] == "base"  # the chat role's model, though it is not first among the live ones
 
 
@@ -73,7 +73,7 @@ def test_new_thread_takes_the_roles_default_when_the_engine_cannot_be_asked(tmp_
     assert new_thread(c)["model"] == "base"
 
 
-def test_the_thread_and_its_status_and_list_carry_model_and_persona(tmp_path: Path) -> None:
+def test_the_thread_and_its_status_and_list_carry_the_model(tmp_path: Path) -> None:
     c = make(tmp_path, ["base"])
     t = new_thread(c)
 
@@ -81,26 +81,17 @@ def test_the_thread_and_its_status_and_list_carry_model_and_persona(tmp_path: Pa
     status = c.get(f"/v1/airlie/chat/threads/{t['id']}/status").json()
     listed = c.get("/v1/airlie/chat/threads").json()
 
-    assert (got["model"], got["persona"]) == ("base", "chat")
-    assert (status["model"], status["persona"]) == ("base", "chat")
-    assert (listed[0]["model"], listed[0]["persona"]) == ("base", "chat")
+    assert (got["model"], status["model"], listed[0]["model"]) == ("base", "base", "base")
+    assert "persona" not in got
 
 
-def test_options_lists_allowed_models_with_labels_and_the_roles(tmp_path: Path) -> None:
+def test_options_lists_allowed_models_with_labels_and_the_agents(tmp_path: Path) -> None:
     c = make(tmp_path, ["base", "other", "drop"], off=("drop",))
 
     body = c.get("/v1/airlie/chat/options").json()
 
     assert body["models"] == [{"id": "base", "label": "Base model"}, {"id": "other", "label": "other"}]
-    assert {"id": "chat", "label": "chat"} in body["personas"]
-    assert {p["id"] for p in body["personas"]} == {
-        "architect",
-        "summarizer",
-        "judge",
-        "aggregator",
-        "chief",
-        "chat",
-    }
+    assert body["agents"] == []  # chat.agents names none in this config
 
 
 def test_options_needs_a_signed_in_person(tmp_path: Path) -> None:
@@ -110,25 +101,23 @@ def test_options_needs_a_signed_in_person(tmp_path: Path) -> None:
     assert c.get("/v1/airlie/chat/options").status_code == 401
 
 
-def test_patch_changes_model_and_persona_and_keeps_them(tmp_path: Path) -> None:
+def test_patch_changes_the_model_and_keeps_it(tmp_path: Path) -> None:
     c = make(tmp_path, ["base", "other"])
     t = new_thread(c)
 
-    r = c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"model": "other", "persona": "judge"})
+    r = c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"model": "other"})
 
     assert r.status_code == 200
-    assert (r.json()["model"], r.json()["persona"]) == ("other", "judge")
-    got = c.get(f"/v1/airlie/chat/threads/{t['id']}").json()
-    assert (got["model"], got["persona"]) == ("other", "judge")
+    assert r.json()["model"] == "other"
+    assert c.get(f"/v1/airlie/chat/threads/{t['id']}").json()["model"] == "other"
 
 
-def test_patch_one_field_leaves_the_other(tmp_path: Path) -> None:
-    c = make(tmp_path, ["base", "other"])
+def test_patch_refuses_a_persona_it_no_longer_takes(tmp_path: Path) -> None:
+    c = make(tmp_path, ["base"])
     t = new_thread(c)
 
-    r = c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"persona": "judge"})
-
-    assert (r.json()["model"], r.json()["persona"]) == ("base", "judge")
+    assert c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"persona": "judge"}).status_code == 422
+    assert c.get(f"/v1/airlie/chat/threads/{t['id']}").json()["model"] == "base"
 
 
 def test_patch_refuses_a_model_that_is_not_allowed(tmp_path: Path) -> None:
@@ -142,16 +131,6 @@ def test_patch_refuses_a_model_that_is_not_allowed(tmp_path: Path) -> None:
     assert c.get(f"/v1/airlie/chat/threads/{t['id']}").json()["model"] == "base"
 
 
-def test_patch_refuses_an_unknown_persona(tmp_path: Path) -> None:
-    c = make(tmp_path, ["base"])
-    t = new_thread(c)
-
-    r = c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"persona": "nobody"})
-
-    assert r.status_code == 400
-    assert c.get(f"/v1/airlie/chat/threads/{t['id']}").json()["persona"] == "chat"
-
-
 @pytest.mark.parametrize("body", [{}, {"model": ""}, {"extra": 1}])
 def test_patch_refuses_a_body_that_changes_nothing_or_is_malformed(tmp_path: Path, body: dict) -> None:
     c = make(tmp_path, ["base"])
@@ -163,7 +142,7 @@ def test_patch_refuses_a_body_that_changes_nothing_or_is_malformed(tmp_path: Pat
 def test_patch_of_a_thread_that_is_not_there_is_404(tmp_path: Path) -> None:
     c = make(tmp_path, ["base"])
 
-    assert c.patch("/v1/airlie/chat/threads/nope", json={"persona": "chat"}).status_code == 404
+    assert c.patch("/v1/airlie/chat/threads/nope", json={"model": "base"}).status_code == 404
 
 
 def test_patch_while_a_turn_runs_is_409(tmp_path: Path) -> None:
@@ -171,7 +150,7 @@ def test_patch_while_a_turn_runs_is_409(tmp_path: Path) -> None:
     t = new_thread(c)
     c.app.state.chat_busy.take(t["id"])  # type: ignore[attr-defined]
 
-    assert c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"persona": "chat"}).status_code == 409
+    assert c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"model": "base"}).status_code == 409
 
 
 def test_patch_is_the_owners_alone(tmp_path: Path) -> None:
@@ -181,18 +160,18 @@ def test_patch_is_the_owners_alone(tmp_path: Path) -> None:
     sam = other.add_user("Sam", "member")
     c.headers["Cookie"] = f"{SESSION_COOKIE}={other.make_session(sam.id, 30)}"
 
-    assert c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"persona": "judge"}).status_code == 404
+    assert c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"model": "other"}).status_code == 404
 
 
 def test_patch_hints_the_live_feed(tmp_path: Path) -> None:
-    c = make(tmp_path, ["base"])
+    c = make(tmp_path, ["base", "other"])
     t = new_thread(c)
     seen: list[tuple[str, str | None]] = []
     feed = c.app.state.feed  # type: ignore[attr-defined]
     publish = feed.publish
     feed.publish = lambda topic, key=None: (seen.append((topic, key)), publish(topic, key))[1]
 
-    c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"persona": "judge"})
+    c.patch(f"/v1/airlie/chat/threads/{t['id']}", json={"model": "other"})
 
     assert ("chat", None) in seen
 

@@ -219,11 +219,13 @@ export function freeId(graph: Graph, kind: string): string {
   return `${kind}-${i}`;
 }
 
-/** The fields a new box of each kind starts with, blank, so validation names them. */
+/** The fields a new box of each kind starts with, blank, so validation names them. A work box starts blank on its
+ * run: a blank prompt alongside it would read as a brief already chosen (the modal takes the key, not its text),
+ * and the box the palette adds is a Task the person usually gives a command first. */
 function defaults(kind: NodeKind): NodeSpec {
   switch (kind) {
     case "WORK":
-      return { prompt: "", inputs: [], outputs: {} };
+      return { run: "", inputs: [], outputs: {} };
     case "ROUND_ROBIN":
       return { roles: [], prompt: "", agreement_when: "", inputs: [], outputs: {} };
     case "SUPERVISOR_WORKERS":

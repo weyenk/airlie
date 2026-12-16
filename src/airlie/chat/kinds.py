@@ -3,7 +3,7 @@ the web tools, `skill` and `todo`; a repository chat adds the tools of its VM (c
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Literal
 
 from airlie.chat.superpowers import SuperpowersLibrary
@@ -52,9 +52,11 @@ def registry_for(
     skills_extra: Mapping[str, Skill] | None = None,
     repo: RepoChat | None = None,
     task_engine_for: Callable[[str], Engine] | None = None,
+    addressed: Sequence[str] = (),
 ) -> ToolRegistry:
     """The tools of `kind`. A repository chat needs its opened session (`repo`): its file, shell and git tools
-    run in that session's VM, and `ctx` is that VM's context."""
+    run in that session's VM, and `ctx` is that VM's context. `addressed` are the agents the message @named:
+    a plain chat gets the `task` tool only when there is someone to reach."""
     if kind == "repository":
         if repo is None:
             raise KindUnavailable(kind)
@@ -71,6 +73,14 @@ def registry_for(
     else:
         names = cfg.chat.kinds.plain.tools
         registry = ToolRegistry([], ctx)
+        if task_engine_for is not None and addressed:
+            # a message that @names agents gives the chat a way to reach them: each answers on its own
+            # prompt and model. A plain chat's agent has no VM, so it only answers.
+            from airlie.chat.task_tool import Task
+
+            candidate = Task(cfg, task_engine_for, library=library, chat_skills=skills_extra, kind="plain")
+            if candidate.usable:
+                registry.add(candidate)
     tools: list[Tool] = []
     for name in names:
         if name in ("web_search", "web_fetch"):

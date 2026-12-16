@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
@@ -44,6 +45,36 @@ STATUS_EVERY_S = 1.0
 INTERRUPTED_RESULT = "error: the turn ended before this call ran"
 STOPPED_RESULT = "error: the turn was stopped before this call finished"
 TOOL_PREFIX = "tool-"
+COMPACT_KEEP = 20
+"""Messages kept when a turn's history is compacted after a context-overflow error: the ten newest whole
+exchanges (an exchange is a user message and everything up to the next one)."""
+
+# Engine messages that mean "this prompt does not fit the model's context window", the overflow shapes
+# Qwen Code matches (vLLM, TGI, OpenAI, llama.cpp, oMLX). A timeout that merely mentions context is not one.
+_OVERFLOW_PATTERNS = (
+    re.compile(r"\bcontext[_\s-]?length[_\s-]?exceeded\b", re.I),
+    re.compile(r"\bmaximum context length\b", re.I),
+    re.compile(r"\bprompt\s+(?:is\s+)?too long\b", re.I),
+    re.compile(r"\binput\s+(?:token\s+)?(?:count\s+|length\s+)?(?:is\s+)?too long\b", re.I),
+    re.compile(r"\brange of input length should be\b", re.I),
+    re.compile(r"\btoo many tokens\b", re.I),
+    re.compile(r"\bexceeds the available context size\b", re.I),
+    re.compile(
+        r"\b(?:input|prompt|messages?|context)\b[^\n]{0,120}\btokens?\b[^\n]{0,120}\bexceed(?:s|ed|ing)?\b",
+        re.I,
+    ),
+)
+_TIMEOUT_PATTERNS = (
+    re.compile(r"\b(?:request|connection|read|context)\s+timed?\s?out\b", re.I),
+    re.compile(r"\b(?:timeout|timed out)\s+(?:after|while|during)\b", re.I),
+)
+
+
+def _is_context_overflow_error(message: str) -> bool:
+    """Whether an engine error says the prompt does not fit the context window (and it is not a timeout)."""
+    if any(p.search(message) for p in _TIMEOUT_PATTERNS):
+        return False
+    return any(p.search(message) for p in _OVERFLOW_PATTERNS)
 
 
 class TurnHandle:
@@ -149,6 +180,55 @@ def _fold_users(a: Message, b: Message) -> Message:
     return Message(role="user", content=content, parts=parts)
 
 
+def _prune_orphaned_tool_calls(messages: list[Message]) -> list[Message]:
+    """Drop assistant messages whose tool calls have no corresponding tool-result message, then drop
+    any tool-result messages whose call no longer appears in a surviving assistant message.
+
+    A strict server 400s on an assistant message that carries a tool_call with no matching tool result
+    (e.g. after an interrupted turn). This is the same prune Qwen Code runs before each generation."""
+    result_ids = {m.tool_call_id for m in messages if m.role == "tool" and m.tool_call_id}
+    survivors: list[Message] = []
+    live_call_ids: set[str] = set()
+    for m in messages:
+        if m.role == "assistant" and m.tool_calls:
+            if not all(call.id in result_ids for call in m.tool_calls):
+                continue  # orphaned: no result for at least one call
+            live_call_ids.update(call.id for call in m.tool_calls)
+        survivors.append(m)
+    return [
+        m
+        for m in survivors
+        if not (m.role == "tool" and m.tool_call_id and m.tool_call_id not in live_call_ids)
+    ]
+
+
+def _compact_messages(messages: list[Message], *, keep: int) -> list[Message] | None:
+    """Drop the oldest whole exchanges so at most `keep` messages remain, the same trim the team loop does
+    when a role fills its context (on_context_full: 'trim'). An exchange is one user message and everything
+    up to the next user message: an assistant reply, its tool calls and their results. The system prompt is
+    always kept. The result keeps the most recent exchanges that fit, plus a note, as the person, that the
+    dropped ones are gone; None when the history already fits or nothing can be dropped without losing the
+    newest exchange."""
+    if len(messages) <= keep:
+        return None
+    system = messages[0] if messages and messages[0].role == "system" else None
+    body = messages[1:] if system is not None else messages
+    heads = [i for i, m in enumerate(body) if m.role == "user"]
+    if len(heads) < 2:
+        return None  # one exchange: the newest one cannot be dropped
+    drop_to = heads[-1]  # the newest exchange is always kept; walk back to the oldest that still fits
+    for head in reversed(heads[:-1]):
+        if len(body) - head > keep:
+            break
+        drop_to = head
+    if drop_to == heads[0]:
+        return None  # dropping would take the newest exchange (or there is nothing before it to drop)
+    dropped = sum(1 for h in heads if h < drop_to)
+    note = Message(role="user", content=text("context-compacted", dropped=dropped))
+    out = ([system] if system is not None else []) + [note, *body[drop_to:]]
+    return out
+
+
 def history_messages(
     messages: list[StoredMessage], user_parts: Mapping[str, tuple[ContentPart, ...]] | None = None
 ) -> list[Message]:
@@ -208,7 +288,7 @@ class _Run:
     clock: Clock
     status: Callable[[], list[Status]]
     out: asyncio.Queue[str | None]
-    role_name: str = "chat"  # the persona: the role whose sampling, thinking and budget the model gets
+    role_name: str = "chat"  # the role whose sampling, thinking and budget the model gets
     message_id: str = field(default_factory=lambda: f"msg-{uuid.uuid4().hex}")
     gone: bool = False  # the client closed the stream; keep going, stop writing
     parts: list[dict[str, Any]] = field(default_factory=list)
@@ -216,6 +296,7 @@ class _Run:
     step_text: str = ""
     usage: dict[str, Any] | None = None
     completion_tokens: int = 0
+    _compacted: bool = False  # the history was compacted after an overflow: the retry reuses it, not rebuilds
     handle: TurnHandle | None = None
     around: Callable[[], AbstractAsyncContextManager[Any]] | None = None
     """Entered before the engine hold and left after the turn is saved: a repository chat's VM."""
@@ -262,7 +343,7 @@ class _Run:
         stored = [*thread.messages, user] if user is not None else list(thread.messages)
         out = [
             Message(role="system", content=self.req.ctx.system_prompt),
-            *history_messages(stored, self.req.user_parts),
+            *_prune_orphaned_tool_calls(history_messages(stored, self.req.user_parts)),
         ]
         if self.req.note:
             note = Message(role="user", content=self.req.note)
@@ -495,7 +576,8 @@ class _Run:
 
     async def loop(self) -> None:
         self.use_answers()  # the VM and the engine are held: from here the answers are used
-        self.messages = self.messages_for_model()
+        if not self._compacted:
+            self.messages = self.messages_for_model()
         schemas = self.registry.schemas() or None
         role = self.role
         for approval_id, call in self.req.answered_calls.items():  # the server makes the answered call
@@ -560,10 +642,7 @@ class _Run:
             if self.around is not None:
                 await self.enter_relayed(stack, self.around(), self.around_status, quiet_ready=True)
             await self.enter_hold(stack)
-            await self.loop()
-            self.add_story()
-            self.settle()
-            self.emit(self.w.finish(self.finish_usage()))
+            await self._attempt()
         except NeedsApproval as e:  # a step that is no tool call (the image build) waits for a yes
             failed = True
             payload = {"id": e.approval_id, "tool": e.tool, "arguments": e.arguments}
@@ -573,9 +652,17 @@ class _Run:
             self.emit(self.w.error(str(e)))
             self.emit(self.w.finish(self.finish_usage()))
         except EngineError as e:
-            failed = True
-            self.emit(self.w.error(str(e)))
-            self.emit(self.w.finish(self.finish_usage()))
+            overflow = _is_context_overflow_error(str(e))
+            compacted = _compact_messages(self.messages, keep=COMPACT_KEEP) if overflow else None
+            if compacted is not None:
+                self.messages = compacted
+                self._compacted = True
+                self.emit(self.w.next_step())  # the turn goes on: the oldest exchanges were dropped
+                await self._attempt()
+            else:
+                failed = True
+                self.emit(self.w.error(str(e)))
+                self.emit(self.w.finish(self.finish_usage()))
         except asyncio.CancelledError:  # Stop (or the loop shutting down): the client still gets an ending
             interrupted = True
             self.emit(self.w.finish(self.finish_usage()))
@@ -591,6 +678,14 @@ class _Run:
             finally:
                 await stack.aclose()
                 self.out.put_nowait(None)
+
+    async def _attempt(self) -> None:
+        """One pass of the tool loop to its end: the loop, the story, the finish chunk. The overflow retry
+        (drive) runs this again on the compacted history; a second failure surfaces to drive's handlers."""
+        await self.loop()
+        self.add_story()
+        self.settle()
+        self.emit(self.w.finish(self.finish_usage()))
 
     async def persist(self, *, interrupted: bool, failed: bool) -> None:
         req = self.req

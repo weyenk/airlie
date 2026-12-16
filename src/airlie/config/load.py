@@ -253,6 +253,16 @@ def _expand_engine_env(data: dict[str, Any]) -> None:
                 spec[field] = expanded
 
 
+def _reject_chat_personas(data: dict[str, Any]) -> None:
+    """`chat.personas` became `chat.agents`. The config is extra="forbid", so the old key is fatal — but a
+    bare "Extra inputs are not permitted" leaves an operator to guess the new name, so say it."""
+    chat = data.get("chat")
+    if isinstance(chat, dict) and "personas" in chat:
+        raise ConfigError(
+            "config invalid:\n  chat.personas: renamed to chat.agents; replace the key with agents"
+        )
+
+
 def load_config(
     path: Path | None = None, local_path: Path | None = None, *, topology: str | None = None
 ) -> AirlieConfig:
@@ -272,6 +282,7 @@ def load_config(
         raise ConfigError(
             "config invalid:\n  models.generalist: renamed to architect; replace the key with architect"
         )
+    _reject_chat_personas(data)
     try:
         cfg = AirlieConfig.model_validate(data)
     except ValidationError as e:

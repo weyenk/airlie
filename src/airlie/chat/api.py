@@ -126,6 +126,11 @@ def _owner_name(repo: str) -> str:
     return repo
 
 
+def _text_of(parts: list[dict[str, Any]]) -> str:
+    """The words of a user message, its text parts joined: what an `@name` is read out of."""
+    return "\n".join(str(p.get("text") or "") for p in parts if p.get("type") == "text")
+
+
 def _a_ref(ref: str) -> str:
     if not ref or ref.startswith("-"):
         raise ValueError("base_ref must be a branch name or a commit")
@@ -139,9 +144,8 @@ BaseRef = Annotated[str, Field(max_length=200), AfterValidator(_a_ref)]
 class TurnBody(BaseModel):
     """The AI SDK's request body plus `kind`, `skill` and, for a repository chat, `repo` (owner/name, named
     when the chat is first opened), `base_ref` (a branch or commit; default main) and `approvals` (the
-    person's answers to the permission requests the stream carried); `model` and `persona` change the chat's
-    pick before the turn runs, as PATCH does; unknown fields (a `tools` list among
-    them) are ignored."""
+    person's answers to the permission requests the stream carried); `model` changes the chat's pick before
+    the turn runs, as PATCH does; unknown fields (a `tools` list among them) are ignored."""
 
     model_config = ConfigDict(extra="ignore")
     id: str = Field(min_length=1, max_length=128)
@@ -152,7 +156,6 @@ class TurnBody(BaseModel):
     base_ref: BaseRef | None = None
     approvals: list[Approval] = Field(default_factory=list, max_length=50)
     model: str | None = Field(default=None, min_length=1, max_length=200)
-    persona: str | None = Field(default=None, min_length=1, max_length=200)
 
     @property
     def resumes(self) -> bool:
@@ -221,17 +224,10 @@ class StartStory(BaseModel):
 
 
 class ChatSettings(BaseModel):
-    """`PATCH /v1/airlie/chat/threads/{id}`: the model and/or persona a chat runs with."""
+    """`PATCH /v1/airlie/chat/threads/{id}`: the model a chat runs with."""
 
     model_config = ConfigDict(extra="forbid")
-    model: str | None = Field(default=None, min_length=1, max_length=200)
-    persona: str | None = Field(default=None, min_length=1, max_length=200)
-
-    @model_validator(mode="after")
-    def _names_one(self) -> ChatSettings:
-        if self.model is None and self.persona is None:
-            raise ValueError("name a model or a persona to change")
-        return self
+    model: str = Field(min_length=1, max_length=200)
 
 
 StartStoryJob = Callable[[str, str, str | None], Awaitable[dict[str, Any]]]
@@ -414,11 +410,9 @@ def chat_router(
         live = live or list(cfg.models)
         return live if allowlist is None else allowed_ids(allowlist, live)
 
-    async def refuse_settings(model: str | None, persona: str | None) -> JSONResponse | None:
-        """The 400 for a persona that is not a configured role or a model that is not allowed now (PATCH and a
-        turn that names its own pick share it), else None."""
-        if persona is not None and persona not in cfg.roles:
-            return error(f"unknown persona '{persona}'; roles: {', '.join(cfg.roles)}", 400)
+    async def refuse_settings(model: str | None) -> JSONResponse | None:
+        """The 400 for a model that is not allowed now (PATCH and a turn that names its own pick share it),
+        else None."""
         if model is not None and model not in await allowed_models():
             return error(f"model '{model}' is not allowed in airlie", 400)
         return None
@@ -431,14 +425,14 @@ def chat_router(
         except KeyError:
             return default
 
-    async def seed() -> tuple[str, str]:
-        """(model, persona) of a new chat: the chat role, on its model unless that is switched off (then the
-        first allowed one). The engine is asked only in that case, so making a chat costs no request."""
+    async def seed() -> str:
+        """The model of a new chat: the chat role's, unless that is switched off (then the first allowed one).
+        The engine is asked only in that case, so making a chat costs no request."""
         default = cfg.roles["chat"].model if "chat" in cfg.roles else ""
         if allowlist is None or allowlist.is_allowed(default):
-            return default, "chat"
+            return default
         allowed = await allowed_models()
-        return (allowed[0] if allowed else default), "chat"
+        return allowed[0] if allowed else default
 
     def thread_json(t: Thread) -> dict[str, Any]:
         return {
@@ -449,7 +443,6 @@ def chat_router(
             "base_ref": t.base_ref,
             "branch": branch_of(t.id, t.kind),
             "model": t.model,
-            "persona": t.persona,
             "running": t.id in busy,
             "created": t.created,
             "updated": t.updated,
@@ -489,7 +482,7 @@ def chat_router(
             return error(NO_ENGINE, 503)
         if body.resumes and not threads.exists(body.id):  # an answer is for a chat that asked
             return error("no such thread", 404)
-        refused_pick = await refuse_settings(body.model, body.persona)  # before a thread is made for it
+        refused_pick = await refuse_settings(body.model)  # before a thread is made for it
         if refused_pick is not None:
             return refused_pick
         if body.kind == "repository":
@@ -498,7 +491,7 @@ def chat_router(
             if body.repo is None and not threads.exists(body.id):
                 return error("a repository chat names its repository: repo is owner/name", 422)
         fresh = not threads.exists(body.id)  # a thread this request makes leaves no empty row if refused
-        model, persona = await seed() if fresh else (None, None)
+        model = await seed() if fresh else None
         try:
             thread = threads.open(
                 body.id,
@@ -507,7 +500,6 @@ def chat_router(
                 repo=body.repo,
                 base_ref=body.base_ref,
                 model=model,
-                persona=persona,
             )
         except ThreadNotFound:
             return error("no such thread", 404)
@@ -520,10 +512,9 @@ def chat_router(
         turn = busy.take(thread.id)
         if turn is None:
             return error("this thread has a turn running; wait for it to finish", 409)
-        if body.model is not None or body.persona is not None:  # the turn's own pick becomes the chat's
-            threads.set_settings(thread.id, model=body.model, persona=body.persona)
+        if body.model is not None:  # the turn's own pick becomes the chat's
+            threads.set_settings(thread.id, model=body.model)
             thread.model = body.model or thread.model
-            thread.persona = body.persona or thread.persona
         answered = confirmations.approve(thread.id, body.approvals)  # the person's own, never the model's
         engines: list[Engine] = []
         released = False
@@ -576,7 +567,7 @@ def chat_router(
         started: list[bool],
         used: list[bool],
     ) -> Response:
-        persona = thread.persona if thread.persona in cfg.roles else "chat"  # its role may be gone since
+        addressed: list[str] = []  # the agents the message @names, read once its parts are known
         model = thread.model or cfg.roles["chat"].model
         if allowlist is not None and not allowlist.is_allowed(model):
             # a saved pick switched off since keeps its id (until another is picked), not its turns; the
@@ -615,6 +606,7 @@ def chat_router(
                 stored = StoredMessage(mid, "user", parts, clock.wall())
         last = thread.messages[-1] if thread.messages else None
         resumes = last.id if body.resumes and last is not None and last.role == "assistant" else None
+        addressed = [m.name for m in cfg.mentions(_text_of(parts))]
         ctx = TurnContext(
             thread.id,
             thread.owner,
@@ -622,7 +614,7 @@ def chat_router(
             principal,
             attachments=sum(p.get("type") == "airlie_upload" for p in parts),
             skill=body.skill,
-            persona=persona,
+            addressed=tuple(addressed),
         )
         try:
             await hooks.run("session_start", ctx)
@@ -664,6 +656,7 @@ def chat_router(
                 skills_extra=chat_skills,
                 repo=chat,
                 task_engine_for=lambda role: engine,  # the turn's engine, routed by role, holds each call
+                addressed=addressed,
             )
         except KindUnavailable as e:
             return error(str(e), 400)
@@ -672,7 +665,7 @@ def chat_router(
         if chat is not None and repo_sessions is not None:  # the VM is held for the turn, inside the stream
             around = partial(repo_sessions.turn, chat, f"chat:{thread.id}")  # (a boot failure is a chunk)
         try:
-            user_parts = await attachment_parts(attach, principal, thread, stored, cfg.roles[persona].vision)
+            user_parts = await attachment_parts(attach, principal, thread, stored, cfg.roles["chat"].vision)
         except TooManyAttachments as e:
             return error(str(e), 400)
         from airlie.cli import _http_engine  # imported here: the cli imports serve
@@ -722,8 +715,8 @@ def chat_router(
                     todos=todos,
                     store=threads,
                     hooks=hooks,
-                    role=cfg.roles[persona],  # sampling, thinking, vision: the persona's; tools: the kind's
-                    role_name=persona,
+                    role=cfg.roles["chat"],  # sampling, thinking, vision: the chat role's; tools: the kind's
+                    role_name="chat",
                     max_steps=cfg.chat.max_steps,
                     clock=clock,
                     status=manager.status,
@@ -812,14 +805,13 @@ def chat_router(
                 return refused
         if threads.count_empty(principal.user_id) >= EMPTY_CHATS_MAX:
             return error(f"you have {EMPTY_CHATS_MAX} chats with no message yet; use one or delete some", 429)
-        model, persona = await seed()
+        model = await seed()
         t = threads.create(
             principal.user_id,
             body.kind,
             repo=body.repo,
             base_ref=body.base_ref,
             model=model,
-            persona=persona,
             backend=body.backend,
         )
         publish("chat", None)
@@ -829,9 +821,7 @@ def chat_router(
             prewarms[t.id] = task
             task.add_done_callback(background.discard)
             task.add_done_callback(partial(forget_prewarm, t.id))
-        made = ThreadSummary(
-            t.id, t.title, t.kind, t.updated, t.created, t.repo, t.base_ref, t.model, t.persona
-        )
+        made = ThreadSummary(t.id, t.title, t.kind, t.updated, t.created, t.repo, t.base_ref, t.model)
         return JSONResponse(summary_json(made, False), status_code=201)
 
     def shown_message(thread_id: str, message: StoredMessage) -> dict[str, Any]:
@@ -862,7 +852,7 @@ def chat_router(
 
     @router.patch("/v1/airlie/chat/threads/{thread_id}")
     async def patch_thread(thread_id: str, body: ChatSettings, request: Request) -> Any:
-        """Change the chat's model and/or persona: a model must be one of the allowed ones, a persona a
+        """Change the chat's model: it must be one of the allowed ones.
         configured role (400 otherwise). Not while a turn runs (409): it holds the settings it began with."""
         principal = principal_of(request)
         if principal is None:
@@ -873,16 +863,16 @@ def chat_router(
             return error("no such thread", 404)
         if thread_id in busy:
             return error("this thread has a turn running; wait for it to finish", 409)
-        refused = await refuse_settings(body.model, body.persona)
+        refused = await refuse_settings(body.model)
         if refused is not None:
             return refused
-        threads.set_settings(thread_id, model=body.model, persona=body.persona)
+        threads.set_settings(thread_id, model=body.model)
         publish("chat", None)
         return thread_json(threads.get(thread_id, principal.user_id))
 
     @router.get("/v1/airlie/chat/options")
     async def chat_options(request: Request) -> Any:
-        """What a chat can be set to: the models allowed now and the personas (the configured roles)."""
+        """What a chat can be set to: the models allowed now, and the agents a person may address."""
         if principal_of(request) is None:
             return error("not signed in", 401)
         return {
@@ -890,7 +880,7 @@ def chat_router(
                 {"id": m, "label": (cfg.models[m].label if m in cfg.models else None) or m}
                 for m in await allowed_models()
             ],
-            "personas": [{"id": r, "label": r} for r in cfg.roles],
+            "agents": [{"id": r, "label": r} for r in cfg.chat.agents],
         }
 
     @router.get("/v1/airlie/chat/threads/{thread_id}/status")
@@ -939,7 +929,6 @@ def chat_router(
         spec = cfg.models.get(t.model)
         return {
             "model": t.model,
-            "persona": t.persona,
             "vm": vm,
             "engine": {
                 "name": engine_name,

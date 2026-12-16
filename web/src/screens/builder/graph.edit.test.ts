@@ -186,10 +186,12 @@ test("renameOutput of an output the whole workflow writes renames it there too",
 
 test("addNode gives each kind its default fields, names it <kind>-N and puts it last, with no line", () => {
   let g = addNode(small(), "WORK", 480, 0);
-  expect(g.nodes.at(-1)).toMatchObject({ id: "work-1", kind: "WORK", spec: { prompt: "", inputs: [], outputs: {} }, x: 480, y: 0, placed: true });
+  expect(g.nodes.at(-1)).toMatchObject({ id: "work-1", kind: "WORK", spec: { run: "", inputs: [], outputs: {} }, x: 480, y: 0, placed: true });
   expect(g.edges).toEqual(small().edges);
   const blank = (type: Parameters<typeof addNode>[1]) => specOf(addNode(emptyGraph("w"), type, 0, 0), `${type.toLowerCase()}-1`);
-  expect(blank("WORK")).toEqual({ prompt: "", inputs: [], outputs: {} });
+  // a work box is a Task box: it starts blank on the side the builder draws first (its command), so nothing it was
+  // never asked for — a blank prompt — rides along reading as a brief already chosen
+  expect(blank("WORK")).toEqual({ run: "", inputs: [], outputs: {} });
   expect(blank("ROUND_ROBIN")).toEqual({ roles: [], prompt: "", agreement_when: "", inputs: [], outputs: {} });
   expect(blank("SUPERVISOR_WORKERS")).toEqual({ supervisor: "", worker: "", workers: 3, prompt: "", inputs: [], outputs: {} });
   expect(blank("K_INDEPENDENT_TEAMS")).toEqual({ teams: 3, roles: [""], prompt: "", inputs: [], outputs: {}, aggregate: "llm" });

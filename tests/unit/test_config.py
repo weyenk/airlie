@@ -197,6 +197,28 @@ def test_generalist_model_key_rejected(tmp_path: Path) -> None:
         load_config(write(tmp_path, data))
 
 
+def test_a_config_still_naming_chat_personas_is_refused_with_the_rename(tmp_path: Path) -> None:
+    """The fold that read `chat.personas` as `agents` is gone: the old key is refused, and says what to do
+    rather than the bare "Extra inputs are not permitted"."""
+    data = {**MINIMAL, "chat": {**MINIMAL.get("chat", {}), "personas": ["architect"]}}
+
+    with pytest.raises(ConfigError, match=r"chat\.personas: renamed to chat\.agents"):
+        load_config(write(tmp_path, data))
+
+
+def test_chat_agents_is_the_only_key_a_config_may_name(tmp_path: Path) -> None:
+    data = {**MINIMAL, "chat": {**MINIMAL.get("chat", {}), "agents": ["architect"]}}
+
+    cfg = load_config(write(tmp_path, data))
+
+    assert cfg.chat.agents == ["architect"]
+
+
+def test_the_repo_config_names_no_personas_key() -> None:
+    cfg = load_config(ROOT / "airlie.yaml", NO_LOCAL)
+    assert cfg.chat.agents  # the committed config already uses the new name
+
+
 def test_pipeline_package_critic_uses_architect() -> None:
     cfg = load_config(ROOT / "airlie.yaml", NO_LOCAL)
     assert "tester" not in cfg.roles

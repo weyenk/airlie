@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from ipaddress import ip_network
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -22,6 +22,9 @@ from pydantic import (
 
 from airlie.notify.kinds import KINDS, NotificationKind
 from airlie.workflow.spec import WorkflowSpec, validate_workflow
+
+if TYPE_CHECKING:
+    from airlie.chat.mentions import Mention
 
 
 class Strict(BaseModel):
@@ -38,6 +41,15 @@ KNOWN_TOOLS = frozenset(
 )  # fmt: skip
 
 MUTATING_TOOLS = frozenset({"write_file", "edit_file", "shell", "git", "run_tests"})  # fmt: skip
+
+DEFAULT_OPERATOR_LABEL = "your administrator"
+"""The operator the sign-in and invite screens name. A role phrase rather than a person: an install that never
+sets the key has no operator this build knows, so the fallback names the role instead of shipping one person's
+name as the product's voice. It reads in every sentence the copy builds, and none can add an apostrophe
+to it. The schema default, the web app's fallback when the
+server says nothing, and what `docs/integrations/sign-in.md` documents are this one string, so a default
+install's copy cannot drift from the value it would have to set to get back. `web/src/lib/operator.ts`
+keeps its own spelling of it: the build ships to a browser and cannot import Python."""
 
 
 class Sampling(Strict):
@@ -318,10 +330,10 @@ class ChatSpec(Strict):
     kinds: ChatKindsSpec = Field(default_factory=ChatKindsSpec)
     task: ChatTaskSpec = Field(default_factory=ChatTaskSpec)
     max_steps: int = Field(default=12, ge=1, description="model turns a chat message may take (tool rounds)")
-    personas: list[str] = Field(
+    agents: list[str] = Field(
         default_factory=list,
-        description="roles a person may pick in the composer to answer a chat turn with that role's prompt "
-        "(besides `chat`, the default); each must be in roles",
+        description="roles a person may address with `@name` in a chat message; the chat model may route the "
+        "question to one of them, which answers on its own prompt and model; each must be in roles",
     )
     sources: list[Literal["github_app"]] = Field(
         default_factory=list,
@@ -768,6 +780,107 @@ class NotificationsSpec(Strict):
     )
 
 
+def _origin_host_is_well_formed(host: str) -> bool:
+    """A host, with an optional :port, that could actually be dialled. Ports are allowed because airlie is
+    routinely served on one; an empty host or an empty port is a typo that would otherwise reach the IdP."""
+    name, colon, port = host.partition(":")
+    if not name:
+        return False
+    if not colon:
+        return True
+    return port.isdigit() and port != ""
+
+
+class OIDCSpec(Strict):
+    """auth.oidc: sign in to airlie with a company IdP
+    (docs/superpowers/specs/2026-11-26-oidc-sign-in-design.md). Off by default, so an install that never
+    mentions it keeps today's passkey and Tailscale sign-in unchanged. It changes who airlie trusts as a
+    person and nothing else: repository access still comes from the GitHub App link."""
+
+    enabled: bool = False
+    issuer: str | None = Field(
+        default=None,
+        description="the IdP's issuer, exactly the `iss` it puts in an ID token; discovery reads "
+        "<issuer>/.well-known/openid-configuration",
+    )
+    client_id: str | None = Field(
+        default=None, description="the id the IdP knows airlie by; the required `aud` of an ID token"
+    )
+    client_secret_file: Path | None = Field(
+        default=None,
+        description="file holding the client secret (0600, like story.github_app.client_secret_file); a "
+        "confidential client needs it to exchange the code, and it is never logged",
+    )
+    scopes: list[str] = Field(default_factory=lambda: ["openid", "profile", "email"])
+    groups_claim: str | None = Field(
+        default=None,
+        description="the ID-token claim carrying group membership (Okta and Entra name it differently, so it "
+        "is named rather than guessed); null reads no groups",
+    )
+    allowed_domains: list[str] = Field(
+        default_factory=list, description="email domains allowed in; empty (default) allows every domain"
+    )
+    allowed_groups: list[str] = Field(
+        default_factory=list,
+        description="groups allowed in; non-empty needs groups_claim, and a token lacking it is refused",
+    )
+    session_hours: int = Field(
+        default=12,
+        ge=1,
+        description="how long a session signed in through the IdP lasts, and is not renewed past; shorter "
+        "auth.session_days because the IdP, not airlie, is what knows whether the person still works here",
+    )
+    admin_role_claim: str | None = Field(
+        default=None,
+        description="a claim whose values grant the admin role; null (default) makes every signed-in "
+        "member and admin is granted in airlie, so an IdP group cannot silently mint admins",
+    )
+    external_url: str | None = Field(
+        default=None,
+        description="the origin airlie is reached at, e.g. https://airlie.acme.com; the OIDC redirect_uri is "
+        "this plus a fixed path, so it is one configured value the IdP can match rather than a Host header "
+        "guessed per request (serve runs uvicorn with proxy_headers off, so that header is caller-supplied)",
+    )
+
+    @field_validator("external_url")
+    @classmethod
+    def _external_url_is_an_origin(cls, value: str | None) -> str | None:
+        """Same shape as the issuer, for a sharper reason: the redirect_uri is this plus a fixed path, so a
+        path or a trailing slash here yields a URI no IdP has registered, and a Host-derived value would let a
+        caller send the code exchange, and the client secret, to a host they chose."""
+        if value is None:
+            return None
+        if not value.startswith("https://"):
+            raise ValueError("external_url must be an https origin, e.g. https://airlie.acme.com")
+        rest = value.removeprefix("https://")
+        if not rest or "?" in rest or "#" in rest or "@" in rest:
+            raise ValueError("external_url must be an https origin, e.g. https://airlie.acme.com")
+        host, slash, _ = rest.partition("/")
+        if slash:
+            raise ValueError("external_url must carry no path; the redirect path is airlie's own")
+        if not _origin_host_is_well_formed(host):
+            raise ValueError("external_url must be an https origin, e.g. https://airlie.acme.com")
+        return value
+
+    @field_validator("issuer")
+    @classmethod
+    def _issuer_is_an_origin(cls, value: str | None) -> str | None:
+        """The issuer is compared to the `iss` claim, so a trailing slash or a path here means no token ever
+        matches and every sign-in is refused — which reads as the IdP being broken, not as a typo here."""
+        if value is None:
+            return None
+        if not value.startswith("https://"):
+            raise ValueError("auth.oidc.issuer must be an https:// URL")
+        rest = value.removeprefix("https://")
+        if not rest or "/" in rest or "?" in rest or "#" in rest:
+            raise ValueError(
+                "auth.oidc.issuer must be an https origin with no path, e.g. https://acme.okta.com"
+            )
+        if "@" in rest:
+            raise ValueError("auth.oidc.issuer must carry no user info")
+        return value
+
+
 class AuthSpec(Strict):
     """Who may use `task serve` as a person (docs/superpowers/plans/2026-10-17-sign-in.md)."""
 
@@ -794,6 +907,24 @@ class AuthSpec(Strict):
         default=30, ge=1, description="how long a sign-in lasts idle; one used past half this is renewed"
     )
     invite_hours: int = Field(default=24, ge=1, description="how long an invite link may be used")
+    operator_label: str = Field(
+        default=DEFAULT_OPERATOR_LABEL,
+        min_length=1,
+        description="who the sign-in and invite screens say to ask for an invite; defaults to the role "
+        "phrase 'your administrator'. A personal name ('Noah'), an organization ('Acme Inc') or another "
+        "role are all fine. The one place the install names its operator, so the same build serves a "
+        "personal dogfood and a corporate one. It reaches an anonymous visitor (GET /v1/auth/operator) "
+        "because that is the copy their screen already prints, so it is not a place to keep a secret",
+    )
+
+    @field_validator("operator_label")
+    @classmethod
+    def _operator_label_says_something(cls, value: str) -> str:
+        """A label of spaces would render the sentence as a hole — exactly the blank the UI's fallback
+        exists to prevent — and the caller would have no idea the key was what did it."""
+        if not value.strip():
+            raise ValueError("auth.operator_label needs a word to show, not only whitespace")
+        return value
 
     @field_validator("trusted_proxies")
     @classmethod
@@ -808,6 +939,8 @@ class AuthSpec(Strict):
                     "each entry must be an IP address or CIDR, e.g. 127.0.0.1 or 172.17.0.0/16"
                 ) from None
         return value
+
+    oidc: OIDCSpec = Field(default_factory=OIDCSpec)
 
 
 class MemorySpec(Strict):
@@ -1041,54 +1174,14 @@ class BudgetSpec(Strict):
 
 
 class LineSpec(Strict):
-    """The line's scheduler and control surface (planning-line P5, 2026-10-25). The diagnosis half (P5a) reads
-    `home_repo`, `transient_retries` and `mutation_cards`; the scheduler half (P5b) the rest."""
+    """What the line costs per stage. The scheduler and control keys this class used to carry
+    (`tick_s`, `serve_ticks`, `fanout`, `decode_floor_tps`, `consult_context`, `home_repo`,
+    `transient_retries`, `mutation_cards`) went with the beat they configured."""
 
-    home_repo: str | None = Field(
-        default=None,
-        description="owner/name of airlie's own repository, where fix cards are built; None: the remote "
-        "of the checkout the line runs from",
-    )
-    transient_retries: int = Field(
-        default=2,
-        ge=0,
-        description="how often a story blocked by a transient failure is retried per signature",
-    )
-    mutation_cards: bool = Field(
-        default=True,
-        description="the nightly mutation sweep's survivors become fix cards on airlie's own board "
-        "(airlie.story.mutation_cards), one per function, todo until a person approves",
-    )
-    tick_s: int = Field(
-        default=60,
-        ge=5,
-        description="how often `task serve` runs a beat of the line (the launchd agent is the belt, every 15 "
-        "minutes)",
-    )
-    serve_ticks: bool = Field(
-        default=True, description="`task serve` runs the line's beat itself every tick_s seconds"
-    )
-    fanout: int = Field(
-        default=4,
-        ge=1,
-        description="how many short asks (consultations, surveys, reads, renders, the meeting's checks) a "
-        "lane runs at once while the build lane decodes at or above decode_floor_tps",
-    )
-    decode_floor_tps: float = Field(
-        default=12.0,
-        gt=0,
-        description="the build lane's decode rate (tokens a second over its last five steps) under which "
-        "the short asks run one at a time",
-    )
     budgets: dict[str, BudgetSpec] = Field(
         default_factory=dict,
         description="per stage (survey, refine, questions, imagine, amigos, plan, package, layer, review, "
         "publish): the wall-clock and tokens a card's stage is expected to cost (airlie.yaml has them)",
-    )
-    consult_context: int = Field(
-        default=8192,
-        ge=1024,
-        description="the context a short ask is counted at in the doctor's memory projection",
     )
 
     @model_validator(mode="after")
@@ -1328,12 +1421,22 @@ class AirlieConfig(Strict):
             if task.default_role not in task.roles:
                 problems.append(f"chat.task.default_role '{task.default_role}' is not in chat.task.roles")
         problems += [
-            f"chat.personas names role '{r}', which is not in roles ({sorted(self.roles)})"
-            for r in dict.fromkeys(self.chat.personas)
+            f"chat.agents names role '{r}', which is not in roles ({sorted(self.roles)})"
+            for r in dict.fromkeys(self.chat.agents)
             if r not in self.roles
         ]
         if "github_app" in self.chat.sources and self.story.github_app.app_id is None:
             problems.append("chat.sources lists github_app, which needs story.github_app.app_id")
+        oidc = self.auth.oidc
+        if oidc.enabled:  # an IdP that cannot finish a sign-in should fail at load, not on the callback
+            for field_name in ("issuer", "client_id", "client_secret_file", "external_url"):
+                if getattr(oidc, field_name) is None:
+                    problems.append(f"auth.oidc.enabled needs auth.oidc.{field_name}")
+        if oidc.allowed_groups and oidc.groups_claim is None:
+            problems.append(
+                "auth.oidc.allowed_groups needs auth.oidc.groups_claim, the claim that carries them; "
+                "without it nothing is gated and everyone is allowed"
+            )
         served_by: dict[str, list[str]] = {m: [] for m in self.models}
         for ename, e in self.engines.items():
             for m in e.models:
@@ -1442,3 +1545,15 @@ class AirlieConfig(Strict):
 
     def engine_for_role(self, role: str) -> str:
         return self.engine_for_model(self.roles[role].model)
+
+    def mentions(self, text: str) -> list[Mention]:
+        """The agents `text` addresses with `@name`: one accessor, so a caller reads one thing off config."""
+        from airlie.chat.mentions import mentions as parse
+
+        return parse(self, text)
+
+    def agent_suggestions(self, pattern: str) -> list[str]:
+        """The agents to offer for what has been typed after an `@`."""
+        from airlie.chat.mentions import suggestions
+
+        return suggestions(self, pattern)

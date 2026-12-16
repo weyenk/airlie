@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 from airlie.board import Item
-from airlie.config import AirlieConfig
 from airlie.obs import EventSink
 from airlie.story.model import StorySetupError
 from airlie.story.state import _damaged, _open_events
@@ -27,10 +26,6 @@ INITIATIVE_STAGES = ("questions", "imagining", "reading", "delivered", "blocked"
 """questions: product is asking the person. imagining: product leads the consultations and drafts the epics.
 reading: the architect reads each draft as its planner. delivered: the epic cards exist. blocked: a stop;
 `blocked` says why and `resume` the stage a second approval returns to."""
-
-
-def initiatives_dir(cfg: AirlieConfig) -> Path:
-    return cfg.observability.state_dir / "initiatives"
 
 
 @dataclass

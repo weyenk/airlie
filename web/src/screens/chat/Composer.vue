@@ -10,6 +10,7 @@ import { useChatStore } from "@/stores/chat";
 import { useSessionInfo } from "@/stores/sessionInfo";
 import { useSessions } from "@/stores/sessions";
 import { useTurns } from "@/stores/turns";
+import AgentMenu from "./AgentMenu.vue";
 import AttachTray from "./AttachTray.vue";
 import SlashMenu from "./SlashMenu.vue";
 import { clearPreviews, useAttachments } from "./attachments";
@@ -42,24 +43,22 @@ watch(
 );
 const model = computed(() => info.label(props.session.id));
 const modelId = computed(() => info.model(props.session.id));
-const personaId = computed(() => info.persona(props.session.id));
 /** The options with the chat's current pick among them, even when it is no longer offered (switched off since). */
 const withCurrent = (list: { id: string; label: string }[], id: string | null, label?: string | null) =>
   id && !list.some((o) => o.id === id) ? [{ id, label: label || id }, ...list] : list;
 const models = computed(() => withCurrent(info.options.models, modelId.value, model.value));
-const personas = computed(() => withCurrent(info.options.personas, personaId.value));
 const askFirst = computed(() => info.askFirst(props.session.id) ?? []);
 const busy = computed(() => ["submitted", "streaming"].includes(turns.status(props.session.id)));
 
-/** A pick in one of the footer's selects: the chat is PATCHed with it; when the server refuses (a turn runs, not allowed
- * now) the select goes back to what the chat has and the reason shows. */
-async function pick(ev: Event, field: "model" | "persona"): Promise<void> {
+/** A pick in the footer's model select: the chat is PATCHed with it; when the server refuses (a turn runs, not
+ * allowed now) the select goes back to what the chat has and the reason shows. */
+async function pick(ev: Event): Promise<void> {
   const el = ev.target as HTMLSelectElement;
   failed.value = "";
   try {
-    await info.choose(props.session.id, { [field]: el.value });
+    await info.choose(props.session.id, { model: el.value });
   } catch (e) {
-    el.value = (field === "model" ? modelId.value : personaId.value) ?? "";
+    el.value = modelId.value ?? "";
     failed.value = e instanceof Error ? e.message : String(e);
   }
 }
@@ -78,6 +77,20 @@ const shown = computed(() => {
   return prefix === undefined ? [] : skills.value.filter((s) => s.name.startsWith(prefix));
 });
 const menuOpen = computed(() => !!typing.value && !dismissed.value && skills.value.length > 0);
+
+// the @ menu: the agent being named at the end of the draft. The @ must open its word, so an email address or
+// a path typed in the box is not read as an address (the server reads mentions the same way). A prefix match
+// ranks above a substring match, then alphabetical, the way Qwen Code's own menu ranks.
+const agents = computed(() => {
+  const m = /(?:^|\s)@([a-z0-9_-]*)$/i.exec(chat.draft);
+  if (!m) return [];
+  const q = m[1].toLowerCase();
+  const hits = info.options.agents.map((a) => a.id).filter((a) => a.includes(q));
+  return hits.sort((a, b) => Number(b.startsWith(q)) - Number(a.startsWith(q)) || a.localeCompare(b));
+});
+const agentOpen = computed(() => agents.value.length > 0 && !dismissed.value);
+const agentCap = computed(() => Math.max(agents.value.length - 1, 0));
+
 const cap = computed(() => Math.max(shown.value.length - 1, 0));
 const sendOff = computed(() => !att.ready.value);
 
@@ -98,6 +111,12 @@ function onInput(ev: Event): void {
 
 function choose(s: Skill): void {
   chat.setDraft(`/${s.name} `);
+  box.value?.focus();
+}
+
+/** Name the agent where the `@` being typed stands, keeping whatever came before it. */
+function chooseAgent(agent: string): void {
+  chat.setDraft(chat.draft.replace(/@[a-z0-9_-]*$/i, `@${agent} `));
   box.value?.focus();
 }
 
@@ -155,6 +174,23 @@ async function submit(): Promise<void> {
 
 function onKeydown(ev: KeyboardEvent): void {
   if (ev.isComposing) return; // an IME's Enter confirms its text: it is not ours
+  if (agentOpen.value) {
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      active.value = (active.value + (ev.key === "ArrowDown" ? 1 : agents.value.length - 1)) % agents.value.length;
+      return;
+    }
+    if (ev.key === "Enter" || ev.key === "Tab") {
+      ev.preventDefault();
+      chooseAgent(agents.value[Math.min(active.value, agentCap.value)]);
+      return;
+    }
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      dismissed.value = true;
+      return;
+    }
+  }
   if (menuOpen.value && shown.value.length) {
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       ev.preventDefault();
@@ -236,8 +272,9 @@ onMounted(async () => {
     @drop="onDrop"
   >
     <div class="relative mx-auto flex max-w-[780px] flex-col gap-2 px-5 pt-2.5 pb-3.5 max-[640px]:px-3 max-[640px]:pt-2 max-[640px]:pb-2.5">
-      <SlashMenu v-if="menuOpen" :skills="shown" :active="Math.min(active, cap)" @choose="choose" />
-      <AttachTray v-if="att.pending.value.length && !menuOpen" :items="att.pending.value" @remove="att.remove" />
+      <AgentMenu v-if="agentOpen" :agents="agents" :active="Math.min(active, agentCap)" @choose="chooseAgent" />
+      <SlashMenu v-else-if="menuOpen" :skills="shown" :active="Math.min(active, cap)" @choose="choose" />
+      <AttachTray v-if="att.pending.value.length && !menuOpen && !agentOpen" :items="att.pending.value" @remove="att.remove" />
       <div class="flex items-end gap-2">
         <button
           type="button"
@@ -254,7 +291,7 @@ onMounted(async () => {
           :value="chat.draft"
           rows="1"
           aria-label="Message"
-          placeholder="Ask airlie, or type / for commands…"
+          placeholder="Ask airlie, or type / for commands or @ for an agent…"
           class="min-h-[38px] flex-1 resize-none rounded-[19px] border border-input bg-card px-3.5 py-[9px] text-base text-foreground outline-none focus:border-ring"
           @input="onInput"
           @keydown="onKeydown"
@@ -281,7 +318,7 @@ onMounted(async () => {
         </button>
       </div>
       <p v-if="failed" role="alert" class="m-0 text-[13px] text-danger-foreground">{{ failed }}</p>
-      <div v-if="models.length || personas.length || askFirst.length" data-test="composer-footer" class="flex flex-wrap items-center gap-1.5 text-xs">
+      <div v-if="models.length || askFirst.length" data-test="composer-footer" class="flex flex-wrap items-center gap-1.5 text-xs">
         <select
           v-if="models.length"
           data-model-select
@@ -289,20 +326,9 @@ onMounted(async () => {
           title="The model this chat runs on"
           :disabled="busy"
           class="max-w-[14rem] truncate rounded-md border-0 bg-chip px-1.5 py-0.5 text-chip-foreground disabled:opacity-60"
-          @change="pick($event, 'model')"
+          @change="pick($event)"
         >
           <option v-for="m in models" :key="m.id" :value="m.id" :selected="m.id === modelId">{{ m.label }}</option>
-        </select>
-        <select
-          v-if="personas.length"
-          data-persona-select
-          aria-label="Persona"
-          title="The persona this chat answers as"
-          :disabled="busy"
-          class="max-w-[14rem] truncate rounded-md border-0 bg-chip px-1.5 py-0.5 text-chip-foreground disabled:opacity-60"
-          @change="pick($event, 'persona')"
-        >
-          <option v-for="p in personas" :key="p.id" :value="p.id" :selected="p.id === personaId">{{ p.label }}</option>
         </select>
         <span
           v-if="askFirst.length"
