@@ -49,10 +49,11 @@ def load_all_providers() -> None:
     # Each module calls register() at import time.
     from airlie.media.providers import (  # noqa: F401
         alibaba_image,
+        cloudflare_image,
+        google_image,
+        meta_image,
         minimax_image,
+        openai_image,
         xai_image,
     )
-    # Phase 3-6 will add more providers:
-    # from airlie.media.providers import openai_image  # noqa: F401
-    # from airlie.media.providers import google_image  # noqa: F401
-    # etc.
+    # Phase 3 complete. Phase 4-6 will add video, speech, transcription, and embedding providers.
