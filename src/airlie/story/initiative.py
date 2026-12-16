@@ -528,10 +528,6 @@ def check_epics(
     return found
 
 
-def epics_feedback(findings: Sequence[EpicFinding]) -> str:
-    return "; ".join(f.why for f in findings)
-
-
 # ---- the planner's read and the epic's document (D5, D7) ----
 
 READ_CONTRACT = """End your reply with one ```json block holding exactly one object:

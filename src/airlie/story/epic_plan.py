@@ -57,15 +57,6 @@ PLAN_REFINE_FIELD = (
 layer plan's is rounds.REFINE_FIELD)."""
 
 
-def same_plans(a: StoryPlan, b: StoryPlan) -> bool:
-    """The same plan for the rounds to stop on: the same stories, in order, each covering the same epic
-    criteria and depending on the same stories. Titles, scopes and prose are what a model rewords between
-    rounds for nothing (as same_layers does not compare them either)."""
-    return [(s.id, s.epic_criteria, s.depends_on) for s in a.stories] == [
-        (s.id, s.epic_criteria, s.depends_on) for s in b.stories
-    ]
-
-
 _ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,19}")
 _PINNED = re.compile(r"(?P<story>[^/\s]+)/(?P<criterion>[^/\s]+)")
 _CONSUMED = re.compile(r"(?P<story>[A-Z]+[0-9]+):")
@@ -170,9 +161,6 @@ class StoryPlan:
             tuple(Risk(str(r["risk"]), str(r["pinned"])) for r in d.get("risks") or ()),
             tuple(PlannedStory.from_dict(s) for s in d["stories"]),
         )
-
-    def story_named(self, story_id: str) -> PlannedStory | None:
-        return next((s for s in self.stories if s.id == story_id), None)
 
     def order(self) -> tuple[PlannedStory, ...]:
         """The stories in dependency order: each after all it depends on, ties by position in the plan. A plan

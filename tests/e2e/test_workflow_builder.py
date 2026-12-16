@@ -61,11 +61,34 @@ def test_build_new_from_a_card_saves_a_draft_and_returns_with_it_chosen(
     box.dblclick()
     modal = app_page.locator("[data-node-modal]")
     evidence.expect(modal, "a double-click opens the node's fields").to_be_visible()
-    # Empty prompt on a new WORK box is treated as a run node (freeform when checks are empty).
+    # A new WORK box starts as a run node (freeform while the catalog has no checks), and its card says Task.
     run = modal.locator("[data-input=run]")
     evidence.expect(run, "a new WORK box starts ready for a shell run").to_be_visible()
+    evidence.expect(modal.locator("[data-node-kind]"), "the kind's word for a person is Task").to_have_text(
+        "Task"
+    )
     run.fill("true")
-    modal.locator("[data-input-name=card]").check()
+    # Inputs are rows now, not a checklist: Add input opens a draft row of two dropdowns — where the value
+    # comes from, and which of those — so the card reaches the box by picking it rather than by ticking a box.
+    editor = modal.locator("[data-inputs-editor]")
+    evidence.expect(
+        editor.locator('[data-input-row="card"]'), "the box reads nothing yet: its own card is not an input"
+    ).to_have_count(0)
+    editor.locator("[data-input-add]").click()
+    draft = editor.locator("[data-input-draft]")
+    evidence.expect(draft, "Add input opens a row being written").to_be_visible()
+    evidence.expect(
+        editor.locator("[data-input-draft-add]"), "with nothing picked yet there is nothing to add"
+    ).to_be_disabled()
+    draft.locator("[data-input-draft-source]").select_option("workflow")
+    draft.locator("[data-input-draft-value]").select_option("card")
+    draft.locator("[data-input-draft-add]").click()
+    row = editor.locator('[data-input-row="card"]')
+    evidence.expect(row, "the picked card is a row of its own").to_be_visible()
+    evidence.expect(
+        row.locator("[data-input-source]"), "the row says the workflow hands the card over"
+    ).to_have_value("workflow")
+    evidence.expect(row.locator("[data-input-value]"), "and names which of them it is").to_have_value("card")
     modal.locator("[data-node-done]").click()
     evidence.expect(modal, "Done closes the modal").to_have_count(0)
     evidence.expect(app_page.locator("[data-dirty]"), "the edit is unsaved").to_be_visible()

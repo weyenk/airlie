@@ -516,16 +516,6 @@ class StudioOrchestrator:
                 await self._review_and_fix(run)
         self.close_subtask(run)
 
-    async def coder_turn(self, subtask: Subtask) -> SubtaskRun:
-        """Step: route `subtask`, then its start and its first turn (`_run_subtask` up to the turn, under the
-        write lock for a writer). An exception is its engine_error result, never raised."""
-        role, d = await self._route(subtask)
-        run = self.runs[subtask.id] = SubtaskRun(subtask, role, d)
-        writes = await self._start_subtask(run)
-        async with self._slot(writes):
-            await self._first_turn(run, writes)
-        return run
-
     async def _start_subtask(self, run: SubtaskRun) -> bool:
         """Its skill and preamble, the hand-offs to it and `subtask_start`; whether it writes."""
         role = self.cfg.roles[run.role]
@@ -654,14 +644,6 @@ class StudioOrchestrator:
             await self._fix_turn(run, review)
             round_no += 1
 
-    async def review_round(self, run: SubtaskRun, round_no: int) -> Review | None:
-        """Step: review round `round_no` of a subtask: its work committed, the diff to the reviewer, the
-        verdict on record (trace, `review` event, the hand-off back). None when the role has no review (or
-        the subtask broke, or does not write); an exception is the subtask's engine_error result, and None.
-        Under the write lock for a writer (its work is committed)."""
-        async with self._slot(run.writes):
-            return await self._review_round(run, round_no)
-
     async def _review_round(self, run: SubtaskRun, round_no: int) -> Review | None:
         rv = self.cfg.studio.review
         assert self.worktree is not None and run.result is not None
@@ -718,12 +700,6 @@ class StudioOrchestrator:
             and bool(review.blocking)
             and round_no < self.cfg.studio.review.rounds
         )
-
-    async def fix_turn(self, run: SubtaskRun, review: Review) -> None:
-        """Step: the fix round for `review`'s blocking findings, in the subtask's conversation. An exception
-        is its engine_error result, never raised. Under the write lock for a writer."""
-        async with self._slot(run.writes):
-            await self._fix_turn(run, review)
 
     async def _fix_turn(self, run: SubtaskRun, review: Review) -> None:
         run.fix_rounds += 1

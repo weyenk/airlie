@@ -12,8 +12,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
-from airlie.story.board import NullBoard
-from airlie.story.costs import StoryCosts
 from airlie.story.model import StoryBusy as StoryBusy
 from airlie.story.model import StoryError
 from airlie.story.restart import FRESH
@@ -34,7 +32,7 @@ def _saved(cfg: Any, key: str) -> dict[str, Any] | None:
     return None
 
 
-def _saved_initiative(cfg: Any, key: str) -> dict[str, Any] | None:
+def _saved_initiative(cfg: Any, key: str) -> dict[str, Any] | None:  # noqa: E501  # skylos: ignore[SKY-U001]
     return None
 
 
@@ -77,17 +75,6 @@ def publish_workflow(*args: Any, **kwargs: Any) -> NoReturn:
     raise StoryError(RETIRED)
 
 
-def make_costs(cfg: Any) -> StoryCosts:
-    """The costs ledger for a story: its state dir, and the story.specs pricing fallbacks."""
-    specs = cfg.story.specs
-    return StoryCosts(
-        cfg.observability.state_dir,
-        min_samples=specs.min_samples,
-        default_hours=specs.default_hours,
-        size_scale=specs.size_scale,
-    )
-
-
 class NothingToPublish(StoryError):
     """A publish with nothing to publish: the builder refuses with this."""
 
@@ -101,11 +88,6 @@ def story_problems(cfg: Any) -> list[str]:
     return []
 
 
-def make_board(cfg: Any) -> Any:
-    """A NullBoard: local/Jira boards the ticker refreshed are a run concern, retired (rebuild follows)."""
-    return NullBoard(stories_dir(cfg))
-
-
 # ---- the CLI's story-run helpers, retired: same names so `factory.X` resolves, all raise ----
 
 
@@ -114,7 +96,7 @@ def written_repo(cfg: Any, repo: Any) -> Any:
     return repo or getattr(getattr(cfg, "story", None), "repo", None)
 
 
-def describe_board(cfg: Any) -> str:
+def describe_board(cfg: Any) -> str:  # noqa: E501  # skylos: ignore[SKY-U001]
     return f"board: {getattr(getattr(cfg, 'story', None), 'board', 'local')} (run system retired)"
 
 
@@ -136,15 +118,15 @@ async def card_for(cfg: Any, ref: Any, text: Any) -> Any:
     raise StoryError(RETIRED)
 
 
-async def body_one(cfg: Any, *, board: Any, card: Any, nn: str, repo: Any = None) -> str:
+async def body_one(cfg: Any, *, board: Any, card: Any, nn: str, repo: Any = None) -> str:  # noqa: E501  # skylos: ignore[SKY-U001]
     raise StoryError(RETIRED)
 
 
-async def describe_one(cfg: Any, *, board: Any, card: Any, repo: Any = None) -> Any:
+async def describe_one(cfg: Any, *, board: Any, card: Any, repo: Any = None) -> Any:  # noqa: E501  # skylos: ignore[SKY-U001]
     raise StoryError(RETIRED)
 
 
-async def restack_one(cfg: Any, *, board: Any, card: Any, repo: Any = None) -> str:
+async def restack_one(cfg: Any, *, board: Any, card: Any, repo: Any = None) -> str:  # noqa: E501  # skylos: ignore[SKY-U001]
     raise StoryError(RETIRED)
 
 

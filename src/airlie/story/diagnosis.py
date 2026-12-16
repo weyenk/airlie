@@ -686,25 +686,6 @@ def render_diagnosis(d: Diagnosis) -> str:
     )
 
 
-def diagnosis_note(d: Diagnosis, resume: str) -> str:
-    """The card's block note: the class in one line with its evidence first, then the reason, Muse's sentence
-    (with its disagreement, when it has one), what happens next and how to resume."""
-    c, p = d.classified, d.pack
-    why = c.evidence[0] if c.evidence and not c.evidence[0].startswith("reason:") else ""
-    lines = [
-        f"{c.class_}: {c.kind} ({c.where}). {why}".rstrip(),
-        f"stopped after '{p.stage}': {p.reason}",
-    ]
-    if d.muse is not None:
-        lines.append(f"Supervisor: {muse_text(d.muse)}")
-        if d.muse.class_agrees is False:
-            why = f": {d.muse.class_reason}" if d.muse.class_reason else ""
-            lines.append(f"Supervisor does not agree with the class{why}")
-    lines.append(f"Next: {d.next}")
-    lines.append(f"Resume: {resume}.")
-    return "\n".join(lines)
-
-
 def diagnosis_dir(state_dir: Path, key: str) -> Path:
     return state_dir / "stories" / key / "diagnosis"
 
@@ -737,22 +718,6 @@ def latest(state_dir: Path, key: str) -> Diagnosis | None:
         if (d := read_diagnosis(state_dir, key, n)) is not None:
             return d
     return None
-
-
-def diagnosis_for(state_dir: Path, key: str, n: int | None = None) -> Diagnosis:
-    """The `n`th (default the latest) block's diagnosis: the one on disk, else one made from disk alone (no
-    Muse) and written, so a block from before diagnoses existed, or one whose diagnosis failed, can be read
-    too. StoryError when the story has no such block."""
-    events = _events(state_dir / "stories" / key / "events.jsonl")
-    total = len(blocks_of(events))
-    which = total if n is None else n
-    if 1 <= which <= total and (d := read_diagnosis(state_dir, key, which)) is not None:
-        return d
-    pack = gather(state_dir, key, n=n)
-    classified = classify(pack)
-    made = Diagnosis(pack, classified, None, next_for(classified))
-    write_diagnosis(state_dir, made)
-    return made
 
 
 def diagnosis_json(d: Diagnosis) -> dict[str, Any]:

@@ -1,0 +1,60 @@
+# homenet stack for airlie serve. Loaded as a Portainer stack (the same way the box already runs
+# airlie); reach follows the existing chain — AdGuard rewrites *.home.arpa, Caddy proxies by
+# server_name to the container port — so this publishes a fixed host port and Caddy (not this
+# file) owns TLS. Nothing here is exposed to the internet: there is no public DNS for *.home.arpa.
+#
+# The image is the release image the pipeline's release job builds (ops/release/Containerfile),
+# published to the release_registry variable. The tag is pinned by scripts/deploy_prod.py, which
+# rewrites the line below on each deploy — do not edit it by hand; the deploy script is the only
+# writer. The image runs `airlie serve --host 0.0.0.0` on 8090 (its CMD); a container has its own
+# network namespace, so the loopback default of the CLI would refuse every connection from outside.
+#
+# Single-writer invariant (docs/wiki/ops/deploying.md §Step 4): the SQLite stores use WAL and one
+# database file, so only one version may hold the volume at a time. `docker compose up -d` recreates
+# the container (kills the old before the new starts); never run two copies against this volume.
+
+name: airlie
+
+services:
+  airlie:
+    # The deploy script rewrites this line to ghcr.io/<org>/airlie@sha256:<pull-digest>. The digest
+    # is the release.json image.pull_digest — the registry digest of the tag operators actually pull.
+    # Never pin image.digest (the pre-bake build): it reports no digest and reads "unknown" forever.
+    image: ghcr.io/weyenk/airlie@sha256:REPLACE_ME
+    container_name: airlie
+    restart: unless-stopped
+    # Digest pin: a digest never changes once published, so IfNotPresent is correct and avoids the
+    # rate-limited retry loop that Always causes on a busy registry (deploying.md §Step 3).
+    pull_policy: if_not_present
+    ports:
+      - '18090:8090'
+    environment:
+      # The engine is remote HTTP only; the URL is a stack Env entry, not env_file (Portainer does
+      # not read env_file). The container sits on a plain Docker bridge and is not Tailscale-aware,
+      # so the engine must be a LAN address (see docs/wiki/ops and the engine-URL note).
+      AIRLIE_WORKFLOW_BASE_URL: ${AIRLIE_WORKFLOW_BASE_URL}
+      AIRLIE_WORKFLOW_API_KEY: ${AIRLIE_WORKFLOW_API_KEY}
+      # The serve API key; serve refuses to start on a routable bind without one it will accept.
+      AIRLIE_SERVE_API_KEY: ${AIRLIE_SERVE_API_KEY}
+      # The config the image ships has no airlie.yaml of its own (the wheel carries none); point at
+      # a mounted config so the catalog, roles and engine resolve. Mount it at /etc/airlie/airlie.yaml.
+      AIRLIE_CONFIG: /etc/airlie/airlie.yaml
+    volumes:
+      # State survives restarts and redeploys: threads, board, auth store, chat. One directory, one
+      # owner (uid 1000, the image's airlie user).
+      - airlie-state:/home/airlie/.local/state/airlie
+      # The config the container reads, and the role prompts it resolves against it. The wheel carries
+      # no config and no prompts (they live in the repo's top-level prompts/, outside src/airlie), so
+      # both are bind-mounted from the stack dir: config at /etc/airlie/airlie.yaml, prompts at
+      # /etc/airlie/prompts (the config's role prompt paths resolve against its own directory).
+      - ./airlie.yaml:/etc/airlie/airlie.yaml:ro
+      - ./prompts:/etc/airlie/prompts:ro
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=5).status==200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  airlie-state:

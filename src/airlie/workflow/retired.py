@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 NodeType = str  # the old node-type tag: replaced by a node's `kind`
-TeamRole = str
+TeamRole = str  # skylos: ignore[SKY-U003]
 Format = Any
 MEETINGS: tuple[str, ...] = ()
 DEPRECATED_NODE_TYPES: tuple[str, ...] = ()
