@@ -46,6 +46,7 @@ def load_all_providers() -> None:
     # Each module calls register() at import time.
     from airlie.engine.providers import (  # noqa: F401
         alibaba,
+        cohere,
         gemini,
         openrouter,
         venice,
@@ -53,5 +54,4 @@ def load_all_providers() -> None:
         zai,
     )
     # Phase 2 in progress. Remaining:
-    # from airlie.engine.providers import cohere  # noqa: F401
     # from airlie.engine.providers import mistral  # noqa: F401
