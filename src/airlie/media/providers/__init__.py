@@ -55,13 +55,16 @@ def load_all_providers() -> None:
         deepgram_speech,
         deepgram_transcription,
         elevenlabs_speech,
+        google_embeddings,
         google_image,
         google_speech,
         google_transcription,
+        google_vertex_embeddings,
         google_video,
         meta_image,
         minimax_image,
         minimax_video,
+        openai_embeddings,
         openai_image,
         openai_speech,
         openai_transcription,
@@ -71,4 +74,4 @@ def load_all_providers() -> None:
         xai_speech,
         xai_video,
     )
-    # Phase 5 complete. Phase 6 will add embeddings (PR 17).
+    # Phase 6 complete. Phase 7-8 will add decisions, cloud providers, and integration.
