@@ -1,0 +1,224 @@
+# Provider catalog for airlie's multi-provider support.
+# This file documents the known providers, their capabilities, and how to configure them.
+#
+# To use a provider, add an engine entry in airlie.yaml with the provider field:
+#
+# engines:
+#   my-alibaba-engine:
+#     kind: http
+#     format: openai
+#     provider: alibaba
+#     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+#     api_key: ${ALIBABA_API_KEY}
+#     models: [qwen-max, qwen-plus]
+
+providers:
+  # ===== Chat Providers =====
+
+  alibaba:
+    name: Alibaba (Qwen/DashScope)
+    format: openai
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    auth: api_key
+    capabilities:
+      - chat
+      - thinking
+      - tools
+    notes: OpenAI-compatible with provider-specific extensions (enable_thinking, thinking_budget)
+
+  zai:
+    name: Zai (GLM)
+    format: openai
+    base_url: https://open.bigmodel.cn/api/paas/v4
+    auth: api_key
+    capabilities:
+      - chat
+      - thinking
+      - tools
+    notes: OpenAI-compatible with tool_stream and do_sample extensions
+
+  venice:
+    name: Venice AI
+    format: openai
+    base_url: https://api.venice.ai/api/v1
+    auth: api_key
+    capabilities:
+      - chat
+      - thinking
+      - tools
+    notes: OpenAI-compatible with Venice-specific extensions
+
+  openrouter:
+    name: OpenRouter
+    format: openai
+    base_url: https://openrouter.ai/api/v1
+    auth: api_key
+    capabilities:
+      - chat
+      - reasoning_replay
+      - tools
+    notes: Routes to multiple providers; supports reasoning.* detail replay and cost reporting
+
+  xai:
+    name: xAI (Grok)
+    format: openai
+    base_url: https://api.x.ai/v1
+    auth: api_key
+    capabilities:
+      - chat
+      - thinking
+      - tools
+    notes: OpenAI-compatible with return_reasoning and search_parameters
+
+  gemini:
+    name: Google Gemini
+    format: gemini
+    base_url: https://generativelanguage.googleapis.com
+    auth: api_key
+    capabilities:
+      - chat
+      - thinking
+      - tools
+    notes: Different wire format (contents/parts); requires full translation
+
+  cohere:
+    name: Cohere
+    format: cohere
+    base_url: https://api.cohere.com
+    auth: api_key
+    capabilities:
+      - chat
+      - thinking
+      - tools
+    notes: Different wire format (message-start/content-start events); requires full translation
+
+  mistral:
+    name: Mistral AI
+    format: openai
+    base_url: https://api.mistral.ai/v1
+    auth: api_key
+    capabilities:
+      - chat
+      - tools
+    notes: OpenAI-compatible; safe_prompt and response_format extensions
+
+  # ===== Decision Providers =====
+
+  cloudflare:
+    name: Cloudflare Workers AI
+    format: openai
+    base_url: https://api.cloudflare.com/client/v4
+    auth: api_key
+    capabilities:
+      - decisions
+    notes: Workers AI with account-specific endpoints
+
+  bedrock:
+    name: AWS Bedrock
+    format: bedrock
+    base_url: https://bedrock-runtime.{region}.amazonaws.com
+    auth: aws_credentials
+    capabilities:
+      - chat
+      - tools
+    notes: Converse API; supports Anthropic, AI21, Cohere, Meta, Mistral, Stability, Amazon models
+
+  # ===== Media Providers =====
+  # See src/airlie/media/providers/ for media generation adapters
+
+  # Image generation
+  - alibaba_image
+  - minimax_image
+  - xai_image
+  - openai_image
+  - google_image
+  - meta_image
+  - cloudflare_image
+
+  # Video generation
+  - minimax_video
+  - seedance_video
+  - xai_video
+  - openrouter_video
+  - google_video
+
+  # Speech generation
+  - elevenlabs_speech
+  - deepgram_speech
+  - cartesia_speech
+  - openai_speech
+  - google_speech
+  - xai_speech
+
+  # Transcription
+  - deepgram_transcription
+  - assemblyai_transcription
+  - openai_transcription
+  - google_transcription
+
+  # Embeddings
+  - openai_embeddings
+  - google_embeddings
+  - google_vertex_embeddings
+
+# ===== Configuration Examples =====
+
+examples:
+  # Alibaba Qwen
+  alibaba_qwen:
+    engine:
+      kind: http
+      format: openai
+      provider: alibaba
+      base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api_key: ${ALIBABA_API_KEY}
+      models: [qwen-max, qwen-plus, qwen-turbo]
+
+  # Google Gemini
+  google_gemini:
+    engine:
+      kind: http
+      format: gemini
+      provider: gemini
+      base_url: https://generativelanguage.googleapis.com
+      api_key: ${GOOGLE_API_KEY}
+      models: [gemini-1.5-pro, gemini-1.5-flash]
+
+  # AWS Bedrock (Claude)
+  bedrock_claude:
+    engine:
+      kind: http
+      format: bedrock
+      provider: bedrock
+      base_url: https://bedrock-runtime.us-east-1.amazonaws.com
+      aws_access_key_id: ${AWS_ACCESS_KEY_ID}
+      aws_secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+      models: [anthropic.claude-3-5-sonnet-20241022-v2:0]
+
+  # OpenRouter (multi-provider)
+  openrouter_multi:
+    engine:
+      kind: http
+      format: openai
+      provider: openrouter
+      base_url: https://openrouter.ai/api/v1
+      api_key: ${OPENROUTER_API_KEY}
+      models: [anthropic/claude-3.5-sonnet, openai/gpt-4-turbo, meta-llama/llama-3.1-405b]
+
+# ===== Authentication =====
+
+auth_patterns:
+  api_key:
+    description: Simple API key in Authorization header
+    env_var: PROVIDER_API_KEY
+    example: Authorization: Bearer ${PROVIDER_API_KEY}
+
+  aws_credentials:
+    description: AWS signature v4 signing
+    env_vars: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION]
+    notes: Use boto3 or manual SigV4 signing
+
+  oauth:
+    description: OAuth 2.0 token (for Google Vertex, future providers)
+    env_vars: [GOOGLE_APPLICATION_CREDENTIALS]
+    notes: Service account JSON or ADC (Application Default Credentials)
