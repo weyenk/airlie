@@ -49,26 +49,26 @@ def load_all_providers() -> None:
     # Each module calls register() at import time.
     from airlie.media.providers import (  # noqa: F401
         alibaba_image,
+        assemblyai_transcription,
         cartesia_speech,
         cloudflare_image,
         deepgram_speech,
+        deepgram_transcription,
         elevenlabs_speech,
         google_image,
+        google_transcription,
         google_video,
         meta_image,
         minimax_image,
         minimax_video,
         openai_image,
+        openai_transcription,
         openrouter_video,
         seedance_video,
         xai_image,
         xai_video,
     )
-    # Phase 5 in progress. Remaining:
-    # from airlie.media.providers import deepgram_transcription  # noqa: F401
-    # from airlie.media.providers import assemblyai_transcription  # noqa: F401
-    # from airlie.media.providers import openai_transcription  # noqa: F401
-    # from airlie.media.providers import google_transcription  # noqa: F401
+    # Phase 5 in progress. Remaining speech providers:
     # from airlie.media.providers import openai_speech  # noqa: F401
     # from airlie.media.providers import google_speech  # noqa: F401
     # from airlie.media.providers import xai_speech  # noqa: F401
