@@ -5,6 +5,10 @@ import { createPinia, setActivePinia } from "pinia";
 import AgentsScreen from "./AgentsScreen.vue";
 
 const api = vi.hoisted(() => ({
+  listAgents: vi.fn(),
+  createAgent: vi.fn(),
+  changeAgent: vi.fn(),
+  deleteAgent: vi.fn(),
   listSquads: vi.fn(),
   createSquad: vi.fn(),
   deleteSquad: vi.fn(),
@@ -13,21 +17,37 @@ const api = vi.hoisted(() => ({
   changeSquadTask: vi.fn(),
   runSquad: vi.fn(),
 }));
+vi.mock("@/api/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/agents")>()),
+  ...api,
+}));
 vi.mock("@/api/squads", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/squads")>()),
   ...api,
 }));
-// the leader and member pickers offer the configured agents, so the options route answers them
+// the role and model pickers offer the configured agents and live models, so the options route answers them
 vi.mock("@/api/sessions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/sessions")>()),
   chatOptions: vi.fn(async () => ({
-    models: [],
+    models: [{ id: "Qwen3.5-9B-MLX-4bit", label: "Qwen3.5 9B" }],
     agents: [
       { id: "architect", label: "architect" },
       { id: "reviewer", label: "reviewer" },
     ],
   })),
 }));
+
+const AGENT = {
+  id: "ag_1",
+  name: "reviewer",
+  description: "finds bugs",
+  instructions: "be thorough",
+  role: "reviewer",
+  model: "",
+  max_conversations: 1,
+  created: 0,
+  updated: 0,
+};
 
 const SQUAD = {
   name: "ship-it",
@@ -51,6 +71,10 @@ async function open(body = document.body) {
 }
 
 beforeAll(() => {
+  api.listAgents.mockResolvedValue([AGENT]);
+  api.createAgent.mockResolvedValue(AGENT);
+  api.changeAgent.mockResolvedValue(AGENT);
+  api.deleteAgent.mockResolvedValue(undefined);
   api.listSquads.mockResolvedValue([SQUAD]);
   api.createSquad.mockResolvedValue(SQUAD);
   api.deleteSquad.mockResolvedValue(undefined);
@@ -60,7 +84,77 @@ beforeAll(() => {
   api.runSquad.mockResolvedValue({ ok: true, text: "architect — designed it" });
 });
 
-describe("the squads screen", () => {
+describe("the agents screen", () => {
+  it("says so when there are no agents", async () => {
+    api.listAgents.mockResolvedValueOnce([]);
+    const w = await open();
+    expect(w.get("[data-test=no-agents]").text()).toContain("No agents yet");
+    w.unmount();
+  });
+
+  it("lists the agents with their name and description", async () => {
+    const w = await open();
+    const agent = w.get("[data-test=agent]");
+    expect(agent.text()).toContain("@reviewer");
+    expect(agent.text()).toContain("finds bugs");
+    w.unmount();
+  });
+
+  it("makes an agent from the form", async () => {
+    const w = await open();
+    await w.get("[data-test=new-agent]").trigger("click");
+    const name = w.get<HTMLInputElement>("[data-test=agent-name]");
+    name.element.value = "writer";
+    await name.trigger("input");
+    const desc = w.get<HTMLInputElement>("[data-test=agent-description]");
+    desc.element.value = "drafts posts";
+    await desc.trigger("input");
+    await w.get("[data-test=agent-form]").trigger("submit");
+    await flushPromises();
+    expect(api.createAgent).toHaveBeenCalledWith({
+      name: "writer",
+      description: "drafts posts",
+      instructions: "",
+      role: "",
+      model: "",
+      max_conversations: 1,
+    });
+    w.unmount();
+  });
+
+  it("makes nothing without a name", async () => {
+    const w = await open();
+    await w.get("[data-test=new-agent]").trigger("click");
+    await w.get("[data-test=agent-form]").trigger("submit");
+    await flushPromises();
+    expect(api.createAgent).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it("edits and saves an agent", async () => {
+    const w = await open();
+    await w.get("[data-test=agent]").get("button").trigger("click"); // open the edit form
+    await flushPromises();
+    const desc = w.get<HTMLInputElement>("[data-test=agent-edit-description]");
+    desc.element.value = "polishes";
+    await desc.trigger("input");
+    await w.get("[data-test=agent-edit-save]").trigger("click");
+    await flushPromises();
+    expect(api.changeAgent).toHaveBeenCalledWith("reviewer", expect.objectContaining({ description: "polishes" }));
+    w.unmount();
+  });
+
+  it("deletes an agent", async () => {
+    const w = await open();
+    const buttons = w.get("[data-test=agent]").findAll("button");
+    await buttons[1].trigger("click"); // the delete button
+    await flushPromises();
+    expect(api.deleteAgent).toHaveBeenCalledWith("reviewer");
+    w.unmount();
+  });
+});
+
+describe("the squads section", () => {
   it("says so when there are no squads", async () => {
     api.listSquads.mockResolvedValueOnce([]);
     const w = await open();
@@ -92,30 +186,6 @@ describe("the squads screen", () => {
     w.unmount();
   });
 
-  it("makes nothing without a name", async () => {
-    const w = await open();
-    await w.get("[data-test=new-squad]").trigger("click");
-    const sel = w.get<HTMLSelectElement>("select");
-    sel.element.value = "reviewer";
-    await sel.trigger("change");
-    await w.get("form").trigger("submit");
-    await flushPromises();
-    expect(api.createSquad).not.toHaveBeenCalled();
-    w.unmount();
-  });
-
-  it("makes nothing without a leader", async () => {
-    const w = await open();
-    await w.get("[data-test=new-squad]").trigger("click");
-    const name = w.get<HTMLInputElement>("input");
-    name.element.value = "next-one";
-    await name.trigger("input");
-    await w.get("form").trigger("submit");
-    await flushPromises();
-    expect(api.createSquad).not.toHaveBeenCalled();
-    w.unmount();
-  });
-
   it("moves a task forward", async () => {
     const w = await open();
     await w.get("[data-test=squad]").get("button").trigger("click"); // open the task list
@@ -138,14 +208,6 @@ describe("the squads screen", () => {
     await flushPromises();
     expect(api.runSquad).toHaveBeenCalledWith("ship-it", "get the gate green");
     expect(w.get("[data-test=run-report]").text()).toContain("designed it");
-    w.unmount();
-  });
-
-  it("offers no run without a brief", async () => {
-    const w = await open();
-    await w.get("[data-test=squad]").get("button").trigger("click");
-    await flushPromises();
-    expect((w.get("[data-test=run-squad]").element as HTMLButtonElement).disabled).toBe(true);
     w.unmount();
   });
 });

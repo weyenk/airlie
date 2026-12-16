@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from airlie.agents.store import AgentStore
 from airlie.auth.principal import Principal
 from airlie.boxes.protocol import BoxUnavailable
 from airlie.chat.confirm import Answered, Approval, Confirmations, answered_note, before_tool, guard
@@ -362,6 +363,7 @@ def chat_router(
     live_ids: Callable[[], Awaitable[list[str]]] | None = None,
     chat_slot: ChatSlot | None = None,
     engine_probe: Callable[[str], Awaitable[None]] | None = None,
+    agents: AgentStore | None = None,
 ) -> APIRouter:
     """`publish` is the live feed's: each change to a thread (made, a turn's end, an answer, deleted) sends
     the `chat` hint with no key (the feed reaches every signed-in client: it names no one's chat; each
@@ -603,7 +605,10 @@ def chat_router(
                 stored = StoredMessage(mid, "user", parts, clock.wall())
         last = thread.messages[-1] if thread.messages else None
         resumes = last.id if body.resumes and last is not None and last.role == "assistant" else None
-        addressed = [m.name for m in cfg.mentions(_text_of(parts))]
+        # The person's own stored agents join the configured roles as addressable names, so @name reaches
+        # either; the menu offers both and the prompt's roster names both.
+        stored_names = agents.names(thread.owner) if agents is not None else []
+        addressed = [m.name for m in cfg.mentions(_text_of(parts), stored_names)]
         ctx = TurnContext(
             thread.id,
             thread.owner,
@@ -612,6 +617,7 @@ def chat_router(
             attachments=sum(p.get("type") == "airlie_upload" for p in parts),
             skill=body.skill,
             addressed=tuple(addressed),
+            stored=tuple(stored_names),
         )
         try:
             await hooks.run("session_start", ctx)
@@ -643,6 +649,16 @@ def chat_router(
                 role="chat",
             )
         try:
+            # The person's stored agents join the task tool's roster: each is addressable by @name and the
+            # chat model may route a question to it. Only the ones this message addressed are offered, so an
+            # ordinary turn's tool list is unchanged.
+            from airlie.chat.task_tool import AgentDef
+
+            agent_defs = [
+                AgentDef(a.name, a.description, a.instructions, a.role, a.model)
+                for a in (agents.all(thread.owner) if agents is not None else [])
+                if a.name in addressed
+            ]
             registry = registry_for(
                 thread.kind,
                 cfg,
@@ -652,8 +668,11 @@ def chat_router(
                 web=web,
                 skills_extra=chat_skills,
                 repo=chat,
-                task_engine_for=lambda role: engine,  # the turn's engine, routed by role, holds each call
+                task_engine_for=lambda role, model=None: (  # the turn's engine, or one on the agent's model
+                    engine if model is None else _http_engine(cfg, engine_name, model, transport=transport)
+                ),
                 addressed=addressed,
+                agents=agent_defs,
             )
         except KindUnavailable as e:
             return error(str(e), 400)
@@ -862,15 +881,18 @@ def chat_router(
 
     @router.get("/v1/airlie/chat/options")
     async def chat_options(request: Request) -> Any:
-        """What a chat can be set to: the models allowed now, and the agents a person may address."""
-        if principal_of(request) is None:
+        """What a chat can be set to: the models allowed now, and the agents a person may address — the
+        configured roles plus their own stored agents."""
+        principal = principal_of(request)
+        if principal is None:
             return error("not signed in", 401)
+        stored = agents.names(str(principal.user_id)) if agents is not None else []
         return {
             "models": [
                 {"id": m, "label": (cfg.models[m].label if m in cfg.models else None) or m}
                 for m in await allowed_models()
             ],
-            "agents": [{"id": r, "label": r} for r in cfg.chat.agents],
+            "agents": [{"id": r, "label": r} for r in (*cfg.chat.agents, *stored)],
         }
 
     @router.get("/v1/airlie/chat/threads/{thread_id}/status")

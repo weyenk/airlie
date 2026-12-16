@@ -6,6 +6,7 @@ checked in `AirlieConfig.validate_references`; defaults mirror the wiki build sp
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from ipaddress import ip_network
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -1546,14 +1547,15 @@ class AirlieConfig(Strict):
     def engine_for_role(self, role: str) -> str:
         return self.engine_for_model(self.roles[role].model)
 
-    def mentions(self, text: str) -> list[Mention]:
-        """The agents `text` addresses with `@name`: one accessor, so a caller reads one thing off config."""
+    def mentions(self, text: str, stored: Sequence[str] = ()) -> list[Mention]:
+        """The agents `text` addresses with `@name`: one accessor, so a caller reads one thing off config.
+        `stored` are the person's own agent names, which join the configured roles as addressable."""
         from airlie.chat.mentions import mentions as parse
 
-        return parse(self, text)
+        return parse(self, text, stored)
 
-    def agent_suggestions(self, pattern: str) -> list[str]:
+    def agent_suggestions(self, pattern: str, stored: Sequence[str] = ()) -> list[str]:
         """The agents to offer for what has been typed after an `@`."""
         from airlie.chat.mentions import suggestions
 
-        return suggestions(self, pattern)
+        return suggestions(self, pattern, stored)

@@ -58,6 +58,7 @@ class TurnContext:
     attachments: int = 0
     skill: str | None = None
     addressed: tuple[str, ...] = ()  # the agents the message @named: the roster the chat model may route to
+    stored: tuple[str, ...] = ()  # the person's own stored agent names, which @name may also address
 
 
 @dataclass(frozen=True)
@@ -151,10 +152,12 @@ def slash_section(chat_skills: Mapping[str, Skill], skill: str | None) -> str:
     return f"{out.rstrip()}\n\n## Skill: /{found.name}\n\n{found.text.strip()}\n".lstrip()
 
 
-def agent_section(cfg: AirlieConfig, addressed: Sequence[str]) -> str:
-    """The agents a person may address with `@name`, and how to reach one: the roster the chat model routes a
-    question through. Empty when nothing is addressed, so an ordinary turn's prompt is unchanged."""
-    named = [a for a in addressed if a in cfg.chat.agents]
+def agent_section(cfg: AirlieConfig, addressed: Sequence[str], stored: Sequence[str] = ()) -> str:
+    """The agents a person may address with `@name` — configured roles and their own stored agents — and how
+    to reach one: the roster the chat model routes a question through. Empty when nothing is addressed, so an
+    ordinary turn's prompt is unchanged."""
+    known = {*cfg.chat.agents, *stored}
+    named = [a for a in addressed if a in known]
     if not named:
         return ""
     return (
@@ -172,6 +175,7 @@ def build_system_prompt(
     chat_skills: Mapping[str, Skill],
     *,
     addressed: Sequence[str] = (),
+    stored: Sequence[str] = (),
     subagent: bool = False,
     skill: str | None = None,
 ) -> str:
@@ -186,7 +190,7 @@ def build_system_prompt(
     if kind == "plain":
         parts.append(PLAIN_NOTE)
     parts.append(prompt_text(cfg.roles["chat"].prompt).rstrip())
-    if agents := agent_section(cfg, addressed):
+    if agents := agent_section(cfg, addressed, stored):
         parts.append(agents)
     known = skill if skill in chat_skills else None
     slash = slash_section(chat_skills, known)
@@ -208,7 +212,13 @@ def default_hooks(
     async def session_start(ctx: TurnContext) -> None:
         try:
             ctx.system_prompt = build_system_prompt(
-                cfg, ctx.kind, library, chat_skills, addressed=ctx.addressed, skill=ctx.skill
+                cfg,
+                ctx.kind,
+                library,
+                chat_skills,
+                addressed=ctx.addressed,
+                stored=ctx.stored,
+                skill=ctx.skill,
             )
         except Exception as e:
             ctx.prompt_error = f"{type(e).__name__}: {e}"

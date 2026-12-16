@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from airlie import __version__
+from airlie.agents.store import AgentStore
 from airlie.auth.api import PUBLIC_PATHS, auth_router, set_session_cookie
 from airlie.auth.oidc_wiring import build_oidc_flow
 from airlie.auth.principal import SESSION_COOKIE, NotInvited, Principal, Resolver
@@ -655,6 +656,7 @@ def create_app(
     auth_store: AuthStore | None = None,
     update_store: UpdateStore | None = None,
     squads: SquadStore | None = None,
+    agents: AgentStore | None = None,
     now: Callable[[], float] = time.time,
     next_dir: Path | None = None,
     manager: Manager | None = None,
@@ -710,6 +712,11 @@ def create_app(
     restart_story = story_restart or _story_restart_factory()
     adopt_story = story_adopt or _story_adopt_factory()
     board = BoardStore(cfg.observability.state_dir.expanduser() / "board.sqlite", prefix=cfg.board.prefix)
+    # The per-person stores: built here so a serve that was never handed one still answers its routes. A test
+    # may stand its own in by passing squads or agents.
+    state = cfg.observability.state_dir.expanduser()
+    squads = squads or SquadStore(state / "squads.sqlite")
+    agents = agents or AgentStore(state / "agents.sqlite")
     dispatcher = build_dispatcher(
         cfg,
         board,
@@ -1197,6 +1204,7 @@ def create_app(
             live_ids=model_live_ids or _live_model_ids(cfg, client),
             chat_slot=dispatcher.request_chat_slot,
             engine_probe=chat_prober,
+            agents=agents,
         )
     )
     app.include_router(
@@ -1219,6 +1227,9 @@ def create_app(
             return _http_engine(cfg, cfg.engine_for_role(role), transport=transport)
 
         app.include_router(squads_router(cfg, squads, squad_engine))
+    from airlie.agents.api import agents_router
+
+    app.include_router(agents_router(cfg, agents))
     app.include_router(
         sources_router(
             repo_access,

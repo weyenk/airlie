@@ -16,6 +16,7 @@ from airlie.tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
     from airlie.chat.repo_tools import RepoChat
+    from airlie.chat.task_tool import AgentDef
 
 ChatKind = Literal["plain", "repository"]
 PLAIN_TOOLS: frozenset[str] = CHAT_TOOLS - PLAIN_CHAT_FORBIDDEN
@@ -51,8 +52,9 @@ def registry_for(
     web: Mapping[str, Tool],
     skills_extra: Mapping[str, Skill] | None = None,
     repo: RepoChat | None = None,
-    task_engine_for: Callable[[str], Engine] | None = None,
+    task_engine_for: Callable[..., Engine] | None = None,
     addressed: Sequence[str] = (),
+    agents: Sequence[AgentDef] = (),
 ) -> ToolRegistry:
     """The tools of `kind`. A repository chat needs its opened session (`repo`): its file, shell and git tools
     run in that session's VM, and `ctx` is that VM's context. `addressed` are the agents the message @named:
@@ -67,18 +69,20 @@ def registry_for(
         if task_engine_for is not None and "task" in names:
             from airlie.chat.task_tool import Task
 
-            candidate = Task(cfg, task_engine_for, library=library, chat_skills=skills_extra)
+            candidate = Task(cfg, task_engine_for, library=library, chat_skills=skills_extra, agents=agents)
             task = candidate if candidate.usable else None  # no role to run it on: no tool
         registry = build_repo_tools(repo, ctx, names, task=task)
     else:
         names = cfg.chat.kinds.plain.tools
         registry = ToolRegistry([], ctx)
-        if task_engine_for is not None and addressed:
+        if task_engine_for is not None and (addressed or agents):
             # a message that @names agents gives the chat a way to reach them: each answers on its own
             # prompt and model. A plain chat's agent has no VM, so it only answers.
             from airlie.chat.task_tool import Task
 
-            candidate = Task(cfg, task_engine_for, library=library, chat_skills=skills_extra, kind="plain")
+            candidate = Task(
+                cfg, task_engine_for, library=library, chat_skills=skills_extra, kind="plain", agents=agents
+            )
             if candidate.usable:
                 registry.add(candidate)
     tools: list[Tool] = []
