@@ -46,9 +46,10 @@ def load_all_providers() -> None:
     # Each module calls register() at import time.
     from airlie.engine.providers import (  # noqa: F401
         alibaba,
+        openrouter,
         venice,
         zai,
     )
     # As more providers are implemented, add their imports here:
-    # from airlie.engine.providers import openrouter  # noqa: F401
+    # from airlie.engine.providers import xai  # noqa: F401
     # etc.
