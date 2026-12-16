@@ -56,19 +56,19 @@ def load_all_providers() -> None:
         deepgram_transcription,
         elevenlabs_speech,
         google_image,
+        google_speech,
         google_transcription,
         google_video,
         meta_image,
         minimax_image,
         minimax_video,
         openai_image,
+        openai_speech,
         openai_transcription,
         openrouter_video,
         seedance_video,
         xai_image,
+        xai_speech,
         xai_video,
     )
-    # Phase 5 in progress. Remaining speech providers:
-    # from airlie.media.providers import openai_speech  # noqa: F401
-    # from airlie.media.providers import google_speech  # noqa: F401
-    # from airlie.media.providers import xai_speech  # noqa: F401
+    # Phase 5 complete. Phase 6 will add embeddings (PR 17).
