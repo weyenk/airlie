@@ -53,7 +53,12 @@ def load_all_providers() -> None:
         google_image,
         meta_image,
         minimax_image,
+        minimax_video,
         openai_image,
+        seedance_video,
         xai_image,
     )
-    # Phase 3 complete. Phase 4-6 will add video, speech, transcription, and embedding providers.
+    # Phase 4 in progress. Remaining video providers:
+    # from airlie.media.providers import xai_video  # noqa: F401
+    # from airlie.media.providers import openrouter_video  # noqa: F401
+    # from airlie.media.providers import google_video  # noqa: F401
