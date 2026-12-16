@@ -11,6 +11,11 @@ OUTPUT_MAX = 4 * 1024 * 1024
 """The most bytes of one command's stdout or stderr kept: a `yes` or a read of /dev/zero cannot fill the
 host's memory. The rest is read and dropped, so the command is not blocked; its timeout ends it."""
 
+SAFE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG")
+"""The host variables a backend subprocess gets and nothing else of the host's environment: what it needs
+to find itself, and none of serve's own (keys, tokens). `tart_env` adds tart's home and its registry
+credentials; the backends apply this to what they forward."""
+
 
 class ExecResult(NamedTuple):
     rc: int | None

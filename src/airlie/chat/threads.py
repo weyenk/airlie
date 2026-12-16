@@ -78,6 +78,8 @@ class ThreadSummary:
     repo: str | None
     base_ref: str | None
     model: str = ""
+    backend: str | None = None
+    """The execution backend: "tart" (VM) or "local" (host). None: the server default."""
 
 
 def _title_of(message: StoredMessage) -> str:
@@ -364,7 +366,7 @@ class ThreadStore:
     def list(self, owner: str, kind: ChatKind | None = None) -> list[ThreadSummary]:
         where, args = ("owner = ?", (owner,)) if kind is None else ("owner = ? and kind = ?", (owner, kind))
         rows = self.conn.execute(
-            f"select id, title, kind, updated, created, repo, base_ref, model "
+            f"select id, title, kind, updated, created, repo, base_ref, model, backend "
             f"from threads where {where} "
             "order by updated desc, rowid desc",
             args,
@@ -379,6 +381,7 @@ class ThreadStore:
                 r[5],
                 r[6],
                 r[7] or self._default_model,
+                r[8],
             )
             for r in rows
         ]

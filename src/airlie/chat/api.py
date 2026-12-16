@@ -821,7 +821,9 @@ def chat_router(
             prewarms[t.id] = task
             task.add_done_callback(background.discard)
             task.add_done_callback(partial(forget_prewarm, t.id))
-        made = ThreadSummary(t.id, t.title, t.kind, t.updated, t.created, t.repo, t.base_ref, t.model)
+        made = ThreadSummary(
+            t.id, t.title, t.kind, t.updated, t.created, t.repo, t.base_ref, t.model, t.backend
+        )
         return JSONResponse(summary_json(made, False), status_code=201)
 
     def shown_message(thread_id: str, message: StoredMessage) -> dict[str, Any]:
