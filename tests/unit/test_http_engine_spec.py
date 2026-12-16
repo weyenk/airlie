@@ -115,3 +115,31 @@ def test_tagged_think_parser_answer_after_think_only():
     r2, a2 = p.feed("</think>answer")
     assert r2 == ""
     assert a2 == "answer"
+
+
+# ---- Provider adapter tests ---------------------------------------------------------------------------
+
+
+def test_engine_provider_field_defaults_to_none():
+    e = EngineSpec(kind="http", base_url="http://127.0.0.1:8080/v1", models=["smart"])
+    assert e.provider is None
+
+
+def test_engine_provider_field_accepts_known_providers():
+    e = EngineSpec(
+        kind="http",
+        base_url="http://127.0.0.1:8080/v1",
+        models=["smart"],
+        provider="alibaba",
+    )
+    assert e.provider == "alibaba"
+
+
+def test_engine_provider_field_rejects_unknown_provider():
+    with pytest.raises(ValidationError, match="unknown provider"):
+        EngineSpec(
+            kind="http",
+            base_url="http://127.0.0.1:8080/v1",
+            models=["smart"],
+            provider="nonexistent-provider",
+        )

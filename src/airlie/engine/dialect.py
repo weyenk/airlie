@@ -8,6 +8,8 @@ from collections.abc import Mapping
 from typing import Any, Literal, cast
 
 Dialect = Literal["openai", "anthropic"]
+"""The two wire formats airlie speaks natively. Provider extensions (Alibaba, Zai, etc.) layer on top
+of these via the ``provider`` field in EngineSpec — they don't add new dialects."""
 
 
 def dialect_for(format: str) -> Dialect:  # noqa: A002  (the engine field's own name)
