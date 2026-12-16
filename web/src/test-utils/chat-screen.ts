@@ -27,9 +27,9 @@ export const OPTIONS: ChatOptions = {
     { id: "gemma4", label: "Gemma 4" },
     { id: "Qwen3.8-27B-oQ4e-mtp", label: "Qwen 3.8 27B" },
   ],
-  personas: [
-    { id: "chat", label: "chat" },
+  agents: [
     { id: "architect", label: "architect" },
+    { id: "reviewer", label: "reviewer" },
   ],
 };
 const SKILLS = [
@@ -96,7 +96,7 @@ export function screenServer(init: Partial<ScreenServer> = {}): ScreenServer {
         if (method === "PATCH") {
           if (server.patch) return server.patch(raw);
           server.status = { ...server.status, ...raw };
-          return Response.json({ ...row, model: server.status.model, persona: server.status.persona });
+          return Response.json({ ...row, model: server.status.model });
         }
         if (method === "DELETE") {
           server.threads = server.threads.filter((t) => t.id !== row.id);

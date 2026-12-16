@@ -64,8 +64,7 @@ class Thread:
     """The commit `base_ref` named when the session opened: the base of the session branch."""
     model: str = ""
     """The upstream model id the thread's turns run on."""
-    persona: str = "chat"
-    """The role whose prompt and sampling the thread's turns use."""
+    """The upstream model id the thread's turns run on."""
 
 
 @dataclass(frozen=True)
@@ -78,7 +77,6 @@ class ThreadSummary:
     repo: str | None
     base_ref: str | None
     model: str = ""
-    persona: str = "chat"
 
 
 def _title_of(message: StoredMessage) -> str:
@@ -134,7 +132,6 @@ class ThreadStore:
             "base_ref",
             "base_sha",
             "model",
-            "persona",
         ):  # a store made before repository chats
             if column not in have:
                 self.conn.execute(f"alter table threads add column {column} text")
@@ -146,7 +143,7 @@ class ThreadStore:
     def _load(self, thread_id: str, owner: str, kind: ChatKind | None = None) -> Thread:
         row = self.conn.execute(
             "select id, owner, kind, title, todos, created, updated, repo, base_ref, base_sha, "
-            "model, persona from threads where id = ?",
+            "model from threads where id = ?",
             (thread_id,),
         ).fetchone()
         if row is None or row[1] != owner or (kind is not None and row[2] != kind):
@@ -181,7 +178,6 @@ class ThreadStore:
             row[8],
             row[9],
             row[10] or self._default_model,
-            row[11] or "chat",
         )
 
     def exists(self, thread_id: str) -> bool:
@@ -196,16 +192,15 @@ class ThreadStore:
         repo: str | None = None,
         base_ref: str | None = None,
         model: str | None = None,
-        persona: str | None = None,
     ) -> Thread:
-        """The thread, created on its first open; `repo` and `base_ref` (a repository chat's) and the
-        `model` and `persona` it starts with are kept from that first open and ignored after it."""
+        """The thread, created on its first open; `repo` and `base_ref` (a repository chat's) and the `model`
+        it starts with are kept from that first open and ignored after it."""
         if not self.exists(thread_id):
             t = self._now()
             self.conn.execute(
                 "insert into threads (id, owner, kind, title, todos, created, updated, repo, base_ref, "
-                "model, persona) values (?, ?, ?, '', '[]', ?, ?, ?, ?, ?, ?)",
-                (thread_id, owner, kind, t, t, repo, base_ref, model, persona),
+                "model) values (?, ?, ?, '', '[]', ?, ?, ?, ?, ?)",
+                (thread_id, owner, kind, t, t, repo, base_ref, model),
             )
         return self._load(thread_id, owner, kind)
 
@@ -217,7 +212,6 @@ class ThreadStore:
         repo: str | None = None,
         base_ref: str | None = None,
         model: str | None = None,
-        persona: str | None = None,
     ) -> Thread:
         """A new empty thread with an id the server chose (the chat panel's "New")."""
         return self.open(
@@ -227,15 +221,12 @@ class ThreadStore:
             repo=repo,
             base_ref=base_ref,
             model=model,
-            persona=persona,
         )
 
-    def set_settings(self, thread_id: str, *, model: str | None = None, persona: str | None = None) -> None:
-        """Change the thread's model and/or persona (None leaves one as it is)."""
+    def set_settings(self, thread_id: str, *, model: str | None = None) -> None:
+        """Change the thread's model (None leaves it as it is)."""
         if model is not None:
             self.conn.execute("update threads set model = ? where id = ?", (model, thread_id))
-        if persona is not None:
-            self.conn.execute("update threads set persona = ? where id = ?", (persona, thread_id))
 
     def set_base(self, thread_id: str, base_sha: str) -> None:
         self.conn.execute("update threads set base_sha = ? where id = ?", (base_sha, thread_id))
@@ -367,7 +358,7 @@ class ThreadStore:
     def list(self, owner: str, kind: ChatKind | None = None) -> list[ThreadSummary]:
         where, args = ("owner = ?", (owner,)) if kind is None else ("owner = ? and kind = ?", (owner, kind))
         rows = self.conn.execute(
-            f"select id, title, kind, updated, created, repo, base_ref, model, persona "
+            f"select id, title, kind, updated, created, repo, base_ref, model "
             f"from threads where {where} "
             "order by updated desc, rowid desc",
             args,
@@ -382,7 +373,6 @@ class ThreadStore:
                 r[5],
                 r[6],
                 r[7] or self._default_model,
-                r[8] or "chat",
             )
             for r in rows
         ]

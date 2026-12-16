@@ -92,6 +92,7 @@ from airlie.sources.access import RepoAccess
 from airlie.sources.github import GitHubSource
 from airlie.sources.protocol import RepoSource
 from airlie.sources.vault import TokenVault
+from airlie.squads.store import SquadStore
 from airlie.story.board import BoardError
 from airlie.story.diagnosis import diagnosis_json, latest, read_diagnosis
 from airlie.story.epic import REPOSITORY
@@ -653,6 +654,7 @@ def create_app(
     story_adopt: Callable[..., Any] | None = None,
     auth_store: AuthStore | None = None,
     update_store: UpdateStore | None = None,
+    squads: SquadStore | None = None,
     now: Callable[[], float] = time.time,
     next_dir: Path | None = None,
     manager: Manager | None = None,
@@ -1101,7 +1103,7 @@ def create_app(
     async def attach_for(
         principal: Principal, msgs: list[dict[str, Any]], vision: bool
     ) -> list[dict[str, Any]]:
-        """`vision` is the chat's persona's: whether its model takes pictures."""
+        """`vision` is the chat role's: whether its model takes pictures."""
         return await attach_uploads(msgs, uploads, can_see=lambda u: may_see(principal, u), vision=vision)
 
     chat_threads = ThreadStore(
@@ -1207,6 +1209,16 @@ def create_app(
     app.include_router(
         pins_router(store, lambda topic, key: feed.publish(topic, key), repo_access, known_repos)
     )
+    if squads is not None:
+        from airlie.cli import _http_engine
+        from airlie.engine.protocol import Engine
+        from airlie.squads.api import squads_router
+
+        def squad_engine(role: str) -> Engine:
+            """The engine a squad member runs on: its role's own, as a tool's run is."""
+            return _http_engine(cfg, cfg.engine_for_role(role), transport=transport)
+
+        app.include_router(squads_router(cfg, squads, squad_engine))
     app.include_router(
         sources_router(
             repo_access,

@@ -42,8 +42,8 @@ standard chunks (`start`, `start-step`, `text-*`, `reasoning-*`, `tool-input-*`,
 | `POST /v1/airlie/chat/turn` | one turn; 401 not signed in, 400 a refused body (an unknown kind, no user message) or too many attachments, 404 a thread that is not yours, 409 the thread already has a turn running, 503 no `chat` role or engine; a `before_turn` guardrail may refuse with its own status |
 | `GET /v1/airlie/chat/threads[?kind=]` | your threads, newest first |
 | `GET /v1/airlie/chat/threads/{id}` | one thread with its messages and todos; 404 |
-| `PATCH /v1/airlie/chat/threads/{id}` | sets the thread's `model` and/or `persona`; 400 an unknown persona or a model that is not allowed in airlie; 404 |
-| `GET /v1/airlie/chat/options` | the models you can pick (`{id, label}`: live upstream ids that are allowed in airlie) and the personas (`{id, label}`: every role) |
+| `PATCH /v1/airlie/chat/threads/{id}` | sets the thread's `model`; 400 a model that is not allowed in airlie; 404 |
+| `GET /v1/airlie/chat/options` | the models you can pick (`{id, label}`: live upstream ids that are allowed in airlie) and the agents (`{id, label}`: the roles in `chat.agents`) |
 | `DELETE /v1/airlie/chat/threads/{id}` | 204; 409 while a turn is running; 404 |
 | `POST /v1/airlie/chat/threads/{id}/stop` | cancels the running turn and saves the partial reply as `interrupted`; 204 (also when nothing is running); 404 |
 
@@ -51,12 +51,14 @@ A client that disconnects does not stop the turn: it finishes, is saved to the t
 Stop is the explicit call above. Threads live on the server (sqlite, per signed-in person), so a reload or another
 device reads the same conversation.
 
-**Model and persona.** The Composer has a model dropdown and a persona dropdown, both saved on the thread. A
-persona is a role (default `chat`): it supplies the system prompt, sampling, thinking and vision settings, and
-its default model. A model is a real upstream model id, so a switch only changes which allowed model answers; the
-tools still come from the chat kind, never the persona. Prompt order is platform, kind, persona, then the loaded
-skill, so a persona switch keeps the platform and kind prefix cache warm (a model switch starts a new cache). The
-turn body may also carry `model` / `persona` to apply before that turn.
+**Model and agents.** The Composer has a model dropdown, saved on the thread, and you address an agent by typing
+`@name`. An agent is a role from `chat.agents`: naming one puts it in the chat model's prompt as a roster and makes
+the `task` tool reachable, so the model routes the question to that agent, which answers on its own prompt,
+sampling and model. Its answer comes back to the model as that call's result, so the model can ask it again or ask
+another agent. A message that names nobody is unchanged, and the tools always come from the chat kind. Prompt order
+is platform, kind, the chat role, the addressed agents, then the loaded skill, so an ordinary turn keeps the
+platform and kind prefix cache warm (a model switch starts a new cache). The turn body may also carry `model` to
+apply before that turn.
 
 **Model catalog and the allowlist.** Catalog names in `config/models.yaml` are the upstream ids themselves
 (`passthru` stays empty when the names match). The models airlie can use are the live upstream `GET /v1/models`
@@ -68,9 +70,9 @@ the upstream still serves it.
 Only the `plain` kind exists (`repository` answers 400 until plan 4). A plain chat has no repository: its tools are
 `web_search` and `web_fetch` (when the web tools are configured), `skill` and `todo`; there is no file or shell
 tool. `chat.kinds.<kind>.tools` names them (`ask_first` marks tools to confirm), and `chat.max_steps` caps the
-tool rounds in a turn. The composer's model and persona dropdowns come from `GET /v1/airlie/chat/options`: every
-model an engine serves, and `chat` plus the roles in `chat.personas`; a turn's `model_key` and `persona` pick them
-for that turn (a persona swaps the system prompt for that role's).
+tool rounds in a turn. The composer's model dropdown and the `@` agent menu come from `GET /v1/airlie/chat/options`:
+every model an engine serves, and the roles in `chat.agents`; a turn's `model` picks the model, and an `@name` in
+the message picks who answers it.
 
 The session prompt carries the [superpowers](https://github.com/obra/superpowers) bootstrap, and `skill` loads any
 of its skills (`brainstorming`, `writing-plans`, …) on demand. They are vendored at 7.0.0 in `vendor/superpowers/`
@@ -105,6 +107,28 @@ What the line is building right now, every story's stage, and — for one story 
 <p align="center">
   <img src="docs/readme/workflow.png" alt="One workflow: pipeline stages and the coder's build input and output" width="720" />
 </p>
+
+### Agents
+
+Squads: a leader and the agents it hands work to. `/agents` lists the ones you have, and each holds a task
+list. **Run** works a squad for one turn: every member takes the next task that is unowned, unblocked and
+pending — Qwen Code's own rule, from its `TeamManager` — works it, marks it done, and leaves its report in
+the others' queues, wrapped so the text arrives as that member's claim and not as yours. A member with
+nothing claimable and nothing waiting is finished, so the turn ends without a wasted generation.
+
+A squad is per person, like a chat, and lives in `squads.sqlite`. It is **per turn**: a member is started
+for the work it has and returns, the way the `task` tool does. There is no resident agent and no daemon —
+Qwen Code's teammates are long-lived processes that get woken, and airlie has nothing to wake.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/squads` | the person's squads, each with its members and task list |
+| `POST /v1/squads` | makes one; `{name, leader, description}`; 409 when the name is taken |
+| `GET` / `DELETE /v1/squads/{name}` | reads or removes one; 404 when it is not the person's |
+| `POST /v1/squads/{name}/members` | puts a role on the squad |
+| `POST /v1/squads/{name}/tasks` | adds a task; `{subject, description, active_form}` |
+| `PATCH /v1/squads/{name}/tasks/{id}` | changes a task: `status` (`pending`, `in_progress`, `done`), `assignee`, `blocked_by` |
+| `POST /v1/squads/{name}/run` | works it for one turn and reports what each member did |
 
 ### Metrics
 

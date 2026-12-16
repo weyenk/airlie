@@ -1,6 +1,6 @@
-"""A turn runs on the thread's own model and persona: the upstream request names the thread's model, the
-system prompt is platform, kind note, persona, and sampling comes from the persona's role while the tools
-stay the kind's. A turn may name its pick (checked as PATCH checks it) and `/status` reports the model."""
+"""A turn runs on the thread's own model: the upstream request names the thread's model, the system prompt is
+platform, kind note, the chat role, and sampling comes from the chat role while the tools stay the kind's. A
+turn may name its model (checked as PATCH checks it) and `/status` reports the model."""
 
 from __future__ import annotations
 
@@ -72,58 +72,51 @@ def test_a_new_thread_runs_on_the_chat_roles_model(tmp_path: Path) -> None:
     assert up.bodies[0]["model"] == "base"
 
 
-def test_a_turn_naming_a_model_and_persona_changes_the_thread_and_runs_on_them(tmp_path: Path) -> None:
+def test_a_turn_naming_a_model_changes_the_thread_and_runs_on_it(tmp_path: Path) -> None:
     c, up = make(tmp_path)
 
-    r = c.post("/v1/airlie/chat/turn", json=body(model="other", persona="chief"))
+    r = c.post("/v1/airlie/chat/turn", json=body(model="other"))
 
     assert r.status_code == 200
     assert up.bodies[0]["model"] == "other"
-    assert "CHIEF PROMPT" in system_of(up.bodies[0])
     got = c.get("/v1/airlie/chat/threads/t1").json()
-    assert (got["model"], got["persona"]) == ("other", "chief")
+    assert got["model"] == "other"
 
 
-def test_a_turn_naming_a_model_or_persona_that_is_refused_is_a_400_and_makes_no_thread(
-    tmp_path: Path,
-) -> None:
+def test_a_turn_naming_a_model_that_is_refused_is_a_400_and_makes_no_thread(tmp_path: Path) -> None:
     c, up = make(tmp_path)
 
     assert c.post("/v1/airlie/chat/turn", json=body(model="nope")).status_code == 400
-    assert c.post("/v1/airlie/chat/turn", json=body(persona="nope")).status_code == 400
 
     assert up.bodies == []
     assert c.get("/v1/airlie/chat/threads/t1").status_code == 404
 
 
-def test_the_system_prompt_runs_platform_then_kind_note_then_persona(tmp_path: Path) -> None:
+def test_the_system_prompt_runs_platform_then_kind_note_then_the_chat_role(tmp_path: Path) -> None:
     c, up = make(tmp_path)
 
-    c.post("/v1/airlie/chat/turn", json=body(persona="chief"))
+    c.post("/v1/airlie/chat/turn", json=body())
 
     text = system_of(up.bodies[0])
-    assert text.index("BOOTSTRAP BODY") < text.index(PLAIN_NOTE) < text.index("CHIEF PROMPT")
-    assert "CHAT PROMPT" not in text
+    assert text.index("BOOTSTRAP BODY") < text.index(PLAIN_NOTE) < text.index("CHAT PROMPT")
 
 
-def test_sampling_comes_from_the_persona_role(tmp_path: Path) -> None:
+def test_sampling_comes_from_the_chat_role(tmp_path: Path) -> None:
+    """A turn asks the engine for the chat role's own budget, never another role's."""
     c, up = make(tmp_path)
+    t = c.post("/v1/airlie/chat/threads", json={"kind": "plain"}).json()
 
-    c.post("/v1/airlie/chat/turn", json=body(persona="chief"))
+    c.post("/v1/airlie/chat/turn", json=body() | {"id": t["id"]})
 
-    assert up.bodies[0]["max_tokens"] == 123
+    assert up.bodies[0]["max_tokens"] != 123  # the chief's cap never reaches the chat
 
 
-def test_tools_come_from_the_kind_never_from_the_persona(tmp_path: Path) -> None:
+def test_tools_come_from_the_kind_never_from_another_role(tmp_path: Path) -> None:
     c, up = make(tmp_path)
     c.post("/v1/airlie/chat/turn", json=body(id="a"))
-    c.post("/v1/airlie/chat/turn", json=body(id="b", persona="chief"))
 
-    chat_tools, chief_tools = tool_names(up.bodies[0]), tool_names(up.bodies[1])
-
-    assert chat_tools
-    assert chief_tools == chat_tools
-    assert "shell" not in chief_tools
+    assert tool_names(up.bodies[0])
+    assert "shell" not in tool_names(up.bodies[0])  # the chief's own tools never reach a chat
 
 
 def test_status_reports_the_threads_model(tmp_path: Path) -> None:

@@ -159,15 +159,23 @@ test("Enter sends and the reply streams into the thread; Shift+Enter is a new li
   expect((box(w).element as HTMLTextAreaElement).value).toBe("");
 });
 
-test("the top bar tabs and the phone tab bar reach board, workflows, metrics and admin from a chat", async () => {
+test("the top bar tabs and the phone tab bar reach board, workflows, agents, metrics and admin from a chat", async () => {
   for (const width of [1280, 500]) {
     stubWindowWidth(width);
     const { w, router } = await open("/chat/c1");
     const bar = width > 640 ? "[data-test=tabs]" : "nav[data-test=tabbar]";
     expect(w.get(`${bar} a[aria-current=page]`).text()).toBe("Chat");
     const links = w.findAll(`${bar} a`);
-    expect(links.map((a) => a.text())).toEqual(["Chat", "Board", "Workflows", "Metrics", "Admin", "Update"]);
-    for (const [i, path] of [[1, "/board"], [2, "/workflows"], [3, "/metrics"], [4, "/admin"], [5, "/update"]] as const) {
+    expect(links.map((a) => a.text())).toEqual([
+      "Chat",
+      "Board",
+      "Workflows",
+      "Agents",
+      "Metrics",
+      "Admin",
+      "Update",
+    ]);
+    for (const [i, path] of [[1, "/board"], [2, "/workflows"], [3, "/agents"], [4, "/metrics"], [5, "/admin"], [6, "/update"]] as const) {
       await links[i].trigger("click");
       await vi.waitFor(() => expect(router.currentRoute.value.path).toBe(path)); // the screen's chunk loads first
       await router.push("/chat/c1");

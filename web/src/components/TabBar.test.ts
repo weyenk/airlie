@@ -39,13 +39,21 @@ test("the Update tab is missing while nobody is known, then appears when the ses
   await flushPromises();
 
   expect(session.me).toBeNull();
-  expect(w.findAll("a").map((a) => a.text())).toEqual(["Chat", "Board", "Workflows", "Metrics", "Admin"]);
+  expect(w.findAll("a").map((a) => a.text())).toEqual(["Chat", "Board", "Workflows", "Agents", "Metrics", "Admin"]);
 
   resolveMe();
   await flushPromises();
 
   expect(session.me?.role).toBe("admin");
-  expect(w.findAll("a").map((a) => a.text())).toEqual(["Chat", "Board", "Workflows", "Metrics", "Admin", "Update"]);
+  expect(w.findAll("a").map((a) => a.text())).toEqual([
+    "Chat",
+    "Board",
+    "Workflows",
+    "Agents",
+    "Metrics",
+    "Admin",
+    "Update",
+  ]);
   w.unmount();
 });
 

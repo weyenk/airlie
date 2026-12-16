@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from ipaddress import ip_network
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -22,6 +22,9 @@ from pydantic import (
 
 from airlie.notify.kinds import KINDS, NotificationKind
 from airlie.workflow.spec import WorkflowSpec, validate_workflow
+
+if TYPE_CHECKING:
+    from airlie.chat.mentions import Mention
 
 
 class Strict(BaseModel):
@@ -327,10 +330,10 @@ class ChatSpec(Strict):
     kinds: ChatKindsSpec = Field(default_factory=ChatKindsSpec)
     task: ChatTaskSpec = Field(default_factory=ChatTaskSpec)
     max_steps: int = Field(default=12, ge=1, description="model turns a chat message may take (tool rounds)")
-    personas: list[str] = Field(
+    agents: list[str] = Field(
         default_factory=list,
-        description="roles a person may pick in the composer to answer a chat turn with that role's prompt "
-        "(besides `chat`, the default); each must be in roles",
+        description="roles a person may address with `@name` in a chat message; the chat model may route the "
+        "question to one of them, which answers on its own prompt and model; each must be in roles",
     )
     sources: list[Literal["github_app"]] = Field(
         default_factory=list,
@@ -1418,8 +1421,8 @@ class AirlieConfig(Strict):
             if task.default_role not in task.roles:
                 problems.append(f"chat.task.default_role '{task.default_role}' is not in chat.task.roles")
         problems += [
-            f"chat.personas names role '{r}', which is not in roles ({sorted(self.roles)})"
-            for r in dict.fromkeys(self.chat.personas)
+            f"chat.agents names role '{r}', which is not in roles ({sorted(self.roles)})"
+            for r in dict.fromkeys(self.chat.agents)
             if r not in self.roles
         ]
         if "github_app" in self.chat.sources and self.story.github_app.app_id is None:
@@ -1542,3 +1545,15 @@ class AirlieConfig(Strict):
 
     def engine_for_role(self, role: str) -> str:
         return self.engine_for_model(self.roles[role].model)
+
+    def mentions(self, text: str) -> list[Mention]:
+        """The agents `text` addresses with `@name`: one accessor, so a caller reads one thing off config."""
+        from airlie.chat.mentions import mentions as parse
+
+        return parse(self, text)
+
+    def agent_suggestions(self, pattern: str) -> list[str]:
+        """The agents to offer for what has been typed after an `@`."""
+        from airlie.chat.mentions import suggestions
+
+        return suggestions(self, pattern)
