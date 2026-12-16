@@ -5,7 +5,8 @@ are properly registered and implement their protocols.
 """
 
 from airlie.engine.providers import available_providers, get_adapter
-from airlie.media.providers import available_providers as available_media_providers, get_engine as get_media_engine
+from airlie.media.providers import available_providers as available_media_providers
+from airlie.media.providers import get_engine as get_media_engine
 
 
 def test_all_chat_providers_registered():
@@ -133,7 +134,8 @@ def test_provider_count():
     chat_providers = available_providers()
     media_providers = available_media_providers()
 
-    # Chat + decisions + cloud: alibaba, zai, venice, openrouter, xai, gemini, cohere, mistral, cloudflare, bedrock
+    # Chat + decisions + cloud: alibaba, zai, venice, openrouter, xai,
+    # gemini, cohere, mistral, cloudflare, bedrock
     # Note: gemini handles both chat and decisions, so it's counted once
     expected_chat = 10
 
