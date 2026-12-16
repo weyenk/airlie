@@ -49,13 +49,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          # The release job publishes release.json as an asset of the version's GitHub Release, whose
-          # body names the commit's sha. Find that release and read image.pull_digest from it — the
-          # registry digest of the tag operators pull, and the only value a manifest may pin
-          # (docs/wiki/ops/deploying.md §"two digests").
+          # The release job publishes release.json as an asset of the version's GitHub Release, whose tag
+          # names the commit's short sha (vX.Y.Z+<7-char sha>). Find that release and read image.pull_digest
+          # from it — the registry digest of the tag operators pull, and the only value a manifest may pin
+          # (docs/wiki/ops/deploying.md §"two digests"). `gh release list` has no body field, so the match
+          # is on the tag, which carries the sha as build metadata; the tag uses the first 7 chars.
           set -euo pipefail
-          RELEASE=$(gh release list --limit 50 --json tagName,body --jq \
-            ".[] | select(.body | test(\"${HEAD_SHA}\")) | .tagName" | head -1)
+          SHORT_SHA="${HEAD_SHA:0:7}"
+          RELEASE=$(gh release list --limit 50 --json tagName --jq \
+            ".[] | select(.tagName | test(\"\\\\+${SHORT_SHA}$\")) | .tagName" | head -1)
           if [ -z "$RELEASE" ]; then
             echo "::error::no GitHub Release names commit ${HEAD_SHA}; did the release job run?"
             exit 1
