@@ -57,7 +57,7 @@ def _fakes(root: Path) -> RepoFakes:
     fakes = RepoFakes(root)
     inner = fakes.mirror.run
 
-    def box_for(name: str) -> Box:
+    def box_for(name: str, backend: str | None = None) -> Box:
         if name not in fakes.boxes:
             box = ChatVM(name, registry=fakes.boxes)
             box.handlers["git"] = cloning
