@@ -160,6 +160,12 @@ class LocalBox:
                 raise
             finally:
                 watch_task.cancel()
+                # close the transport now, while the loop is still alive: a killed command's transport
+                # left to garbage collection calls close() on whatever loop runs last — once that loop is
+                # closed, __del__ raises "Event loop is closed" (an unraisable that surfaces in tests).
+                transport = getattr(proc, "_transport", None)
+                if transport is not None:
+                    transport.close()
             return proc.returncode, out, err
         finally:
             self._inflight -= 1
