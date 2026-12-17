@@ -79,7 +79,9 @@ class RepoFakes:
         self.network_check: Callable[[Network], None] = lambda network: None
         """What the sessions ask before a VM is made: raise BoxUnavailable for "softnet is missing"."""
 
-    def box_for(self, name: str) -> Box:
+    def box_for(self, name: str, backend: str | None = None) -> Box:
+        """The fakes are all FakeBox VMs whatever the backend: the seam's `backend` argument (the thread's
+        pick, else the server default) selects the real backend, and a test's fakes stand in for any."""
         if name not in self.boxes:
             box = RegisteredBox(name, registry=self.boxes)
             box.handlers["git"] = cloning

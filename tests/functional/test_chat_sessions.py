@@ -107,6 +107,31 @@ def test_post_threads_without_a_session_is_401(tmp_path: Path) -> None:
     assert r.status_code == 401 and r.json() == {"error": "not signed in"}
 
 
+def test_a_repository_chats_backend_travels_through_create_and_list(tmp_path: Path) -> None:
+    """The `backend` field flows end to end (review item 4): POST names it, the made row and the list
+    carry it, so a client knows which backend a chat runs on."""
+    c = client_for(tmp_path)
+
+    made = c.post(
+        "/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "local"}
+    ).json()
+    plain = c.post("/v1/airlie/chat/threads", json={"kind": "plain"}).json()
+
+    assert made["backend"] == "local"
+    assert plain["backend"] is None
+    listed = {t["id"]: t["backend"] for t in c.get("/v1/airlie/chat/threads").json()}
+    assert listed == {made["id"]: "local", plain["id"]: None}
+
+
+def test_a_post_threads_with_a_bad_backend_is_422(tmp_path: Path) -> None:
+    c = client_for(tmp_path)
+
+    r = c.post("/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "docker"})
+
+    assert r.status_code == 422
+    assert c.get("/v1/airlie/chat/threads").json() == []
+
+
 @pytest.mark.parametrize(
     "body",
     [

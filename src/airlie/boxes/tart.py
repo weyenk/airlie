@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
-from airlie.boxes.protocol import OUTPUT_MAX, BackendMissing, BoxUnavailable, ExecResult, Network
+from airlie.boxes.protocol import OUTPUT_MAX, SAFE_ENV, BackendMissing, BoxUnavailable, ExecResult, Network
 from airlie.subproc import DRAIN_S, kill_group, started
 
 Runner = Callable[[Sequence[str], bytes | None, float, int], Awaitable[tuple[int | None, bytes, bytes]]]
@@ -40,7 +40,7 @@ STOP_WAIT_S = 60.0
 SYNC_S = 20.0
 """How long `stop` gives the guest's `sync`: `tart stop` is a hard stop, so what the guest has not written to
 its disk is lost."""
-HOST_ENV = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "TART_HOME")
+HOST_ENV = SAFE_ENV + ("TART_HOME",)
 """The host variables a `tart` process gets: what it needs to find itself and its VMs, and nothing of serve's
 own (keys, tokens). The `TART_REGISTRY_*` ones (a private registry's credentials) go with them."""
 HOSTS_BEGIN = "# BEGIN airlie allow_list"

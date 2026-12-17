@@ -168,6 +168,17 @@ def test_list_summarises_every_field_with_created_apart_from_updated(
     assert store.list("noah", "repository") == store.list("noah")
 
 
+def test_list_carries_a_chats_backend(store: ThreadStore) -> None:
+    """The list answers what backend a chat runs on (review item 4): the summary carries it, so a client
+    listing chats knows which one is a VM and which is the host."""
+    store.open("r1", "noah", "repository", repo="weyenk/airlie", backend="local")
+    store.open("r2", "noah", "repository", repo="weyenk/airlie")
+
+    listed = {s.id: s.backend for s in store.list("noah")}
+
+    assert listed == {"r1": "local", "r2": None}
+
+
 def test_list_breaks_a_tie_in_updated_time_newest_made_first(store: ThreadStore) -> None:
     for i in ("a", "b", "c"):
         store.open(i, "noah", "plain")

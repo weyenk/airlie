@@ -531,7 +531,7 @@ def _leftover_sweep(cfg: AirlieConfig, threads: Any) -> Callable[[], Any]:
 
     log_dir = cfg.observability.state_dir.expanduser() / "boxes" / "logs"
 
-    def box_for(name: str) -> Any:
+    def box_for(name: str, backend: str | None = None) -> Any:
         log_dir.mkdir(parents=True, exist_ok=True)
         return TartBox(name, log_dir=log_dir)
 

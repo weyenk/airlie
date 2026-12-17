@@ -46,10 +46,10 @@ function pick(id: string): void {
   emit("pick", id);
 }
 
-async function create(kind: "plain" | "repository", repo?: string): Promise<void> {
+async function create(kind: "plain" | "repository", repo?: string, backend?: string): Promise<void> {
   failed.value = undefined;
   try {
-    pick((await sessions.create(kind, repo)).id);
+    pick((await sessions.create(kind, repo, backend)).id);
   } catch (e) {
     failed.value = e instanceof Error ? e : new Error(String(e));
   }
@@ -167,7 +167,7 @@ function onLinked(): void {
             :current-id="currentId"
             pinned
             :extra="extraRepos.has(g.repo)"
-            @new="(repo) => create('repository', repo)"
+            @new="(repo, backend) => create('repository', repo, backend)"
             @pick="pick"
             @unpin="unpin"
             @remove="remove"
@@ -185,7 +185,7 @@ function onLinked(): void {
         :current-id="currentId"
         pinned
         extra
-        @new="(repo) => create('repository', repo)"
+        @new="(repo, backend) => create('repository', repo, backend)"
         @pick="pick"
         @unpin="unpin"
         @remove="remove"
@@ -197,7 +197,7 @@ function onLinked(): void {
       <template v-if="sessions.loaded">
         <section v-if="groups.other.length" aria-label="Other repositories" class="flex flex-col gap-0.5">
           <h3 class="px-2 pt-3 text-[11px] font-bold tracking-wider text-muted-foreground uppercase">Other repositories</h3>
-          <PanelRepository v-for="g in groups.other" :key="g.repo" :group="g" :current-id="currentId" :pinned="false" @new="(repo) => create('repository', repo)" @pick="pick" @remove="remove" />
+          <PanelRepository v-for="g in groups.other" :key="g.repo" :group="g" :current-id="currentId" :pinned="false" @new="(repo, backend) => create('repository', repo, backend)" @pick="pick" @remove="remove" />
         </section>
       </template>
     </div>

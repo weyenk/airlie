@@ -489,7 +489,7 @@ class BoxNetworkSpec(Strict):
 class BoxesSpec(Strict):
     """The VMs repository chats run in (one Tart VM per session)."""
 
-    backend: Literal["tart"] = Field(default="tart", description="the VM backend")
+    backend: Literal["tart", "local"] = Field(default="tart", description="the VM backend")
     image: str = Field(
         default="ghcr.io/cirruslabs/ubuntu:latest", description="the image a box is cloned from"
     )

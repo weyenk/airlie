@@ -53,8 +53,8 @@ export const useSessions = defineStore("sessions", () => {
     return { pinned, other, plain };
   }
 
-  async function create(kind: ChatKind, repo?: string): Promise<ThreadRow> {
-    const row = await createSession(kind, repo);
+  async function create(kind: ChatKind, repo?: string, backend?: string): Promise<ThreadRow> {
+    const row = await createSession(kind, repo, undefined, backend);
     await live.refresh();
     return row;
   }

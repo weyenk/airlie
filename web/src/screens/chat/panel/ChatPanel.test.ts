@@ -67,9 +67,13 @@ test("a pinned repository with no chats yet is still listed", async () => {
 test("new under a repository makes a repository chat and opens it", async () => {
   const server = panelServer({ pins: ["acme/api"] });
   const { w, r } = await open();
-  await button(w, "New chat in acme/api").trigger("click");
+  await button(w, "New chat in acme/api (local)").trigger("click");
   await flushPromises();
-  expect(server.calls).toContainEqual({ method: "POST", url: "/v1/airlie/chat/threads", body: { kind: "repository", repo: "acme/api" } });
+  expect(server.calls).toContainEqual({
+    method: "POST",
+    url: "/v1/airlie/chat/threads",
+    body: { kind: "repository", repo: "acme/api", backend: "local" },
+  });
   expect(r.currentRoute.value.fullPath).toBe("/chat/new-1");
   expect(w.emitted("pick")).toEqual([["new-1"]]);
 });

@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio
 import httpx
@@ -185,6 +185,9 @@ class NewThread(BaseModel):
     kind: ChatKind
     repo: RepoName | None = None
     base_ref: BaseRef | None = None
+    backend: Literal["tart", "local"] | None = None
+    """The execution backend for a repository chat: "tart" (VM) or "local" (host).
+    None: use the server default."""
 
     @model_validator(mode="after")
     def _repo_for_its_kind(self) -> NewThread:
@@ -822,7 +825,14 @@ def chat_router(
         if threads.count_empty(principal.user_id) >= EMPTY_CHATS_MAX:
             return error(f"you have {EMPTY_CHATS_MAX} chats with no message yet; use one or delete some", 429)
         model = await seed()
-        t = threads.create(principal.user_id, body.kind, repo=body.repo, base_ref=body.base_ref, model=model)
+        t = threads.create(
+            principal.user_id,
+            body.kind,
+            repo=body.repo,
+            base_ref=body.base_ref,
+            model=model,
+            backend=body.backend,
+        )
         publish("chat", None)
         if t.repo is not None and await may_prewarm(principal.user_id, t.id, t.repo):
             task = asyncio.create_task(prewarm(t))
@@ -830,7 +840,9 @@ def chat_router(
             prewarms[t.id] = task
             task.add_done_callback(background.discard)
             task.add_done_callback(partial(forget_prewarm, t.id))
-        made = ThreadSummary(t.id, t.title, t.kind, t.updated, t.created, t.repo, t.base_ref, t.model)
+        made = ThreadSummary(
+            t.id, t.title, t.kind, t.updated, t.created, t.repo, t.base_ref, t.model, t.backend
+        )
         return JSONResponse(summary_json(made, False), status_code=201)
 
     def shown_message(thread_id: str, message: StoredMessage) -> dict[str, Any]:
