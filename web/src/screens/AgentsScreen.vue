@@ -49,6 +49,28 @@ const roleOptions = computed(() => info.options.agents.map((a) => a.id));
 /** The models offered for an agent's override: the chat's live models. */
 const modelOptions = computed(() => info.options.models.map((m) => m.id));
 
+/** All agents the person can address: the configured roles plus their own stored agents. */
+const allAgents = computed(() => {
+  const configured = info.options.agents.map((a) => ({
+    id: `role-${a.id}`,
+    name: a.id,
+    description: "",
+    instructions: "",
+    role: a.id,
+    model: "",
+    max_conversations: 1,
+    created: 0,
+    updated: 0,
+    isConfigured: true,
+  }));
+  const stored = agents.value.map((a) => ({ ...a, isConfigured: false }));
+  // Merge: stored agents override configured ones with the same name
+  const byName = new Map<string, typeof configured[0] | typeof stored[0]>();
+  for (const a of configured) byName.set(a.name, a);
+  for (const a of stored) byName.set(a.name, a);
+  return Array.from(byName.values());
+});
+
 function say(e: unknown): void {
   errorText.value = e instanceof ApiError ? e.message : `Can't reach airlie: ${(e as Error).message}`;
 }
@@ -328,7 +350,7 @@ onMounted(async () => {
       Loading…
     </div>
     <div
-      v-else-if="!agents.length"
+      v-else-if="!allAgents.length"
       data-test="no-agents"
       class="mb-8 rounded-xl border border-dashed border-border p-8 text-center"
     >
@@ -346,7 +368,7 @@ onMounted(async () => {
       class="m-0 mb-8 flex list-none flex-col gap-3 p-0"
     >
       <li
-        v-for="a in agents"
+        v-for="a in allAgents"
         :key="a.name"
         data-test="agent"
         class="rounded-xl border border-border bg-card p-4"
@@ -355,6 +377,10 @@ onMounted(async () => {
           <div class="min-w-0">
             <h2 class="m-0 text-base font-semibold">
               <span class="font-mono">@{{ a.name }}</span>
+              <span
+                v-if="a.isConfigured"
+                class="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground"
+              >configured</span>
             </h2>
             <p
               v-if="a.description"
@@ -374,7 +400,10 @@ onMounted(async () => {
               </template>
             </p>
           </div>
-          <div class="flex shrink-0 gap-2">
+          <div
+            v-if="!a.isConfigured"
+            class="flex shrink-0 gap-2"
+          >
             <Button
               variant="outline"
               size="sm"
@@ -394,7 +423,7 @@ onMounted(async () => {
         </div>
 
         <div
-          v-if="openAgent === a.name"
+          v-if="openAgent === a.name && !a.isConfigured"
           class="mt-4 flex flex-col gap-3 border-t border-border pt-3"
         >
           <label class="flex flex-col gap-1 text-xs">
