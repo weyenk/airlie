@@ -74,10 +74,12 @@ class AgentStore:
         self.conn.close()
 
     def _row(self, owner: str, name: str) -> Any:
+        """The agent under either case: a name is written `@CodeReviewer` and read back lower cased, so
+        asking for `CodeReviewer` and `codereviewer` have to reach the same row."""
         return self.conn.execute(
             "select id, owner, name, description, instructions, role, model, max_conversations, "
             "created, updated from agents where owner = ? and name = ?",
-            (owner, name),
+            (owner, name.lower()),
         ).fetchone()
 
     @staticmethod
@@ -121,7 +123,11 @@ class AgentStore:
         model: str = "",
         max_conversations: int = 1,
     ) -> Agent:
-        """An agent with its name and nothing else. A person may not have two of one name."""
+        """An agent with its name and nothing else. A person may not have two of one name.
+
+        The name is stored lower cased. A person may @name an agent in any case, so the composer reads it
+        back lower cased (`chat.mentions`), and a name stored with a capital in it would then match nothing
+        at all: unaddressable in both the menu and the prompt, however it was typed."""
         t = self._now()
         try:
             self.conn.execute(
@@ -130,7 +136,7 @@ class AgentStore:
                 (
                     f"ag_{uuid.uuid4().hex}",
                     owner,
-                    name,
+                    name.lower(),
                     description,
                     instructions,
                     role,
@@ -175,7 +181,9 @@ class AgentStore:
 
     def delete(self, owner: str, name: str) -> None:
         self.get(owner, name)  # a delete of one that is not there is a 404, not a silent pass
-        self.conn.execute("delete from agents where owner = ? and name = ?", (owner, name))
+        # Lower cased as the row is: this statement is its own, so it cannot lean on get's lookup to find
+        # the same row under a different case.
+        self.conn.execute("delete from agents where owner = ? and name = ?", (owner, name.lower()))
 
     def names(self, owner: str) -> list[str]:
         """The agent names a person may address with `@name`, for the composer's menu."""

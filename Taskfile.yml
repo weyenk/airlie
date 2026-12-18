@@ -664,6 +664,16 @@ tasks:
         {{.ENGINE}} build --progress plain -t airlie-e2e -f ops/e2e/Containerfile . > .task/e2e-build.log 2>&1 || { tail -40 .task/e2e-build.log; exit 1; }
         {{.ENGINE}} run --rm -v "{{.ROOT_DIR}}/test-results/e2e:/src/test-results" airlie-e2e {{.CLI_ARGS}}
 
+  visual:
+    desc: "Whether a change a person can see was seen: the user-facing surfaces this branch touched, each with the e2e test or the agent-browser screenshot that covers it (task visual -- --base origin/main). Exits 1 when a UI change has no browser check"
+    cmds:
+      - '{{.RUN}} python scripts/visual_evidence.py --base {{.BASE | default "origin/main"}} {{.CLI_ARGS}}'
+
+  visual:signin:
+    desc: "Sign an agent-browser session into a running task serve without typing the key (scripts/visual_signin.sh --session NAME [--url URL]); the key is read from the environment or bridge.env and never printed"
+    cmds:
+      - sh scripts/visual_signin.sh {{.CLI_ARGS}}
+
   test:journey:
     desc: "Stage 4, behavioural: user-journey tests (tests/journey)"
     cmds:

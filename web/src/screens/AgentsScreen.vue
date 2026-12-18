@@ -27,7 +27,6 @@ const agentDescription = ref("");
 const agentInstructions = ref("");
 const agentRole = ref("");
 const agentModel = ref("");
-const agentMax = ref(1);
 /** The agent whose detail is open (empty: none). */
 const openAgent = ref<string | null>(null);
 
@@ -48,6 +47,28 @@ const brief = ref("");
 const roleOptions = computed(() => info.options.agents.map((a) => a.id));
 /** The models offered for an agent's override: the chat's live models. */
 const modelOptions = computed(() => info.options.models.map((m) => m.id));
+
+/** All agents the person can address: the configured roles plus their own stored agents. */
+const allAgents = computed(() => {
+  const configured = info.options.agents.map((a) => ({
+    id: `role-${a.id}`,
+    name: a.id,
+    description: "",
+    instructions: "",
+    role: a.id,
+    model: "",
+    max_conversations: 1,
+    created: 0,
+    updated: 0,
+    isConfigured: true,
+  }));
+  const stored = agents.value.map((a) => ({ ...a, isConfigured: false }));
+  // Merge: stored agents override configured ones with the same name
+  const byName = new Map<string, typeof configured[0] | typeof stored[0]>();
+  for (const a of configured) byName.set(a.name, a);
+  for (const a of stored) byName.set(a.name, a);
+  return Array.from(byName.values());
+});
 
 function say(e: unknown): void {
   errorText.value = e instanceof ApiError ? e.message : `Can't reach airlie: ${(e as Error).message}`;
@@ -77,14 +98,12 @@ async function makeAgent(): Promise<void> {
       instructions: agentInstructions.value,
       role: agentRole.value,
       model: agentModel.value,
-      max_conversations: agentMax.value,
     });
     agentName.value = "";
     agentDescription.value = "";
     agentInstructions.value = "";
     agentRole.value = "";
     agentModel.value = "";
-    agentMax.value = 1;
     makingAgent.value = false;
     openAgent.value = made.name;
     await load();
@@ -293,16 +312,9 @@ onMounted(async () => {
             >{{ m }}</option>
           </select>
         </label>
-        <label class="flex min-w-[8rem] flex-col gap-1 text-xs">
-          Conversations at once
-          <Input
-            v-model.number="agentMax"
-            data-test="agent-max"
-            type="number"
-            min="1"
-            max="10"
-          />
-        </label>
+        <!-- No "conversations at once" here: nothing that runs an agent reads it, so a field promising a
+             number of parallel conversations would be a control that changes nothing. It stays in the
+             store, where a real limit can be wired up and the form asked for it. -->
       </div>
       <div class="flex gap-2">
         <Button
@@ -328,7 +340,7 @@ onMounted(async () => {
       Loading…
     </div>
     <div
-      v-else-if="!agents.length"
+      v-else-if="!allAgents.length"
       data-test="no-agents"
       class="mb-8 rounded-xl border border-dashed border-border p-8 text-center"
     >
@@ -346,7 +358,7 @@ onMounted(async () => {
       class="m-0 mb-8 flex list-none flex-col gap-3 p-0"
     >
       <li
-        v-for="a in agents"
+        v-for="a in allAgents"
         :key="a.name"
         data-test="agent"
         class="rounded-xl border border-border bg-card p-4"
@@ -355,6 +367,10 @@ onMounted(async () => {
           <div class="min-w-0">
             <h2 class="m-0 text-base font-semibold">
               <span class="font-mono">@{{ a.name }}</span>
+              <span
+                v-if="a.isConfigured"
+                class="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground"
+              >configured</span>
             </h2>
             <p
               v-if="a.description"
@@ -369,12 +385,12 @@ onMounted(async () => {
               <template v-if="a.model">
                 · model {{ a.model }}
               </template>
-              <template v-if="a.max_conversations > 1">
-                · {{ a.max_conversations }} at once
-              </template>
             </p>
           </div>
-          <div class="flex shrink-0 gap-2">
+          <div
+            v-if="!a.isConfigured"
+            class="flex shrink-0 gap-2"
+          >
             <Button
               variant="outline"
               size="sm"
@@ -394,7 +410,7 @@ onMounted(async () => {
         </div>
 
         <div
-          v-if="openAgent === a.name"
+          v-if="openAgent === a.name && !a.isConfigured"
           class="mt-4 flex flex-col gap-3 border-t border-border pt-3"
         >
           <label class="flex flex-col gap-1 text-xs">
@@ -443,16 +459,6 @@ onMounted(async () => {
                   :value="m"
                 >{{ m }}</option>
               </select>
-            </label>
-            <label class="flex min-w-[8rem] flex-col gap-1 text-xs">
-              Conversations at once
-              <Input
-                v-model.number="a.max_conversations"
-                data-test="agent-edit-max"
-                type="number"
-                min="1"
-                max="10"
-              />
             </label>
           </div>
           <div>

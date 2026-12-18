@@ -899,12 +899,14 @@ def chat_router(
         if principal is None:
             return error("not signed in", 401)
         stored = agents.names(str(principal.user_id)) if agents is not None else []
+        # One name is one address: an agent made under a configured role's name is the same `@name`, and
+        # listing both put two identical rows in the composer's menu to choose between.
         return {
             "models": [
                 {"id": m, "label": (cfg.models[m].label if m in cfg.models else None) or m}
                 for m in await allowed_models()
             ],
-            "agents": [{"id": r, "label": r} for r in (*cfg.chat.agents, *stored)],
+            "agents": [{"id": r, "label": r} for r in dict.fromkeys([*cfg.chat.agents, *stored])],
         }
 
     @router.get("/v1/airlie/chat/threads/{thread_id}/status")
