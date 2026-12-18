@@ -116,13 +116,13 @@ describe("the agents screen", () => {
     await desc.trigger("input");
     await w.get("[data-test=agent-form]").trigger("submit");
     await flushPromises();
+    // No `max_conversations`: nothing that runs an agent reads it, so the form no longer asks for it.
     expect(api.createAgent).toHaveBeenCalledWith({
       name: "writer",
       description: "drafts posts",
       instructions: "",
       role: "",
       model: "",
-      max_conversations: 1,
     });
     w.unmount();
   });
