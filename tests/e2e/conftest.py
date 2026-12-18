@@ -112,6 +112,10 @@ def _config(root: Path, *, workflows: bool = False) -> AirlieConfig:
         },
         "chat": {
             "attachments": {"max_file_mb": 1},  # small, so a too-large file is quick to make
+            # the roles a person may @name, as the shipped airlie.yaml names them: the Agents screen and
+            # the composer's menu both read this list, and a config with none cannot test either. Both
+            # must be in `roles` above, or load_config refuses the config.
+            "agents": ["architect", "product"],
             "superpowers": {
                 "path": str(superpowers_tree(root / "superpowers"))
             },  # the turn route needs its library
