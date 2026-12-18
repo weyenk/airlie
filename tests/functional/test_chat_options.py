@@ -94,6 +94,38 @@ def test_options_lists_allowed_models_with_labels_and_the_agents(tmp_path: Path)
     assert body["agents"] == []  # chat.agents names none in this config
 
 
+def test_an_agent_made_under_a_configured_role_s_name_is_offered_once(tmp_path: Path) -> None:
+    """One name is one address. The composer builds its menu straight from this list, so a name in both
+    places put two identical rows there — a person had to choose between two `@reviewer`s."""
+    from airlie.agents.store import AgentStore
+
+    conf = chat_cfg(tmp_path)
+    conf.chat.agents = ["reviewer"]
+    store = AgentStore(tmp_path / "agents.sqlite")
+    auth = AuthStore(tmp_path / "auth.sqlite")
+    pat = auth.add_user("Pat", "member")
+    store.create(pat.id, "reviewer")  # the same name, made through /v1/agents
+    store.create(pat.id, "writer")
+
+    async def live_ids() -> list[str]:
+        return ["base"]
+
+    app = create_app(
+        conf,
+        transport=httpx.MockTransport(ScriptedUpstream()),
+        auth_store=auth,
+        model_live_ids=live_ids,
+        agents=store,
+    )
+    cookie = {"Cookie": f"{SESSION_COOKIE}={auth.make_session(pat.id, 30)}"}
+    c = TestClient(app, client=ELSEWHERE, headers=cookie)
+
+    ids = [a["id"] for a in c.get("/v1/airlie/chat/options").json()["agents"]]
+
+    assert ids == ["reviewer", "writer"]
+    store.close()
+
+
 def test_options_needs_a_signed_in_person(tmp_path: Path) -> None:
     c = make(tmp_path, ["base"])
     c.headers.pop("Cookie")
