@@ -27,7 +27,6 @@ const agentDescription = ref("");
 const agentInstructions = ref("");
 const agentRole = ref("");
 const agentModel = ref("");
-const agentMax = ref(1);
 /** The agent whose detail is open (empty: none). */
 const openAgent = ref<string | null>(null);
 
@@ -99,14 +98,12 @@ async function makeAgent(): Promise<void> {
       instructions: agentInstructions.value,
       role: agentRole.value,
       model: agentModel.value,
-      max_conversations: agentMax.value,
     });
     agentName.value = "";
     agentDescription.value = "";
     agentInstructions.value = "";
     agentRole.value = "";
     agentModel.value = "";
-    agentMax.value = 1;
     makingAgent.value = false;
     openAgent.value = made.name;
     await load();
@@ -315,16 +312,9 @@ onMounted(async () => {
             >{{ m }}</option>
           </select>
         </label>
-        <label class="flex min-w-[8rem] flex-col gap-1 text-xs">
-          Conversations at once
-          <Input
-            v-model.number="agentMax"
-            data-test="agent-max"
-            type="number"
-            min="1"
-            max="10"
-          />
-        </label>
+        <!-- No "conversations at once" here: nothing that runs an agent reads it, so a field promising a
+             number of parallel conversations would be a control that changes nothing. It stays in the
+             store, where a real limit can be wired up and the form asked for it. -->
       </div>
       <div class="flex gap-2">
         <Button
@@ -394,9 +384,6 @@ onMounted(async () => {
               </template>
               <template v-if="a.model">
                 · model {{ a.model }}
-              </template>
-              <template v-if="a.max_conversations > 1">
-                · {{ a.max_conversations }} at once
               </template>
             </p>
           </div>
@@ -472,16 +459,6 @@ onMounted(async () => {
                   :value="m"
                 >{{ m }}</option>
               </select>
-            </label>
-            <label class="flex min-w-[8rem] flex-col gap-1 text-xs">
-              Conversations at once
-              <Input
-                v-model.number="a.max_conversations"
-                data-test="agent-edit-max"
-                type="number"
-                min="1"
-                max="10"
-              />
             </label>
           </div>
           <div>

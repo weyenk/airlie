@@ -50,6 +50,38 @@ def test_a_second_agent_of_one_name_is_refused(store: AgentStore) -> None:
         store.create("noah", "writer")
 
 
+def test_a_name_is_stored_lower_cased(store: AgentStore) -> None:
+    """The composer reads an `@name` back lower cased, so a name kept with a capital in it would match
+    nothing and the agent could never be addressed however it was typed."""
+    made = store.create("noah", "CodeReviewer")
+
+    assert made.name == "codereviewer"
+    assert store.names("noah") == ["codereviewer"]
+
+
+def test_an_agent_is_found_under_either_case(store: AgentStore) -> None:
+    store.create("noah", "CodeReviewer")
+
+    assert store.get("noah", "CodeReviewer").name == "codereviewer"
+    assert store.get("noah", "CODEREVIEWER").name == "codereviewer"
+    assert store.get("noah", "codereviewer").name == "codereviewer"
+
+
+def test_a_name_differing_only_in_case_is_the_same_agent(store: AgentStore) -> None:
+    store.create("noah", "writer")
+
+    with pytest.raises(ValueError, match="already exists"):
+        store.create("noah", "WRITER")
+
+
+def test_delete_finds_it_under_either_case(store: AgentStore) -> None:
+    store.create("noah", "CodeReviewer")
+
+    store.delete("noah", "CODEREVIEWER")
+
+    assert store.all("noah") == []
+
+
 def test_get_of_one_that_is_not_there_raises(store: AgentStore) -> None:
     with pytest.raises(AgentNotFound):
         store.get("noah", "ghost")
