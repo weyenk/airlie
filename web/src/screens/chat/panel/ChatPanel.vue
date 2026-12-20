@@ -6,6 +6,7 @@ import PanelChatRow from "./PanelChatRow.vue";
 import PanelRepository from "./PanelRepository.vue";
 import PinPicker from "./PinPicker.vue";
 import ConnectSource from "./ConnectSource.vue";
+import ManageRepositories from "./ManageRepositories.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorBanner from "@/components/ErrorBanner.vue";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ const pins = usePins();
 const repositories = useRepositories();
 const chat = useChatStore();
 const failed = ref<Error | undefined>();
+const managing = ref(false);
 
 const extraRepos = computed(() => new Set(repositories.view?.extras ?? []));
 const groups = computed(() => sessions.grouped(repositories.shown));
@@ -213,11 +215,15 @@ function onLinked(): void {
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 text-xs text-muted-foreground">
             <span>GitHub: @{{ source.login }}</span>
             <span aria-hidden="true">·</span>
+            <Button size="xs" variant="link" class="h-auto p-0 text-xs" data-test="manage-repos" @click="managing = true">Manage repositories</Button>
+            <span aria-hidden="true">·</span>
             <Button size="xs" variant="link" class="h-auto p-0 text-xs" @click="disconnect(source.name)">Disconnect GitHub</Button>
           </div>
           <p v-if="source.error" role="status" class="px-2 text-xs text-muted-foreground">{{ source.error }}</p>
         </section>
       </template>
     </footer>
+
+    <ManageRepositories :open="managing" @close="managing = false" />
   </aside>
 </template>

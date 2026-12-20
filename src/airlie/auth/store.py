@@ -124,6 +124,11 @@ create table if not exists notification_settings (
 create table if not exists chat_pins (
     user_id text not null, repo text not null collate nocase, created_at real not null,
     primary key (user_id, repo));
+-- a repository a person hid from their own lists: it stays connected to its source and its chats stay on
+-- disk, it just leaves the panel until restored. No foreign key, as chat_pins and source_links above.
+create table if not exists repo_hidden (
+    user_id text not null, repo text not null collate nocase, created_at real not null,
+    primary key (user_id, repo));
 -- no foreign key, as chat_pins: the admin key and the bootstrap admin link too
 create table if not exists source_links (
     user_id text not null, source text not null, login text not null, account_id integer not null,
@@ -226,6 +231,7 @@ class AuthStore:
     def delete_user(self, id: str) -> None:
         self.conn.execute("delete from users where id = ?", (id,))
         self.conn.execute("delete from chat_pins where user_id = ?", (id,))
+        self.conn.execute("delete from repo_hidden where user_id = ?", (id,))
         self.conn.execute("delete from source_links where user_id = ?", (id,))
 
     # ---- invites ----
@@ -458,6 +464,26 @@ class AuthStore:
         """False when `repo` was not pinned."""
         cur = self.conn.execute("delete from chat_pins where user_id = ? and repo = ?", (user_id, repo))
         return cur.rowcount > 0
+
+    # ---- the repositories a person hid from their own lists ----
+    def hide_repo(self, user_id: str, repo: str) -> None:
+        """Hide `repo` from the person's lists; one already hidden keeps its place and its spelling."""
+        self.conn.execute(
+            "insert into repo_hidden (user_id, repo, created_at) values (?, ?, ?) on conflict do nothing",
+            (user_id, repo, self._now()),
+        )
+
+    def unhide_repo(self, user_id: str, repo: str) -> bool:
+        """False when `repo` was not hidden."""
+        cur = self.conn.execute("delete from repo_hidden where user_id = ? and repo = ?", (user_id, repo))
+        return cur.rowcount > 0
+
+    def hidden_repos(self, user_id: str) -> list[str]:
+        """This person's hidden repositories ("owner/name"), in the order they were hidden."""
+        rows = self.conn.execute(
+            "select repo from repo_hidden where user_id = ? order by created_at, rowid", (user_id,)
+        ).fetchall()
+        return [r[0] for r in rows]
 
     # ---- linked repository-source accounts ----
     def link(self, user_id: str, source: str) -> SourceLink | None:
