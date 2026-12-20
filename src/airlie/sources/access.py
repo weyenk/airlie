@@ -41,6 +41,7 @@ class SourceView:
 
 @dataclass(frozen=True)
 class PersonRepos:
+    user_id: str
     sources: tuple[SourceView, ...]
     extras: tuple[str, ...]
     """The person's pins that are extra candidates, in pin order."""
@@ -69,28 +70,50 @@ class RepoAccess:
     # --- the rule --------------------------------------------------------------------------------------
 
     async def view(self, user_id: str, *, refresh: bool = False) -> PersonRepos:
-        return await self._view_of(user_id, refresh, refresh)
-
-    async def _view_of(self, user_id: str, refresh_lists: bool, refresh_candidates: bool) -> PersonRepos:
+        """The person's own lists: every source's visible repositories, then their visible extras."""
+        found = await self._raw(user_id, refresh)
         hidden = {h.lower() for h in self._store.hidden_repos(user_id)}
+        sources = tuple(
+            dataclasses.replace(
+                view, repositories=tuple(r for r in view.repositories if r.repo.lower() not in hidden)
+            )
+            for view in found.sources
+        )
+        return dataclasses.replace(
+            found,
+            sources=sources,
+            extras=tuple(e for e in found.extras if e.lower() not in hidden),
+            extra_candidates=tuple(c for c in found.extra_candidates if c.lower() not in hidden),
+        )
+
+    async def listed(self, user_id: str, *, refresh: bool = False) -> PersonRepos:
+        """The listing as it is: every repository each source reaches, hidden ones marked. The route answers
+        this so the manage dialog can show a hidden repository while the panel leaves it out."""
+        found = await self._raw(user_id, refresh)
+        hidden = {h.lower() for h in self._store.hidden_repos(user_id)}
+        sources = tuple(
+            dataclasses.replace(
+                view,
+                repositories=tuple(
+                    dataclasses.replace(r, hidden=r.repo.lower() in hidden) for r in view.repositories
+                ),
+            )
+            for view in found.sources
+        )
+        return dataclasses.replace(found, sources=sources)
+
+    async def _raw(self, user_id: str, refresh: bool) -> PersonRepos:
+        """One fetch per source, cached: the raw listing the rule and the route both derive from."""
         views = []
         for s in self._sources.values():
-            view = await self._source_view(user_id, s, refresh_lists)
-            views.append(
-                dataclasses.replace(
-                    view,
-                    repositories=tuple(r for r in view.repositories if r.repo.lower() not in hidden),
-                )
-            )
-        candidates = await self._extra_candidates(refresh_candidates)
+            views.append(await self._source_view(user_id, s, refresh))
+        candidates = await self._extra_candidates(refresh)
         wanted = {c.lower() for c in candidates}
-        extras = tuple(
-            p for p in self._store.pins(user_id) if p.lower() in wanted and p.lower() not in hidden
-        )
-        return PersonRepos(tuple(views), extras, tuple(c for c in candidates if c.lower() not in hidden))
+        extras = tuple(p for p in self._store.pins(user_id) if p.lower() in wanted)
+        return PersonRepos(user_id, tuple(views), extras, candidates)
 
     async def access(self, user_id: str, repo: str, *, fresh: bool = False) -> Access | None:
-        found = await self._view_of(user_id, fresh, False)
+        found = await self.view(user_id, refresh=fresh)
         name = repo.lower()
         if fresh and any(v.linked and v.error for v in found.sources):
             return None  # a live listing was asked for and failed: never grant from the stale one
@@ -104,7 +127,7 @@ class RepoAccess:
         """The refusal, or None when the person may have airlie push `repo` for them."""
         if not self._sources:
             return None  # the mirror's own rule decides
-        found = await self._view_of(user_id, True, False)
+        found = await self.view(user_id, refresh=True)
         name = repo.lower()
         if any(v.linked and v.error for v in found.sources):
             return f"airlie could not check your access to {repo} on GitHub: try again"

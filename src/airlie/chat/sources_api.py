@@ -135,8 +135,10 @@ def sources_router(
         user = who(request)
         if user is None:
             return error("not signed in", 401)
-        found = await access.view(user, refresh=refresh)
-        hidden = {h.lower() for h in (store.hidden_repos(user) if store is not None else [])}
+        # the route answers the listing as it is: the hidden flag rides on each repository, and the panel's
+        # own lists (RepoAccess.view) carry only the visible ones, so the manage dialog can show a hidden
+        # repository and the panel can leave it out without a second round trip
+        listed = await access.listed(user, refresh=refresh)
         missing: list[dict[str, Any]] = [
             {
                 "name": n,
@@ -167,18 +169,18 @@ def sources_router(
                             "private": r.private,
                             "push": r.push,
                             "url": r.url,
-                            "hidden": r.repo.lower() in hidden,
+                            "hidden": r.hidden,
                         }
                         for r in v.repositories
                     ],
                     "error": v.error,
                     "listed_at": v.listed_at,
                 }
-                for v in found.sources
+                for v in listed.sources
             ]
             + missing,
-            "extras": list(found.extras),
-            "extra_candidates": list(found.extra_candidates),
+            "extras": list(listed.extras),
+            "extra_candidates": list(listed.extra_candidates),
         }
 
     @router.post("/sources/{source}/link", status_code=201)

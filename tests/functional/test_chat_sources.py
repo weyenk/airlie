@@ -565,9 +565,10 @@ def test_hiding_a_repository_removes_it_from_the_persons_listing(world: World) -
     assert world.hints == [("chat", None)]  # the feed hint, so the panel refetches
     listing = world.listing(world.noah)
     (source,) = listing["sources"]
-    assert [repo["repo"] for repo in source["repositories"]] == ["o/r"]
-    # hiding leaves the GitHub installation alone: o/r is still reached by the source, so it does not
-    # become an extra candidate
+    # the route answers the listing as it is: the hidden repository is still there, marked hidden
+    assert [repo["repo"] for repo in source["repositories"]] == ["o/r", "weyenk/airlie"]
+    assert [repo["hidden"] for repo in source["repositories"]] == [False, True]
+    # hiding leaves the GitHub installation alone, so the source still reaches both repositories
     assert listing["extra_candidates"] == ["local/only"]
 
 
@@ -592,8 +593,13 @@ def test_hiding_is_per_person(world: World) -> None:
 
     (noah_source,) = world.listing(world.noah)["sources"]
     (ashley_source,) = world.listing(world.ashley)["sources"]
-    assert [repo["repo"] for repo in noah_source["repositories"]] == ["weyenk/airlie"]
+    # the route answers the listing as it is: the hidden repository is marked, and only for the person who
+    # hid it
+    assert [repo["repo"] for repo in noah_source["repositories"]] == ["o/r", "weyenk/airlie"]
+    assert [repo["hidden"] for repo in noah_source["repositories"]] == [True, False]
+    # ashley's own listing is untouched: o/r is still visible to them
     assert [repo["repo"] for repo in ashley_source["repositories"]] == ["o/r"]
+    assert [repo["hidden"] for repo in ashley_source["repositories"]] == [False]
 
 
 def test_hiding_again_is_409_and_restoring_bring_it_back(world: World) -> None:
@@ -646,5 +652,7 @@ def test_a_hidden_local_checkout_is_not_an_extra(world: World) -> None:
     assert hidden.status_code == 204
 
     listing = world.listing(world.noah)
-    assert listing["extras"] == []
-    assert listing["extra_candidates"] == []
+    # the route answers the listing as it is: local/only is still an extra candidate and still pinned, so it
+    # stays in the listing; the panel's own lists (view) leave it out, which is what hides it
+    assert listing["extras"] == ["local/only"]
+    assert listing["extra_candidates"] == ["local/only"]
