@@ -72,11 +72,22 @@ class RepoAccess:
         return await self._view_of(user_id, refresh, refresh)
 
     async def _view_of(self, user_id: str, refresh_lists: bool, refresh_candidates: bool) -> PersonRepos:
-        views = tuple([await self._source_view(user_id, s, refresh_lists) for s in self._sources.values()])
+        hidden = {h.lower() for h in self._store.hidden_repos(user_id)}
+        views = []
+        for s in self._sources.values():
+            view = await self._source_view(user_id, s, refresh_lists)
+            views.append(
+                dataclasses.replace(
+                    view,
+                    repositories=tuple(r for r in view.repositories if r.repo.lower() not in hidden),
+                )
+            )
         candidates = await self._extra_candidates(refresh_candidates)
         wanted = {c.lower() for c in candidates}
-        extras = tuple(p for p in self._store.pins(user_id) if p.lower() in wanted)
-        return PersonRepos(views, extras, candidates)
+        extras = tuple(
+            p for p in self._store.pins(user_id) if p.lower() in wanted and p.lower() not in hidden
+        )
+        return PersonRepos(tuple(views), extras, tuple(c for c in candidates if c.lower() not in hidden))
 
     async def access(self, user_id: str, repo: str, *, fresh: bool = False) -> Access | None:
         found = await self._view_of(user_id, fresh, False)

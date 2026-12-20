@@ -27,7 +27,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from airlie import __version__
+from airlie.agents.store import AgentStore
 from airlie.auth.api import PUBLIC_PATHS, auth_router, set_session_cookie
+from airlie.auth.oidc_wiring import build_oidc_flow
 from airlie.auth.principal import SESSION_COOKIE, NotInvited, Principal, Resolver
 from airlie.auth.store import AuthStore
 from airlie.board import BoardStore
@@ -91,6 +93,7 @@ from airlie.sources.access import RepoAccess
 from airlie.sources.github import GitHubSource
 from airlie.sources.protocol import RepoSource
 from airlie.sources.vault import TokenVault
+from airlie.squads.store import SquadStore
 from airlie.story.board import BoardError
 from airlie.story.diagnosis import diagnosis_json, latest, read_diagnosis
 from airlie.story.epic import REPOSITORY
@@ -98,7 +101,6 @@ from airlie.story.fixes import home_checkout
 from airlie.story.jobs import publish_workflow
 from airlie.story.mockups import OPTION_FILE, mockup_dir, record_pick
 from airlie.story.model import StoryBusy, StoryError, StoryRunning, StorySetupError
-from airlie.story.phase import paused, set_paused
 from airlie.story.publish import Publisher, PublishError
 from airlie.story.restart import FRESH, RestartError, RestartIncomplete
 from airlie.story.state import STAGES
@@ -480,15 +482,6 @@ class InitiativeRequest(BaseModel):
         return list(dict.fromkeys(v))
 
 
-class LineRequest(BaseModel):
-    """The line's one switch (planning-line P5b, D7): `paused` true holds every lane's next job (a running
-    one finishes), false lets them go."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    paused: bool
-
-
 class RestartRequest(BaseModel):
     """Where to start a story over from (`from`): `refine` (from scratch, the default), a later step
     (`layers`, `amigos`, `packages`) or `layer-NN` (airlie.story.restart)."""
@@ -538,7 +531,7 @@ def _leftover_sweep(cfg: AirlieConfig, threads: Any) -> Callable[[], Any]:
 
     log_dir = cfg.observability.state_dir.expanduser() / "boxes" / "logs"
 
-    def box_for(name: str) -> Any:
+    def box_for(name: str, backend: str | None = None) -> Any:
         log_dir.mkdir(parents=True, exist_ok=True)
         return TartBox(name, log_dir=log_dir)
 
@@ -662,6 +655,8 @@ def create_app(
     story_adopt: Callable[..., Any] | None = None,
     auth_store: AuthStore | None = None,
     update_store: UpdateStore | None = None,
+    squads: SquadStore | None = None,
+    agents: AgentStore | None = None,
     now: Callable[[], float] = time.time,
     next_dir: Path | None = None,
     manager: Manager | None = None,
@@ -717,6 +712,11 @@ def create_app(
     restart_story = story_restart or _story_restart_factory()
     adopt_story = story_adopt or _story_adopt_factory()
     board = BoardStore(cfg.observability.state_dir.expanduser() / "board.sqlite", prefix=cfg.board.prefix)
+    # The per-person stores: built here so a serve that was never handed one still answers its routes. A test
+    # may stand its own in by passing squads or agents.
+    state = cfg.observability.state_dir.expanduser()
+    squads = squads or SquadStore(state / "squads.sqlite")
+    agents = agents or AgentStore(state / "agents.sqlite")
     dispatcher = build_dispatcher(
         cfg,
         board,
@@ -831,15 +831,32 @@ def create_app(
         return response
 
     def _renew_session(request: Request, response: Response) -> None:
-        """A sign-in with under half its days left is extended on use (same token, so a request in flight
-        with the old cookie keeps working); an idle one runs out."""
+        """A sign-in with under half its life left is extended on use (same token, so a request in flight with
+        the old cookie keeps working); an idle one runs out.
+
+        How far it may be extended is the store's answer rather than this function's: `session_renewal`
+        pairs the expiry with a ceiling, and a session minted through an IdP carries one
+        (`auth.oidc.session_hours`, fixed when the callback minted it). Renewing such a session to
+        `session_days` would be exactly the drift the spec names — a person the IdP has already deactivated
+        holding a self-renewing airlie cookie — and this is the only place it can be prevented, because the
+        route that minted the session is not the one renewing it.
+        So the extension is clamped to the ceiling, and a session already at it is left alone entirely: no
+        Set-Cookie, so the browser's own expiry is not pushed out from under it either.
+        """
         token = request.cookies.get(SESSION_COOKIE)
         if token is None:
             return
-        left = store.session_expires_at(token)
-        if left is not None and left - now() < cfg.auth.session_days * 86400 / 2:
-            store.extend_session(token, cfg.auth.session_days)
-            set_session_cookie(response, request, cfg.auth, token, cfg.auth.session_days)
+        left, ceiling = store.session_renewal(token)
+        if left is None:
+            return
+        horizon = cfg.auth.session_days * 86400
+        if left - now() >= horizon / 2:
+            return  # still young: nothing to do, and no Set-Cookie to write
+        limit = horizon if ceiling is None else min(horizon, ceiling - now())
+        if limit <= 0:
+            return  # at or past its ceiling: it ends on its own, and signing in again is the way back
+        store.extend_session(token, limit / 86400)
+        set_session_cookie(response, request, cfg.auth, token, limit)
 
     app.include_router(
         auth_router(
@@ -848,6 +865,7 @@ def create_app(
             cfg.auth,
             now=now,
             update_panel=cfg.update.enabled and cfg.update.panel,
+            oidc=build_oidc_flow(cfg, store=store, transport=transport, now=now),
         )
     )
 
@@ -943,7 +961,8 @@ def create_app(
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        # `line` kept for clients that still read it; the timer ticker is gone — no last_tick / lanes.
+        # `line` kept for clients that still read it; the timer ticker is gone, and with the beat the lanes
+        # that filled it — no last_tick / lanes to report.
         return {
             "status": "ok",
             "roles": list(cfg.roles),
@@ -954,8 +973,6 @@ def create_app(
             "line": {
                 "last_tick": None,
                 "line": None,
-                "paused": paused(cfg.observability.state_dir.expanduser()),
-                "lanes": {"build": None, "plan": None},
             },
         }
 
@@ -1093,7 +1110,7 @@ def create_app(
     async def attach_for(
         principal: Principal, msgs: list[dict[str, Any]], vision: bool
     ) -> list[dict[str, Any]]:
-        """`vision` is the chat's persona's: whether its model takes pictures."""
+        """`vision` is the chat role's: whether its model takes pictures."""
         return await attach_uploads(msgs, uploads, can_see=lambda u: may_see(principal, u), vision=vision)
 
     chat_threads = ThreadStore(
@@ -1187,6 +1204,7 @@ def create_app(
             live_ids=model_live_ids or _live_model_ids(cfg, client),
             chat_slot=dispatcher.request_chat_slot,
             engine_probe=chat_prober,
+            agents=agents,
         )
     )
     app.include_router(
@@ -1199,6 +1217,19 @@ def create_app(
     app.include_router(
         pins_router(store, lambda topic, key: feed.publish(topic, key), repo_access, known_repos)
     )
+    if squads is not None:
+        from airlie.cli import _http_engine
+        from airlie.engine.protocol import Engine
+        from airlie.squads.api import squads_router
+
+        def squad_engine(role: str) -> Engine:
+            """The engine a squad member runs on: its role's own, as a tool's run is."""
+            return _http_engine(cfg, cfg.engine_for_role(role), transport=transport)
+
+        app.include_router(squads_router(cfg, squads, squad_engine))
+    from airlie.agents.api import agents_router
+
+    app.include_router(agents_router(cfg, agents))
     app.include_router(
         sources_router(
             repo_access,
@@ -1206,6 +1237,7 @@ def create_app(
             lambda topic, key: feed.publish(topic, key),
             configured=cfg.chat.sources,
             clock=now,
+            store=store,
         )
     )
 
@@ -1704,21 +1736,15 @@ def create_app(
         except StoryNotFound as e:
             raise HTTPException(404, str(e)) from None
 
-    @app.post("/v1/airlie/line")
-    async def line_switch(req: LineRequest) -> dict[str, Any]:
-        """Pause or resume the line (`<state_dir>/line.paused`): the line row (no timer tick)."""
-        set_paused(cfg.observability.state_dir.expanduser(), req.paused)
-        return await asyncio.to_thread(line_row, cfg, board, last_tick=None, now=now())
-
     @app.get("/v1/airlie/line")
     async def line_get() -> dict[str, Any]:
-        """The line as one row (planning-line P5b, D11): paused, the gates, what each lane is doing, the hours
-        queued, the blocked stories with their diagnosis and fix card."""
+        """The line as one row (planning-line P5b, D11): the gates, the hours queued, the blocked stories with
+        their diagnosis and fix card."""
         return await asyncio.to_thread(line_row, cfg, board, last_tick=None, now=now())
 
     @app.get("/v1/airlie/line/events")
     async def line_events_get(limit: int = Query(100, ge=1, le=1000)) -> dict[str, Any]:
-        """The tail of the line's own log (`line/events.jsonl`): ticks, gates, lanes, pauses, fixes."""
+        """The tail of the line's own log (`line/events.jsonl`): ticks, gates, pauses, fixes."""
         return {"events": line_events_tail(cfg.observability.state_dir.expanduser(), limit)}
 
     @app.get("/v1/airlie/line/stats")

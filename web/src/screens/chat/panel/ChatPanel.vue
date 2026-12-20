@@ -6,6 +6,7 @@ import PanelChatRow from "./PanelChatRow.vue";
 import PanelRepository from "./PanelRepository.vue";
 import PinPicker from "./PinPicker.vue";
 import ConnectSource from "./ConnectSource.vue";
+import ManageRepositories from "./ManageRepositories.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorBanner from "@/components/ErrorBanner.vue";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ const pins = usePins();
 const repositories = useRepositories();
 const chat = useChatStore();
 const failed = ref<Error | undefined>();
+const managing = ref(false);
 
 const extraRepos = computed(() => new Set(repositories.view?.extras ?? []));
 const groups = computed(() => sessions.grouped(repositories.shown));
@@ -46,10 +48,10 @@ function pick(id: string): void {
   emit("pick", id);
 }
 
-async function create(kind: "plain" | "repository", repo?: string): Promise<void> {
+async function create(kind: "plain" | "repository", repo?: string, backend?: string): Promise<void> {
   failed.value = undefined;
   try {
-    pick((await sessions.create(kind, repo)).id);
+    pick((await sessions.create(kind, repo, backend)).id);
   } catch (e) {
     failed.value = e instanceof Error ? e : new Error(String(e));
   }
@@ -167,7 +169,7 @@ function onLinked(): void {
             :current-id="currentId"
             pinned
             :extra="extraRepos.has(g.repo)"
-            @new="(repo) => create('repository', repo)"
+            @new="(repo, backend) => create('repository', repo, backend)"
             @pick="pick"
             @unpin="unpin"
             @remove="remove"
@@ -185,7 +187,7 @@ function onLinked(): void {
         :current-id="currentId"
         pinned
         extra
-        @new="(repo) => create('repository', repo)"
+        @new="(repo, backend) => create('repository', repo, backend)"
         @pick="pick"
         @unpin="unpin"
         @remove="remove"
@@ -197,7 +199,7 @@ function onLinked(): void {
       <template v-if="sessions.loaded">
         <section v-if="groups.other.length" aria-label="Other repositories" class="flex flex-col gap-0.5">
           <h3 class="px-2 pt-3 text-[11px] font-bold tracking-wider text-muted-foreground uppercase">Other repositories</h3>
-          <PanelRepository v-for="g in groups.other" :key="g.repo" :group="g" :current-id="currentId" :pinned="false" @new="(repo) => create('repository', repo)" @pick="pick" @remove="remove" />
+          <PanelRepository v-for="g in groups.other" :key="g.repo" :group="g" :current-id="currentId" :pinned="false" @new="(repo, backend) => create('repository', repo, backend)" @pick="pick" @remove="remove" />
         </section>
       </template>
     </div>
@@ -213,11 +215,15 @@ function onLinked(): void {
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 text-xs text-muted-foreground">
             <span>GitHub: @{{ source.login }}</span>
             <span aria-hidden="true">·</span>
+            <Button size="xs" variant="link" class="h-auto p-0 text-xs" data-test="manage-repos" @click="managing = true">Manage repositories</Button>
+            <span aria-hidden="true">·</span>
             <Button size="xs" variant="link" class="h-auto p-0 text-xs" @click="disconnect(source.name)">Disconnect GitHub</Button>
           </div>
           <p v-if="source.error" role="status" class="px-2 text-xs text-muted-foreground">{{ source.error }}</p>
         </section>
       </template>
     </footer>
+
+    <ManageRepositories :open="managing" @close="managing = false" />
   </aside>
 </template>

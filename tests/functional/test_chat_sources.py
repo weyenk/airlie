@@ -168,8 +168,14 @@ def test_linking_shows_a_code_then_the_persons_repositories(world: World) -> Non
         None,
     )
     assert source["repositories"] == [
-        {"repo": "o/r", "private": True, "push": True, "url": "https://github.com/o/r"},
-        {"repo": "weyenk/airlie", "private": True, "push": True, "url": "https://github.com/weyenk/airlie"},
+        {"repo": "o/r", "private": True, "push": True, "url": "https://github.com/o/r", "hidden": False},
+        {
+            "repo": "weyenk/airlie",
+            "private": True,
+            "push": True,
+            "url": "https://github.com/weyenk/airlie",
+            "hidden": False,
+        },
     ]
     assert ("chat", None) in world.hints
 
@@ -542,3 +548,103 @@ def test_a_source_without_a_client_id_is_listed_as_needing_setup(tmp_path: Path)
             "fix": NO_CLIENT_ID,
         }
     ]
+
+
+# --- hiding a repository from a person's own lists ----------------------------------------------------------
+
+HIDE = "/v1/airlie/chat/sources/github_app/repos"
+
+
+def test_hiding_a_repository_removes_it_from_the_persons_listing(world: World) -> None:
+    world.link(world.noah, "weyenk")
+    world.hints.clear()
+
+    r = world.client.put(f"{HIDE}/weyenk/airlie/hidden", headers=world.noah)
+
+    assert r.status_code == 204
+    assert world.hints == [("chat", None)]  # the feed hint, so the panel refetches
+    listing = world.listing(world.noah)
+    (source,) = listing["sources"]
+    assert [repo["repo"] for repo in source["repositories"]] == ["o/r"]
+    # hiding leaves the GitHub installation alone: o/r is still reached by the source, so it does not
+    # become an extra candidate
+    assert listing["extra_candidates"] == ["local/only"]
+
+
+def test_a_hidden_repository_is_not_offered_to_a_repository_chat(world: World) -> None:
+    world.link(world.noah, "weyenk")
+
+    hidden = world.client.put(f"{HIDE}/weyenk/airlie/hidden", headers=world.noah)
+    assert hidden.status_code == 204
+
+    chat = world.client.post(
+        "/v1/airlie/chat/threads", json={"kind": "repository", "repo": "weyenk/airlie"}, headers=world.noah
+    )
+    assert chat.status_code == 403
+
+
+def test_hiding_is_per_person(world: World) -> None:
+    world.link(world.noah, "weyenk")
+    world.link(world.ashley, "ashley")
+
+    hidden = world.client.put(f"{HIDE}/o/r/hidden", headers=world.noah)
+    assert hidden.status_code == 204
+
+    (noah_source,) = world.listing(world.noah)["sources"]
+    (ashley_source,) = world.listing(world.ashley)["sources"]
+    assert [repo["repo"] for repo in noah_source["repositories"]] == ["weyenk/airlie"]
+    assert [repo["repo"] for repo in ashley_source["repositories"]] == ["o/r"]
+
+
+def test_hiding_again_is_409_and_restoring_bring_it_back(world: World) -> None:
+    world.link(world.noah, "weyenk")
+
+    hidden = world.client.put(f"{HIDE}/weyenk/airlie/hidden", headers=world.noah)
+    assert hidden.status_code == 204
+
+    again = world.client.put(f"{HIDE}/weyenk/airlie/hidden", headers=world.noah)
+    assert again.status_code == 409
+    assert again.json() == {"error": "weyenk/airlie is already hidden"}
+
+    restore = world.client.delete(f"{HIDE}/weyenk/airlie/hidden", headers=world.noah)
+    assert restore.status_code == 204
+    (source,) = world.listing(world.noah)["sources"]
+    assert {repo["repo"] for repo in source["repositories"]} == {"o/r", "weyenk/airlie"}
+
+
+def test_restoring_a_repository_that_is_not_hidden_is_404(world: World) -> None:
+    world.link(world.noah, "weyenk")
+
+    r = world.client.delete(f"{HIDE}/weyenk/airlie/hidden", headers=world.noah)
+
+    assert r.status_code == 404
+    assert r.json() == {"error": "weyenk/airlie is not hidden"}
+
+
+def test_hiding_a_repository_that_is_not_owner_name_is_422(world: World) -> None:
+    world.link(world.noah, "weyenk")
+
+    r = world.client.put(f"{HIDE}/o/a..b/hidden", headers=world.noah)
+
+    assert r.status_code == 422
+    assert r.json() == {"error": "a repository is owner/name"}
+
+
+def test_hiding_routes_without_a_session_are_401(world: World) -> None:
+    put = world.client.put(f"{HIDE}/o/r/hidden")
+    delete = world.client.delete(f"{HIDE}/o/r/hidden")
+
+    assert (put.status_code, delete.status_code) == (401, 401)
+
+
+def test_a_hidden_local_checkout_is_not_an_extra(world: World) -> None:
+    world.link(world.noah, "weyenk")
+    assert world.client.put("/v1/airlie/chat/pins/local/only", headers=world.noah).status_code == 204
+    assert world.listing(world.noah)["extras"] == ["local/only"]
+
+    hidden = world.client.put(f"{HIDE}/local/only/hidden", headers=world.noah)
+    assert hidden.status_code == 204
+
+    listing = world.listing(world.noah)
+    assert listing["extras"] == []
+    assert listing["extra_candidates"] == []

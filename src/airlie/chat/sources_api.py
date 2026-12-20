@@ -11,6 +11,7 @@ failure). Nothing here grants anything from it; access goes through RepoAccess.a
 from __future__ import annotations
 
 import asyncio
+import re
 import secrets
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -21,6 +22,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
 from airlie.auth.principal import Principal
+from airlie.auth.store import AuthStore
 from airlie.sources.access import RepoAccess
 from airlie.sources.protocol import (
     DeviceCode,
@@ -37,6 +39,12 @@ Publish = Callable[[str, str | None], None]
 NO_CLIENT_ID = "set story.github_app.client_id in airlie.local.yaml to connect GitHub"
 TITLES = {"github_app": "GitHub"}
 NO_LINK = "there is no such link in progress: start again"
+REPO_SHAPE = "a repository is owner/name"
+REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/(?!-)[A-Za-z0-9_.-]+")
+
+
+def valid_repo(repo: str) -> bool:
+    return REPO.fullmatch(repo) is not None and ".." not in repo and not repo.endswith("/.")
 
 
 def error(message: str, status: int) -> JSONResponse:
@@ -102,9 +110,11 @@ def sources_router(
     *,
     configured: Iterable[str] | None = None,
     clock: Callable[[], float] = time.time,
+    store: AuthStore | None = None,
 ) -> APIRouter:
     """`sources`: the sources that can link. `configured`: every name chat.sources lists (default: the keys
-    of `sources`); one of them with no source behind it answers 503 with the setting to make."""
+    of `sources`); one of them with no source behind it answers 503 with the setting to make. `store`: the
+    user store, for the hidden-repository route (a person's own hide/restore set)."""
     router = APIRouter(prefix="/v1/airlie/chat")
     known = set(sources) if configured is None else set(configured)
     attempts = LinkAttempts()
@@ -126,6 +136,7 @@ def sources_router(
         if user is None:
             return error("not signed in", 401)
         found = await access.view(user, refresh=refresh)
+        hidden = {h.lower() for h in (store.hidden_repos(user) if store is not None else [])}
         missing: list[dict[str, Any]] = [
             {
                 "name": n,
@@ -151,7 +162,13 @@ def sources_router(
                     "linked": v.linked,
                     "login": v.login,
                     "repositories": [
-                        {"repo": r.repo, "private": r.private, "push": r.push, "url": r.url}
+                        {
+                            "repo": r.repo,
+                            "private": r.private,
+                            "push": r.push,
+                            "url": r.url,
+                            "hidden": r.repo.lower() in hidden,
+                        }
                         for r in v.repositories
                     ],
                     "error": v.error,
@@ -252,6 +269,44 @@ def sources_router(
                 pass
         if not await access.forget(user, source):
             return error(f"you have not linked {found.title}", 404)
+        publish("chat", None)
+        return Response(status_code=204)
+
+    @router.put("/sources/{source}/repos/{owner}/{name}/hidden")
+    async def hide_repo(source: str, owner: str, name: str, request: Request) -> Any:
+        user = who(request)
+        if user is None:
+            return error("not signed in", 401)
+        found = source_of(source)
+        if isinstance(found, JSONResponse):
+            return found
+        if store is None:
+            return error("hiding repositories is not configured on this server", 503)
+        repo = f"{owner}/{name}"
+        if not valid_repo(repo):
+            return error(REPO_SHAPE, 422)
+        hidden = {h.lower() for h in store.hidden_repos(user)}
+        if repo.lower() in hidden:
+            return error(f"{repo} is already hidden", 409)
+        store.hide_repo(user, repo)
+        publish("chat", None)
+        return Response(status_code=204)
+
+    @router.delete("/sources/{source}/repos/{owner}/{name}/hidden")
+    async def unhide_repo(source: str, owner: str, name: str, request: Request) -> Any:
+        user = who(request)
+        if user is None:
+            return error("not signed in", 401)
+        found = source_of(source)
+        if isinstance(found, JSONResponse):
+            return found
+        if store is None:
+            return error("hiding repositories is not configured on this server", 503)
+        repo = f"{owner}/{name}"
+        if not valid_repo(repo):
+            return error(REPO_SHAPE, 422)
+        if not store.unhide_repo(user, repo):
+            return error(f"{repo} is not hidden", 404)
         publish("chat", None)
         return Response(status_code=204)
 
