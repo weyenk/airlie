@@ -22,8 +22,8 @@ const REPOS: PersonRepos = {
       linked: true,
       login: "weyenk",
       repositories: [
-        { repo: "weyenk/airlie", private: true, push: true, url: "https://github.com/weyenk/airlie" },
-        { repo: "weyenk/homenet", private: true, push: true, url: "https://github.com/weyenk/homenet" },
+        { repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "https://github.com/weyenk/airlie" },
+        { repo: "weyenk/homenet", private: true, push: true, hidden: false, url: "https://github.com/weyenk/homenet" },
       ],
       error: null,
       listed_at: 1,

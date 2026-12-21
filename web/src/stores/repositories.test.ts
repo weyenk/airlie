@@ -25,7 +25,7 @@ const VIEW: PersonRepos = {
       title: "GitHub",
       linked: true,
       login: "weyenk",
-      repositories: [{ repo: "weyenk/airlie", private: true, push: true, url: "https://github.com/weyenk/airlie" }],
+      repositories: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "https://github.com/weyenk/airlie" }],
       error: null,
       listed_at: 1,
     },
