@@ -67,6 +67,9 @@ lhr:
 
 chat:
   agents: [architect, reviewer, product, ux, design, docs, research, security]   # roles a person may address with @name; the chat model may route to one
+  kinds:                           # Studio chat tools (plain has no repository, file or shell)
+    plain:
+      tools: [web_search, web_fetch, skill, todo]
   attachments:
     max_image_mb: 20
     max_video_mb: 100

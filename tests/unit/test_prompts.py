@@ -38,3 +38,14 @@ def test_the_chat_prompt_is_not_routable_and_says_replies_are_prose_never_json()
     meta, body = split_frontmatter((ROOT / "prompts/roles/chat.md").read_text())
     assert meta.get("summary") and meta.get("routable") == "false"
     assert "prose" in body and "Never reply with JSON" in body
+
+
+def test_the_chat_prompt_tells_the_model_to_search_and_to_report_a_failed_search() -> None:
+    """Plain Studio chat offers web_search; the prompt has to send the model at that tool, and has to
+    forbid claiming a lookup (or claiming there is no web access) when the search itself failed."""
+    _, body = split_frontmatter((ROOT / "prompts/roles/chat.md").read_text())
+    lowered = body.lower()
+    assert "`web_search`" in body and "`web_fetch`" in body
+    assert "search the web" not in lowered  # the old prompt said chat could not
+    assert "no web access" in lowered
+    assert "search failed" in lowered or "the search failed" in lowered

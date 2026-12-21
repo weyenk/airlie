@@ -47,7 +47,7 @@ engines:
 roles:
   chat:
     prompt: prompts/roles/chat.md
-    model: Qwen3.8-Flash-Next-oQ4e-mtp
+    model: Qwen4-35B-A3B-oQ4e-mtp
     tools: []
     vision: true
     max_context: 131072

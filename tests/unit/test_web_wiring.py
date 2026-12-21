@@ -152,4 +152,6 @@ def test_repo_airlie_yaml_grants_research_web_tools() -> None:
     assert cfg.web.search.kind == "searxng"
     assert cfg.web.search.url == "http://127.0.0.1:8888"
     assert set(cfg.roles["research"].tools or []) >= {"web_search", "web_fetch"}
+    assert "web_search" in cfg.chat.kinds.plain.tools
+    assert "web_fetch" in cfg.chat.kinds.plain.tools
     assert cfg.validate_references() == []

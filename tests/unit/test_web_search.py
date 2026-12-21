@@ -95,6 +95,23 @@ async def test_backend_500_fails_and_logs_error_line(tmp_path: Path) -> None:
 # ---- AC11: the request goes to the configured SearXNG base URL; the fake is the only transport ----
 
 
+async def test_an_unreachable_backend_fails_with_the_searxng_url(tmp_path: Path) -> None:
+    """A down SearXNG must not look like a successful empty search: the tool result names the backend."""
+
+    class Down:
+        def request(self, url: str, timeout_s: float) -> FakeResponse:
+            raise OSError("connection refused")
+
+    tool = WebSearch(SearXNGProvider(BASE_URL, Down()))  # type: ignore[arg-type]
+    r = await tool.run({"query": "vllm mlx"}, search_ctx(tmp_path))
+    assert not r.ok
+    assert "search failed" in r.output
+    assert "searxng unreachable" in r.output
+    assert BASE_URL in r.output
+    rec = json.loads((tmp_path / "run" / "web_search.jsonl").read_text().splitlines()[-1])
+    assert rec["status"] == "error"
+
+
 async def test_request_goes_to_configured_searxng_base_url(tmp_path: Path) -> None:
     client = FakeClient(
         responses=[

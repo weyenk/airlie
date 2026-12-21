@@ -1622,6 +1622,8 @@ def test_committed_catalog_uses_upstream_ids() -> None:
         "Qwen3.5-9B-MLX-4bit",
     }
     assert "fast" not in cfg.models
-    assert cfg.roles["chat"].model == "Qwen3.8-Flash-Next-oQ4e-mtp"
+    assert "Qwen4-35B-A3B-oQ4e-mtp" in cfg.models
+    assert cfg.roles["chat"].model == "Qwen4-35B-A3B-oQ4e-mtp"
+    assert cfg.chat.kinds.plain.tools == ["web_search", "web_fetch", "skill", "todo"]
     assert cfg.roles["architect"].model == "Qwen3.8-27B-oQ4e-mtp"
     assert cfg.engines["workflow"].passthru == {}

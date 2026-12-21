@@ -252,7 +252,12 @@ class SearXNGProvider:
 
     async def search(self, query: str) -> list[dict[str, str]]:
         url = f"{self._base_url}/search?{urlencode({'q': query, 'format': 'json'})}"
-        resp = self._client.request(url, self._timeout_s)
+        try:
+            resp = self._client.request(url, self._timeout_s)
+        except Exception as e:  # noqa: BLE001 - a down backend is an observation, not a crash
+            raise RuntimeError(
+                f"searxng unreachable at {self._base_url} (web_search needs `task searxng:up`): {e}"
+            ) from e
         if resp.status != 200:
             raise RuntimeError(f"searxng returned HTTP {resp.status}")
         data = json.loads(resp.body.decode("utf-8", errors="replace"))
