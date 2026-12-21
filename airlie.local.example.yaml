@@ -20,7 +20,7 @@
 # Job Bus bridge (`task bridge`): hub URL + allowlisted repos here; put BRIDGE_WORKER_SECRET in
 # ~/.config/airlie/bridge.env (chmod 600). Not the ATLASSIAN ~/.config/airlie/.env file.
 # bridge:
-#   job_bus_url: https://airlie-hub.vercel.app/api/v1
+#   job_bus_url: https://hub.openhand.help/api/v1
 #   kinds: [studio, llm]
 #   allowed_repos:
 #     - key: lhr
@@ -28,6 +28,15 @@
 #       default: true
 #     - key: ecff
 #       path: ~/git/ecff-website
+
+# Repository chats on a machine with Portainer and no Tart (the homenet NAS):
+# boxes:
+#   backend: docker
+#   docker_image: ubuntu:24.04
+#   portainer:
+#     url: http://portainer.home.arpa
+#     endpoint_id: 3
+#     api_key_env: PORTAINER_API_KEY   # the token itself stays in the environment
 
 # The board (docs/integrations/story.md, Boards): stories come from airlie's own board by default, in
 # observability.state_dir/board.sqlite, with keys <board.prefix>-<n> (AIR-1, AIR-2, …). `task board:import-jira`

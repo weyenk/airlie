@@ -32,7 +32,8 @@ def rig(tmp_path: Path) -> Iterator[tuple[TestClient, AgentStore]]:
 def _cfg(tmp_path: Path):  # pragma: no cover - the app needs a config; the real one loads from the repo
     from airlie.config import load_config
 
-    return load_config(Path(__file__).resolve().parents[2] / "airlie.yaml", None)
+    root = Path(__file__).resolve().parents[2]
+    return load_config(root / "airlie.yaml", root / "no-local-overrides.yaml")
 
 
 def test_a_person_makes_an_agent_and_sees_it(rig: tuple[TestClient, AgentStore]) -> None:

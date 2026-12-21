@@ -65,7 +65,7 @@ class Thread:
     model: str = ""
     """The upstream model id the thread's turns run on."""
     backend: str | None = None
-    """The execution backend: "tart" (VM) or "local" (host). None: use the server default."""
+    """tart, local, or docker (Portainer). None: use the server default."""
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,7 @@ class ThreadSummary:
     base_ref: str | None
     model: str = ""
     backend: str | None = None
-    """The execution backend: "tart" (VM) or "local" (host). None: the server default."""
+    """tart, local, or docker (Portainer). None: the server default."""
 
 
 def _title_of(message: StoredMessage) -> str:

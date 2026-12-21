@@ -187,6 +187,25 @@ def test_the_softnet_row_is_ok_when_softnet_is_installed(tmp_path: Path) -> None
     assert r.status == "ok"
 
 
+def test_tart_and_softnet_are_not_required_when_the_backend_is_docker(tmp_path: Path) -> None:
+    cfg = make_cfg(
+        tmp_path,
+        {"main": {"kind": "http", "base_url": "http://127.0.0.1:8080/v1", "models": ["team"]}},
+        {"team": "org/model"},
+        extra={
+            "boxes": {
+                "backend": "docker",
+                "portainer": {"url": "http://portainer.example", "endpoint_id": 3},
+            }
+        },
+    )
+    rows = by_name(run_checks(cfg, FakeProbe(tools={**TOOLS_OK, "tart": None, "softnet": None})))
+    assert rows["tart"].status == "ok"
+    assert rows["softnet"].status == "ok"
+    assert rows["portainer"].status == "fail"
+    assert "PORTAINER_API_KEY" in rows["portainer"].detail
+
+
 def test_the_tart_row_is_ok_with_the_image_pulled_and_notes_secrets_are_per_repository(
     tmp_path: Path,
 ) -> None:

@@ -7,7 +7,7 @@ without embedding airlie. The live hub is the shared queue; your product is a **
 
 | Role | Runs where | Holds | Does |
 |------|------------|-------|------|
-| **Hub** (airlie-hub) | Vercel + Supabase | `DATABASE_URL`, `TENANT_SERVICE_KEYS`, `BRIDGE_WORKER_SECRET`, `ALLOWED_KINDS` | Queue, claim, results |
+| **Hub** (airlie-hub) | dobby PGlite volume | `HUB_DATA_DIR`, `TENANT_SERVICE_KEYS`, `BRIDGE_WORKER_SECRET`, `ALLOWED_KINDS` | Queue, claim, results |
 | **Mac bridge** | Studio / Mac | `BRIDGE_WORKER_SECRET`, `AIRLIE_SERVE_API_KEY` in `~/.config/airlie/bridge.env` | Outbound claim → `task serve` |
 | **Product BFF** | Your API (e.g. LHR office Express) | **Your** row in `TENANT_SERVICE_KEYS` as `AIRLIE_HUB_TENANT_KEY` | Verify user → enqueue/list |
 | **Browser / Telegram / mobile UI** | User device | **No** hub secrets | Talk only to your BFF or a channel adapter |
@@ -27,7 +27,7 @@ caller—not the phone.
 ## Product checklist
 
 1. **BFF env (server only)**
-   - `AIRLIE_HUB_URL` — e.g. `https://airlie-hub.vercel.app/api/v1`
+   - `AIRLIE_HUB_URL` — e.g. `https://hub.openhand.help/api/v1`
    - `AIRLIE_HUB_TENANT_KEY` — the value for your `tenant_id` from `TENANT_SERVICE_KEYS`
 2. **Verify the end user** with your existing auth (Supabase JWT, session cookie, …).
 3. **Enqueue** (server → hub):

@@ -14,6 +14,9 @@ def test_box_defaults() -> None:
     b = BoxesSpec()
     assert b.backend == "tart"
     assert b.image == "ghcr.io/cirruslabs/ubuntu:latest"
+    assert b.docker_image == "ubuntu:24.04"
+    assert b.portainer is None
+    assert b.base_image() == b.image
     assert (b.memory_gb, b.cpus, b.disk_gb) == (8.0, 4, 40)
     assert (b.idle_stop_s, b.setup_timeout_s, b.boot_timeout_s) == (900.0, 1800.0, 120.0)
     assert b.network.after_setup == "allow_list"
@@ -31,7 +34,9 @@ def test_boxes_reject_unknown_keys_and_a_bad_backend() -> None:
     with pytest.raises(ValidationError):
         BoxesSpec(nope=1)  # type: ignore[call-arg]
     with pytest.raises(ValidationError):
-        BoxesSpec(backend="docker")  # type: ignore[arg-type]
+        BoxesSpec(backend="qemu")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="portainer"):
+        BoxesSpec(backend="docker")
     with pytest.raises(ValidationError):
         BoxNetworkSpec(nope=1)  # type: ignore[call-arg]
     with pytest.raises(ValidationError):

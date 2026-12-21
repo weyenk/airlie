@@ -108,6 +108,8 @@ class RealProbe:
 def tart_check(cfg: AirlieConfig, probe: SystemProbe) -> CheckResult:
     """Repository chats run in Tart VMs: warn (the rest of airlie works without them) when Tart or the default
     image is missing."""
+    if cfg.boxes.backend != "tart":
+        return CheckResult("tart", "ok", f"boxes.backend is {cfg.boxes.backend}: Tart is not used")
     image = cfg.boxes.image
     if not probe.tool_version("tart"):
         return CheckResult(
@@ -153,6 +155,8 @@ def box_leftovers_check(probe: SystemProbe, now: datetime | None = None) -> Chec
 def softnet_check(cfg: AirlieConfig, probe: SystemProbe) -> CheckResult:
     """A chat VM's network after setup (boxes.network.after_setup: allow_list or off) is filtered by softnet,
     which Tart runs: without it the VM cannot boot, and a repository chat is refused (409) with this line."""
+    if cfg.boxes.backend != "tart":
+        return CheckResult("softnet", "ok", f"boxes.backend is {cfg.boxes.backend}: softnet is not used")
     from airlie.boxes.tart import SOFTNET_HINT
 
     if not probe.tool_version("softnet"):
@@ -160,6 +164,30 @@ def softnet_check(cfg: AirlieConfig, probe: SystemProbe) -> CheckResult:
     return CheckResult(
         "softnet", "ok", f"installed: chat VMs boot with network {cfg.boxes.network.after_setup} after setup"
     )
+
+
+def portainer_check(cfg: AirlieConfig, probe: SystemProbe) -> CheckResult:
+    """Docker repository chats go through Portainer. The token stays in the environment; this only asks
+    whether that endpoint answers."""
+    import os
+
+    if cfg.boxes.backend != "docker":
+        return CheckResult("portainer", "ok", "boxes.backend is not docker: Portainer is not used")
+    spec = cfg.boxes.portainer
+    if spec is None:
+        return CheckResult("portainer", "fail", "boxes.backend docker needs boxes.portainer")
+    if not os.environ.get(spec.api_key_env):
+        return CheckResult(
+            "portainer",
+            "fail",
+            f"{spec.api_key_env} is not set: Portainer's Docker API needs that token",
+        )
+    url = f"{spec.url.rstrip('/')}/api/endpoints/{spec.endpoint_id}"
+    status = probe.http_status(url, headers={"X-API-Key": os.environ[spec.api_key_env]})
+    if status != 200:
+        answered = f"answers {status}" if status is not None else "did not answer"
+        return CheckResult("portainer", "fail", f"{url} {answered}")
+    return CheckResult("portainer", "ok", f"endpoint {spec.endpoint_id} answers at {spec.url}")
 
 
 def web_node_pin(root: Path) -> str:
@@ -320,6 +348,7 @@ def run_checks(cfg: AirlieConfig, probe: SystemProbe, *, root: Path = REPO_ROOT)
     results.append(tart_check(cfg, probe))
     results.append(box_leftovers_check(probe))
     results.append(softnet_check(cfg, probe))
+    results.append(portainer_check(cfg, probe))
     try:
         pin = web_node_pin(root)
     except (OSError, ValueError, KeyError, TypeError) as err:  # no file, not JSON, no engines.node

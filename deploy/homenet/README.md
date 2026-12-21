@@ -32,6 +32,8 @@ reads `image.pull_digest` from it and deploys that digest.
    - `AIRLIE_WORKFLOW_API_KEY` — the engine's Bearer key, if it requires one.
    - `AIRLIE_SERVE_API_KEY` — the serve API key. Serve refuses to start on a routable bind
      (`--host 0.0.0.0`) without a key it will accept.
+   - `PORTAINER_API_KEY` — a Portainer API token. Repository chats use `boxes.backend: docker` and
+     ask Portainer to create the containers; the airlie container has no Docker socket.
 4. **Log in to GHCR** so the box can pull the private image:
    `docker login ghcr.io` with a read-only PAT scoped to the `airlie` package.
 

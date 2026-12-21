@@ -486,12 +486,32 @@ class BoxNetworkSpec(Strict):
         return hosts
 
 
-class BoxesSpec(Strict):
-    """The VMs repository chats run in (one Tart VM per session)."""
+class PortainerSpec(Strict):
+    """How a Docker chat box reaches the engine: Portainer's Docker API proxy, never a socket."""
 
-    backend: Literal["tart", "local"] = Field(default="tart", description="the VM backend")
+    url: str = Field(description="Portainer base URL, reachable from the airlie process")
+    endpoint_id: int = Field(gt=0, description="Portainer environment (endpoint) id")
+    api_key_env: str = Field(
+        default="PORTAINER_API_KEY",
+        description="env var holding the Portainer API token (X-API-Key); never the token itself",
+    )
+
+
+class BoxesSpec(Strict):
+    """The VMs or containers repository chats run in (one per session)."""
+
+    backend: Literal["tart", "local", "docker"] = Field(
+        default="tart", description="tart (VM), local (host), or docker (Portainer)"
+    )
     image: str = Field(
         default="ghcr.io/cirruslabs/ubuntu:latest", description="the image a box is cloned from"
+    )
+    docker_image: str = Field(
+        default="ubuntu:24.04",
+        description="the container image a docker box starts from when the recipe names no base",
+    )
+    portainer: PortainerSpec | None = Field(
+        default=None, description="required when backend is docker: Portainer URL and endpoint"
     )
     memory_gb: float = Field(default=8.0, gt=0, description="memory of a box")
     cpus: int = Field(default=4, gt=0, description="cpus of a box")
@@ -517,6 +537,16 @@ class BoxesSpec(Strict):
         description="how many VMs a person's new repository chats start before their first message (and not "
         "yet used); over it a new chat's VM starts with its first turn",
     )
+
+    def base_image(self) -> str:
+        """The image a recipe with no base starts from: Docker's image, else Tart's."""
+        return self.docker_image if self.backend == "docker" else self.image
+
+    @model_validator(mode="after")
+    def _docker_needs_portainer(self) -> BoxesSpec:
+        if self.backend == "docker" and self.portainer is None:
+            raise ValueError("boxes.backend docker needs boxes.portainer (url and endpoint_id)")
+        return self
 
 
 class BridgeSpec(Strict):

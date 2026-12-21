@@ -19,6 +19,7 @@ _REGISTRY_IMAGE = re.compile(
     rf"(?:/{_COMPONENT})+"  # at least one path component
     r"(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})?"  # a tag or a digest
 )
+_DOCKER_LIBRARY = re.compile(rf"{_COMPONENT}(?::[A-Za-z0-9_][A-Za-z0-9_.-]{{0,127}})?")
 
 
 class RecipeError(EngineError):
@@ -62,7 +63,7 @@ def load_recipe(text: str | None, defaults: BoxesSpec) -> Recipe:
     unknown key, or a `base` that is neither a registry image nor `boxes.image` raises RecipeError naming
     it."""
     if text is None:
-        return Recipe(base=defaults.image)
+        return Recipe(base=defaults.base_image())
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
@@ -76,9 +77,18 @@ def load_recipe(text: str | None, defaults: BoxesSpec) -> Recipe:
             f"{'.'.join(str(p) for p in err['loc']) or '(root)'}: {err['msg']}" for err in e.errors()
         )
         raise RecipeError(f"{RECIPE_PATH}: {problems}") from e
-    if recipe.base is not None and recipe.base != defaults.image and not registry_image(recipe.base):
+    default = defaults.base_image()
+    docker_library = defaults.backend == "docker" and bool(
+        recipe.base and _DOCKER_LIBRARY.fullmatch(recipe.base)
+    )
+    if (
+        recipe.base is not None
+        and recipe.base != default
+        and not registry_image(recipe.base)
+        and not docker_library
+    ):
         raise RecipeError(
             f"{RECIPE_PATH}: base: {recipe.base!r} is not a registry image (host/name[:tag], such as "
-            f"{defaults.image}); a recipe never starts from a local VM"
+            f"{default}); a recipe never starts from a local VM"
         )
-    return recipe if recipe.base else recipe.model_copy(update={"base": defaults.image})
+    return recipe if recipe.base else recipe.model_copy(update={"base": default})

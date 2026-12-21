@@ -31,7 +31,7 @@ export interface JobEventRow {
 }
 
 export interface HubConfig {
-  databaseUrl: string;
+  dataDir: string;
   bridgeWorkerSecret: string;
   tenantServiceKeys: Record<string, string>;
   allowedKinds: string[];

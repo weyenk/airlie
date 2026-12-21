@@ -22,7 +22,7 @@ Bearer tokens must not appear in logs.
 
 | Variable | Required | Purpose |
 |----------|----------|---------|
-| `DATABASE_URL` | yes | Supabase Postgres (owner/service role connection) |
+| `HUB_DATA_DIR` | no | File-backed PGlite directory (default `/data/pglite`) |
 | `BRIDGE_WORKER_SECRET` | yes | ≥256-bit shared secret for worker routes |
 | `TENANT_SERVICE_KEYS` | yes | JSON map `{"lhr":"…","ecff":"…"}` |
 | `ALLOWED_KINDS` | no | Comma-separated kind allowlist (default `studio`; production should set `studio,llm`) |

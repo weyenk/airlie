@@ -172,8 +172,10 @@ class RepoSessions:
         if found is not None:
             return found
         resource = self._resource(thread)
-        await resource.box.exists()  # BoxUnavailable, with the install hint, when tart is not there
-        self._network_check(self._configured_network())  # and when softnet is not, for allow_list or off
+        await resource.box.exists()  # BoxUnavailable, with the install hint, when the backend is not there
+        backend = thread.backend or self._cfg.boxes.backend
+        if backend == "tart":
+            self._network_check(self._configured_network())  # softnet, for allow_list or off
         mirror = self._mirror_for(repo, access)
         lock = self._repo_locks.setdefault(thread.repo, asyncio.Lock())
         async with lock:  # one repository's mirror is made and fetched by one chat at a time
@@ -374,9 +376,11 @@ def default_repo_sessions(
     repository under `<state_dir>/chat/mirrors` with its own publisher, as the GitHub App's bot when one is
     configured (else read from `story.repos_root`, and nothing is pushed); a pinned extra is always read
     from its checkout. `access` is the server's rule for who may use which repository."""
+    from airlie.boxes.docker import MISSING, docker_box
     from airlie.boxes.images import SecretStore
     from airlie.boxes.local import LocalBox
     from airlie.boxes.mirror import MirrorError
+    from airlie.boxes.protocol import BackendMissing
     from airlie.boxes.tart import SOFTNET_HINT, TartBox, softnet_installed
     from airlie.story.checkout import find_checkout
     from airlie.story.jobs import github_app
@@ -392,6 +396,11 @@ def default_repo_sessions(
         backend = backend or cfg.boxes.backend
         if backend == "local":
             return LocalBox(name)
+        if backend == "docker":
+            spec = cfg.boxes.portainer
+            if spec is None:
+                raise BackendMissing(MISSING)
+            return docker_box(name, spec.url, spec.endpoint_id, spec.api_key_env)
         # Default to Tart
         log_dir.mkdir(parents=True, exist_ok=True)
         return TartBox(name, log_dir=log_dir)

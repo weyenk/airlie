@@ -1,13 +1,12 @@
-import express from "express";
-import { createPool, poolQueryable } from "./db.js";
 import { loadConfig } from "./config.js";
 import { createApp } from "./createApp.js";
+import { openHubStore } from "./store.js";
 
 const config = loadConfig();
-const pool = createPool(config.databaseUrl);
-const app = createApp({ config, db: poolQueryable(pool) });
+const store = await openHubStore(config.dataDir);
+const app = createApp({ config, db: store.db });
 
-export default app satisfies express.Express;
+export default app;
 
 if (!process.env.VERCEL) {
   const port = Number(process.env.PORT ?? "8787");
@@ -16,15 +15,15 @@ if (!process.env.VERCEL) {
     console.log(`airlie-hub listening on ${host}:${port}`);
   });
 
-  // Containers send SIGTERM before SIGKILL. Without a drain the pool is cut
-  // mid-query and the lease on any in-flight job is left to expire on its own.
+  // Containers send SIGTERM before SIGKILL. Close PGlite so the volume is
+  // consistent if a lease is still held; the next boot requeues lapsed jobs.
   const shutdown = (signal: NodeJS.Signals) => {
     console.log(`airlie-hub ${signal}, closing`);
     server.close(() => {
-      void pool.end().then(
+      void store.close().then(
         () => process.exit(0),
         (err: unknown) => {
-          console.error("pool.end() failed", err);
+          console.error("pglite close failed", err);
           process.exit(1);
         },
       );

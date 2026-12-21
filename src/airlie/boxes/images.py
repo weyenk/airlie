@@ -87,7 +87,7 @@ class Images:
         self._locks: dict[str, asyncio.Lock] = {}
 
     def base_of(self, recipe: Recipe) -> str:
-        return recipe.base or self._spec.image
+        return recipe.base or self._spec.base_image()
 
     def image_name(self, recipe: Recipe, repo: str | None = None) -> str:
         """`airlie-env-<key>`; with `repo` (an image built with that repository's setup secrets) the

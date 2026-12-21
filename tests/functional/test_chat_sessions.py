@@ -123,10 +123,20 @@ def test_a_repository_chats_backend_travels_through_create_and_list(tmp_path: Pa
     assert listed == {made["id"]: "local", plain["id"]: None}
 
 
+def test_a_repository_chat_may_name_the_docker_backend(tmp_path: Path) -> None:
+    c = client_for(tmp_path)
+
+    made = c.post(
+        "/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "docker"}
+    ).json()
+
+    assert made["backend"] == "docker"
+
+
 def test_a_post_threads_with_a_bad_backend_is_422(tmp_path: Path) -> None:
     c = client_for(tmp_path)
 
-    r = c.post("/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "docker"})
+    r = c.post("/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "qemu"})
 
     assert r.status_code == 422
     assert c.get("/v1/airlie/chat/threads").json() == []

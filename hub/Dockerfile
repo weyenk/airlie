@@ -22,6 +22,8 @@ WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
+COPY migrations ./migrations
+COPY scripts ./scripts
 # run as the unprivileged node user (uid 1000); nothing here binds <1024
 USER node
 EXPOSE 8787

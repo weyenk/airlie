@@ -27,10 +27,7 @@ function parseAllowedKinds(raw: string | undefined): string[] {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): HubConfig {
-  const databaseUrl = env.DATABASE_URL?.trim();
-  if (!databaseUrl) {
-    throw new Error("DATABASE_URL is required");
-  }
+  const dataDir = env.HUB_DATA_DIR?.trim() || "/data/pglite";
   const bridgeWorkerSecret = env.BRIDGE_WORKER_SECRET?.trim();
   if (!bridgeWorkerSecret) {
     throw new Error("BRIDGE_WORKER_SECRET is required");
@@ -48,7 +45,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HubConfig {
     throw new Error("MAX_JOB_ATTEMPTS must be an integer ≥ 1");
   }
   return {
-    databaseUrl,
+    dataDir,
     bridgeWorkerSecret,
     tenantServiceKeys: parseTenantKeys(env.TENANT_SERVICE_KEYS),
     allowedKinds: parseAllowedKinds(env.ALLOWED_KINDS),
@@ -60,7 +57,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HubConfig {
 
 export function loadConfigForTests(overrides: Partial<HubConfig> = {}): HubConfig {
   return {
-    databaseUrl: "postgres://local/test",
+    dataDir: "/tmp/hub-pglite-test",
     bridgeWorkerSecret: "test-worker-secret-32-chars-minimum!!",
     tenantServiceKeys: { lhr: "tenant-lhr-key", ecff: "tenant-ecff-key" },
     allowedKinds: ["studio", "llm"],

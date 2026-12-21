@@ -34,9 +34,10 @@ tools:
   output_cap_chars: 20000
   write_file_max_overwrite_lines: 200   # longer existing files change with edit_file, not a rewrite
 mcp: {}                              # name: { command, args, env } — exposed to teams as extra tools
-boxes:                             # the VMs repository chats run in (Tart, one per session)
-  backend: tart
+boxes:                             # the VMs or containers repository chats run in (one per session)
+  backend: tart                    # tart | local | docker (docker talks to Portainer, never a Docker socket)
   image: ghcr.io/cirruslabs/ubuntu:latest
+  docker_image: ubuntu:24.04
   memory_gb: 8
   cpus: 4
   disk_gb: 40
@@ -261,7 +262,7 @@ line:
 # or a model was used by anything else in the last idle_s seconds. Each wait logs one "not claiming:" line to
 # ~/.local/state/airlie/bridge.log (and "idle again, claiming" when it ends).
 # bridge:
-#   job_bus_url: https://your-hub.vercel.app/api/v1
+#   job_bus_url: https://hub.openhand.help/api/v1
 #   worker_secret_env: BRIDGE_WORKER_SECRET
 #   serve_url: http://127.0.0.1:8090
 #   claim_poll_s: 5

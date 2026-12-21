@@ -185,8 +185,8 @@ class NewThread(BaseModel):
     kind: ChatKind
     repo: RepoName | None = None
     base_ref: BaseRef | None = None
-    backend: Literal["tart", "local"] | None = None
-    """The execution backend for a repository chat: "tart" (VM) or "local" (host).
+    backend: Literal["tart", "local", "docker"] | None = None
+    """The execution backend for a repository chat: "tart" (VM), "local" (host), or "docker" (Portainer).
     None: use the server default."""
 
     @model_validator(mode="after")

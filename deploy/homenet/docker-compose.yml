@@ -36,6 +36,8 @@ services:
       AIRLIE_WORKFLOW_API_KEY: ${AIRLIE_WORKFLOW_API_KEY}
       # The serve API key; serve refuses to start on a routable bind without one it will accept.
       AIRLIE_SERVE_API_KEY: ${AIRLIE_SERVE_API_KEY}
+      # Portainer token for repository-chat containers (boxes.backend docker). Never committed.
+      PORTAINER_API_KEY: ${PORTAINER_API_KEY}
       # The config the image ships has no airlie.yaml of its own (the wheel carries none); point at
       # a mounted config so the catalog, roles and engine resolve. Mount it at /etc/airlie/airlie.yaml.
       AIRLIE_CONFIG: /etc/airlie/airlie.yaml

@@ -118,6 +118,18 @@ aggregator:
 fork:
   hypothesis_role: chat
 
+# ---- Repository chat boxes ------------------------------------------------------------------------------------------
+# The NAS has no Tart. Repository chats run as Docker containers that Portainer creates on this box.
+# The API token is a stack Env entry (PORTAINER_API_KEY), never a value in this file. The URL must be
+# reachable from the airlie container; if portainer.home.arpa does not resolve there, use the LAN address.
+boxes:
+  backend: docker
+  docker_image: ubuntu:24.04
+  portainer:
+    url: http://portainer.home.arpa
+    endpoint_id: 3
+    api_key_env: PORTAINER_API_KEY
+
 # ---- Chat -----------------------------------------------------------------------------------------------------------
 chat:
   personas: [architect, reviewer, product]
