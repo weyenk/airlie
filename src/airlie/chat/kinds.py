@@ -1,5 +1,5 @@
 """What each chat kind may use: the per-kind tool registry. A plain chat has no repository, so it holds only
-the web tools, `skill` and `todo`; a repository chat adds the tools of its VM (chat.repo_tools)."""
+the web tools, `skill`, `todo` and `review`; a repository chat adds the tools of its VM (chat.repo_tools)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from airlie.chat.superpowers import SuperpowersLibrary
 from airlie.chat.tools import SkillTool, TodoList, TodoTool
 from airlie.config.schema import ALWAYS_ASK, CHAT_TOOLS, PLAIN_CHAT_FORBIDDEN, AirlieConfig
 from airlie.engine.protocol import Engine
+from airlie.review.tool import ReviewTool
 from airlie.skills.library import Skill
 from airlie.tools.protocol import Tool, ToolContext
 from airlie.tools.registry import ToolRegistry
@@ -95,6 +96,14 @@ def registry_for(
                 tools.append(SkillTool(library, skills_extra))
         elif name == "todo":
             tools.append(TodoTool(todos))
+        elif name == "review":
+            repo_slug = getattr(repo, "repo", None) if repo is not None else None
+            tools.append(
+                ReviewTool(
+                    state_dir=cfg.observability.state_dir,
+                    repo_slug=str(repo_slug) if repo_slug else None,
+                )
+            )
     for tool in tools:
         registry.add(tool)
     return registry
