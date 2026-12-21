@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { useConfirm } from "@/composables/useConfirm";
 import { useRepositories } from "@/stores/repositories";
 
-const props = defineProps<{ open: boolean }>();
+const props = defineProps<{ open: boolean; source: string }>();
 const emit = defineEmits<{ close: [] }>();
 
 const repositories = useRepositories();
@@ -23,7 +23,18 @@ const query = ref("");
 const filter = ref<"all" | "visible" | "hidden">("all");
 const busy = ref<Set<string>>(new Set());
 
-const rows = computed(() => repositories.all);
+type Row = { repo: string; source: string; private: boolean; hidden: boolean; local?: boolean };
+
+const rows = computed<Row[]>(() => [
+  ...repositories.all,
+  ...(repositories.view?.extras ?? []).map((repo) => ({
+    repo,
+    source: props.source,
+    private: false,
+    hidden: repositories.hidden.has(repo.toLowerCase()),
+    local: true,
+  })),
+]);
 
 const visibleCount = computed(() => rows.value.filter((r) => !r.hidden).length);
 
@@ -101,7 +112,7 @@ function onOpenChange(open: boolean): void {
         >
           <div class="min-w-0 grow">
             <p :class="['truncate text-sm font-medium', row.hidden ? 'line-through' : '']">{{ row.repo }}</p>
-            <p class="text-xs text-muted-foreground">{{ row.private ? "Private" : "Public" }}</p>
+            <p class="text-xs text-muted-foreground">{{ row.local ? "Local checkout" : row.private ? "Private" : "Public" }}</p>
           </div>
           <Badge :variant="row.hidden ? 'destructive' : 'secondary'" class="shrink-0">
             {{ row.hidden ? "Hidden" : "Visible" }}

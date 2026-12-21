@@ -27,6 +27,12 @@ const repositories = useRepositories();
 const chat = useChatStore();
 const failed = ref<Error | undefined>();
 const managing = ref(false);
+const managingSource = ref("");
+
+function manage(source: string): void {
+  managingSource.value = source;
+  managing.value = true;
+}
 
 const extraRepos = computed(() => new Set(repositories.view?.extras ?? []));
 const groups = computed(() => sessions.grouped(repositories.shown));
@@ -215,7 +221,7 @@ function onLinked(): void {
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 text-xs text-muted-foreground">
             <span>GitHub: @{{ source.login }}</span>
             <span aria-hidden="true">·</span>
-            <Button size="xs" variant="link" class="h-auto p-0 text-xs" data-test="manage-repos" @click="managing = true">Manage repositories</Button>
+            <Button size="xs" variant="link" class="h-auto p-0 text-xs" data-test="manage-repos" @click="manage(source.name)">Manage repositories</Button>
             <span aria-hidden="true">·</span>
             <Button size="xs" variant="link" class="h-auto p-0 text-xs" @click="disconnect(source.name)">Disconnect GitHub</Button>
           </div>
@@ -224,6 +230,6 @@ function onLinked(): void {
       </template>
     </footer>
 
-    <ManageRepositories :open="managing" @close="managing = false" />
+    <ManageRepositories :open="managing" :source="managingSource" @close="managing = false" />
   </aside>
 </template>

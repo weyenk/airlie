@@ -656,3 +656,4 @@ def test_a_hidden_local_checkout_is_not_an_extra(world: World) -> None:
     # stays in the listing; the panel's own lists (view) leave it out, which is what hides it
     assert listing["extras"] == ["local/only"]
     assert listing["extra_candidates"] == ["local/only"]
+    assert listing["hidden_repos"] == ["local/only"]

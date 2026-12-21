@@ -544,6 +544,32 @@ test("the dialog's filter narrows to hidden repositories and restoring brings on
   expect(w.find('section[aria-label="weyenk/scratch"]').exists()).toBe(true);
 });
 
+test("a hidden pinned local checkout leaves the panel and can be restored from the dialog", async () => {
+  const server = panelServer({
+    linked: true,
+    login: "weyenk",
+    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }],
+    pins: ["local/only"],
+    repos: ["local/only"],
+    hiddenRepos: ["local/only"],
+  });
+  const { w } = await open();
+  expect(w.find('section[aria-label="local/only"]').exists()).toBe(false);
+
+  await w.get('[data-test="manage-repos"]').trigger("click");
+  await flushPromises();
+  const dialog = () => document.body.querySelector('[data-test="manage-repos-dialog"]')!;
+  const row = dialog().querySelector('[data-repo="local/only"]');
+  expect(row).not.toBeNull();
+  expect(row!.textContent).toContain("Hidden");
+
+  const show = dialog().querySelector('[aria-label="Show local/only"]') as HTMLButtonElement;
+  await show.click();
+  await flushPromises();
+  expect(server.hiddenRepos).toEqual([]);
+  expect(w.find('section[aria-label="local/only"]').exists()).toBe(true);
+});
+
 test("unlinked github connect appears in the panel footer", async () => {
   panelServer();
   const { w } = await open();

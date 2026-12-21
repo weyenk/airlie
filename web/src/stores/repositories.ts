@@ -9,6 +9,9 @@ export const useRepositories = defineStore("repositories", () => {
   const live = liveResource("chat", () => personRepositories(wantRefresh));
   const view = computed<PersonRepos | null>(() => live.data.value ?? null);
   const loaded = computed(() => live.data.value !== undefined);
+  const hidden = computed<Set<string>>(
+    () => new Set((live.data.value?.hidden_repos ?? []).map((repo) => repo.toLowerCase())),
+  );
 
   /** Every repository the panel lists: each source's visible repositories, then extras (pin order is extras
    * only). A hidden repository stays on the server but leaves the panel's lists here. */
@@ -16,21 +19,29 @@ export const useRepositories = defineStore("repositories", () => {
     const value = live.data.value;
     if (!value) return [];
     const fromSources = (value.sources ?? []).flatMap((s) =>
-      s.repositories.filter((r) => !r.hidden).map((r) => r.repo),
+      s.repositories
+        .filter((r) => !r.hidden && !hidden.value.has(r.repo.toLowerCase()))
+        .map((r) => r.repo),
     );
-    return [...fromSources, ...value.extras];
+    const extras = value.extras.filter((repo) => !hidden.value.has(repo.toLowerCase()));
+    return [...fromSources, ...extras];
   });
 
-  /** Every listed repository with its source, for the manage dialog's rows. */
+  /** Every listed source repository with its source, for the manage dialog's rows. */
   const all = computed<{ repo: string; source: string; private: boolean; hidden: boolean }[]>(() => {
     const value = live.data.value;
     if (!value) return [];
     return (value.sources ?? []).flatMap((s) =>
-      s.repositories.map((r) => ({ repo: r.repo, source: s.name, private: r.private, hidden: r.hidden })),
+      s.repositories.map((r) => ({
+        repo: r.repo,
+        source: s.name,
+        private: r.private,
+        hidden: r.hidden || hidden.value.has(r.repo.toLowerCase()),
+      })),
     );
   });
 
-  /** Hide or restore `repo`; the server's answer replaces the listing whole. */
+  /** Hide or restore `repo`, then reload the listing. */
   async function setHidden(source: string, repo: string, hidden: boolean): Promise<void> {
     if (hidden) await hideRepo(source, repo);
     else await unhideRepo(source, repo);
@@ -53,6 +64,7 @@ export const useRepositories = defineStore("repositories", () => {
   return {
     view,
     loaded,
+    hidden,
     shown,
     all,
     setHidden,

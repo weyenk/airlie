@@ -304,6 +304,24 @@ async def test_a_list_kept_through_failures_ages_out(world: Callable[..., World]
     assert await w.access.access("u-noah", "o/r") is None
 
 
+async def test_fresh_access_and_may_push_keep_the_candidate_cache(world: Callable[..., World]) -> None:
+    w = world()
+    await w.link("noah")
+    await w.access.view("u-noah")  # prime both listing caches
+    calls = 0
+
+    async def local_names() -> list[str]:
+        nonlocal calls
+        calls += 1
+        return LOCAL
+
+    w.access._local_names = local_names  # type: ignore[method-assign]
+
+    assert await w.access.access("u-noah", "o/r", fresh=True) == "source"
+    assert await w.access.may_push("u-noah", "o/r") is None
+    assert calls == 0
+
+
 async def test_forget_during_a_slow_refresh_leaves_no_link(world: Callable[..., World]) -> None:
     w = world()
     first = await w.link("noah")

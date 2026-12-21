@@ -50,15 +50,14 @@ function personRepos(server: PanelServer) {
         title: "GitHub",
         linked: server.linked,
         login: server.login,
-        // the server lists every repository the App is installed on and marks which the person hid; the
-        // panel's own lists only carry the visible ones (see `useRepositories.shown`)
-        repositories: server.githubRepos.map((r) => ({ ...r, hidden: hidden.has(r.repo) })),
+        repositories: server.githubRepos.map((r) => ({ ...r, hidden: r.hidden || hidden.has(r.repo) })),
         error: server.sourceError,
         listed_at: server.linked ? 1 : null,
       },
     ],
-    extras: server.pins.filter((p) => !hidden.has(p)),
-    extra_candidates: server.repos.filter((p) => !hidden.has(p)),
+    extras: [...server.pins],
+    extra_candidates: [...server.repos],
+    hidden_repos: [...server.hiddenRepos],
   };
 }
 

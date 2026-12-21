@@ -18,7 +18,12 @@ export type SourceView = {
   fix?: string;
 };
 
-export type PersonRepos = { sources: SourceView[]; extras: string[]; extra_candidates: string[] };
+export type PersonRepos = {
+  sources: SourceView[];
+  extras: string[];
+  extra_candidates: string[];
+  hidden_repos?: string[];
+};
 
 export type LinkStart = {
   link_id: string;
