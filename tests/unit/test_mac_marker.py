@@ -1,5 +1,5 @@
-"""The `mac` marker (tests/conftest.py): a test that needs mlx or macOS's sandbox-exec is skipped off a Mac
-with mlx, the Linux test image among those places, and the skip says why."""
+"""The `mac` marker (tests/conftest.py): a test marked mac is skipped off a Mac with mlx, the Linux test
+image among those places, and the skip says why."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ class Item:
 def test_only_mac_tests_get_the_skip_and_first_so_its_reason_is_reported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """First and a skipif: pytest reports the first skipif that holds, and a sandbox test has its own."""
+    """First and a skipif: pytest reports the first skipif that holds."""
     monkeypatch.setattr(conftest.sys, "platform", "linux")
     mac, other = Item(mac=True), Item(mac=False)
     conftest.pytest_collection_modifyitems(None, [mac, other])  # type: ignore[arg-type,list-item]

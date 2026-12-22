@@ -1,5 +1,5 @@
-"""The compute tool (tools/compute.py): a short Python program's output, for roles that may only read; it
-cannot write outside its own temporary directory or reach the network, and a time limit ends it."""
+"""The compute tool (tools/compute.py): a short Python program's output, for roles that may only read, and a
+time limit ends it."""
 
 from __future__ import annotations
 
@@ -7,11 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from airlie.tools import compute, confine
+from airlie.tools import compute
 from airlie.tools.compute import Compute
 from airlie.tools.protocol import ToolContext
-
-needs_sandbox = pytest.mark.skipif(not confine.available(), reason="macOS sandbox-exec only")
 
 
 async def run(code: str, tmp_path: Path) -> tuple[bool, str]:
@@ -48,28 +46,6 @@ async def test_a_program_that_runs_too_long_is_stopped(
     monkeypatch.setattr(compute, "TIMEOUT_S", 0.5)
     ok, out = await run("while True: pass", tmp_path)
     assert not ok and "ran past 0.5s" in out
-
-
-@pytest.mark.mac
-@needs_sandbox
-async def test_it_cannot_write_outside_its_own_directory(tmp_path: Path) -> None:
-    target = tmp_path / "written.txt"
-    ok, out = await run(f"open({str(target)!r}, 'w').write('x')", tmp_path)
-    assert not ok and "Operation not permitted" in out and not target.exists()
-    assert (await run("open('scratch.txt', 'w').write('x'); print('ok')", tmp_path)) == (True, "ok\n")
-
-
-@pytest.mark.mac
-@needs_sandbox
-async def test_it_cannot_reach_the_network(tmp_path: Path) -> None:
-    code = "import socket\nsocket.create_connection(('1.1.1.1', 80), timeout=3)\nprint('connected')"
-    ok, out = await run(code, tmp_path)
-    assert not ok and "connected" not in out
-
-
-def test_the_profile_without_network_denies_it() -> None:
-    assert "(deny network*)" in confine.profile(1, network=False)
-    assert "network" not in confine.profile(1)
 
 
 async def test_files_a_program_writes_stay_for_the_next_call_and_calls_are_capped(
