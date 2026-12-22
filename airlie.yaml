@@ -67,9 +67,12 @@ lhr:
 
 chat:
   agents: [architect, reviewer, product, ux, design, docs, research, security]   # roles a person may address with @name; the chat model may route to one
-  kinds:                           # Studio chat tools (plain has no repository, file or shell)
+  kinds:                           # Studio chat tools. Plain has no repository. Repository chat reads the checkout.
     plain:
       tools: [web_search, web_fetch, skill, todo]
+    repository:
+      tools: [read_file, list_dir, grep, skill, todo, task, web_search, web_fetch]
+      ask_first: [push_branch, open_pr, build_image]
   attachments:
     max_image_mb: 20
     max_video_mb: 100

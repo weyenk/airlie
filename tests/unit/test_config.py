@@ -1445,8 +1445,7 @@ def test_notifications_push_hosts_can_be_replaced_and_rejects_non_hosts(tmp_path
 # ---- chat kinds and superpowers ----
 
 _REPO_TOOLS = [
-    "read_file", "write_file", "edit_file", "list_dir", "grep", "shell", "run_tests", "git",
-    "compute", "skill", "todo", "task", "web_search", "web_fetch", "push_branch", "open_pr",
+    "read_file", "list_dir", "grep", "skill", "todo", "task", "web_search", "web_fetch",
 ]  # fmt: skip
 
 
@@ -1625,5 +1624,15 @@ def test_committed_catalog_uses_upstream_ids() -> None:
     assert "Qwen4-35B-A3B-oQ4e-mtp" in cfg.models
     assert cfg.roles["chat"].model == "Qwen4-35B-A3B-oQ4e-mtp"
     assert cfg.chat.kinds.plain.tools == ["web_search", "web_fetch", "skill", "todo"]
+    assert cfg.chat.kinds.repository.tools == [
+        "read_file",
+        "list_dir",
+        "grep",
+        "skill",
+        "todo",
+        "task",
+        "web_search",
+        "web_fetch",
+    ]
     assert cfg.roles["architect"].model == "Qwen3.8-27B-oQ4e-mtp"
     assert cfg.engines["workflow"].passthru == {}

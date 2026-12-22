@@ -1,5 +1,6 @@
 """What each chat kind may use: the per-kind tool registry. A plain chat has no repository, so it holds only
-the web tools, `skill` and `todo`; a repository chat adds the tools of its VM (chat.repo_tools)."""
+the web tools, `skill` and `todo`; a repository chat adds the readonly tools of its VM by default
+(chat.repo_tools). Writes, the shell and publishing are offered only when the kind lists them."""
 
 from __future__ import annotations
 

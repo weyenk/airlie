@@ -34,6 +34,12 @@ def cfg() -> AirlieConfig:
     cfg = load_config(ROOT / "airlie.yaml", ROOT / "no-such-local.yaml").model_copy(deep=True)
     cfg.chat.task.roles = ["architect"]
     cfg.chat.task.default_role = "architect"
+    # This suite checks a subagent that writes; the shipped repository chat is readonly.
+    cfg.chat.kinds.repository.tools = [
+        *cfg.chat.kinds.repository.tools,
+        "write_file",
+        "edit_file",
+    ]
     return cfg
 
 

@@ -49,3 +49,13 @@ def test_the_chat_prompt_tells_the_model_to_search_and_to_report_a_failed_search
     assert "search the web" not in lowered  # the old prompt said chat could not
     assert "no web access" in lowered
     assert "search failed" in lowered or "the search failed" in lowered
+
+
+def test_the_chat_prompt_allows_readonly_repository_reads() -> None:
+    """A repository chat offers read_file, list_dir and grep; the prompt has to send the model at them
+    and must not repeat the old ban on reading a repository."""
+    _, body = split_frontmatter((ROOT / "prompts/roles/chat.md").read_text())
+    lowered = body.lower()
+    assert "`read_file`" in body and "`list_dir`" in body and "`grep`" in body
+    assert "cannot read a repository" not in lowered
+    assert "do not say you cannot read" in lowered

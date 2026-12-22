@@ -32,7 +32,27 @@ VM = "/home/admin/work"
 
 @pytest.fixture(scope="module")
 def cfg() -> AirlieConfig:
-    return load_config(ROOT / "airlie.yaml", ROOT / "no-such-local.yaml")
+    # These tests cover a subagent that can write. The shipped repository chat is readonly.
+    loaded = load_config(ROOT / "airlie.yaml", ROOT / "no-such-local.yaml").model_copy(deep=True)
+    loaded.chat.kinds.repository.tools = [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "list_dir",
+        "grep",
+        "shell",
+        "run_tests",
+        "git",
+        "compute",
+        "skill",
+        "todo",
+        "task",
+        "web_search",
+        "web_fetch",
+        "push_branch",
+        "open_pr",
+    ]
+    return loaded
 
 
 def ctx_for(box: FakeBox, **kw: Any) -> ToolContext:
@@ -303,10 +323,11 @@ def test_a_subagent_is_offered_a_boxed_tool_the_kind_never_asks_about_but_not_th
 def test_the_description_names_the_roles_and_the_default(cfg: AirlieConfig) -> None:
     t = task(cfg, FakeEngine({}))
 
+    held = ", ".join(subagent_tools(cfg))
     assert t.description == (
         "Run a subagent with a fresh context on a role, in this VM, and get its final answer back. It sees "
         "only the prompt you give it (write it so it stands alone: what to do, which files, what to "
-        "return), has the file, shell and git tools but cannot push, open a pull request or start another "
+        f"return), has these tools: {held}, and cannot push, open a pull request or start another "
         "task. Roles: architect, reviewer, product; none means architect."
     )
 

@@ -19,6 +19,7 @@ from airlie.chat.hooks import (
     build_system_prompt,
     default_hooks,
     notify_reply,
+    repository_note,
     slash_section,
 )
 from airlie.chat.kinds import registry_for
@@ -281,6 +282,18 @@ def test_a_plain_chat_prompt_says_there_is_no_repository(
     ) in build_system_prompt(cfg, "plain", library, {})
 
 
+def test_a_repository_chat_prompt_offers_readonly_reads(
+    cfg: AirlieConfig, library: SuperpowersLibrary
+) -> None:
+    text = build_system_prompt(cfg, "repository", library, {})
+    note = repository_note(cfg.chat.kinds.repository.tools)
+
+    assert note in text
+    assert "`read_file`" in note and "`list_dir`" in note and "`grep`" in note
+    assert "Do not change files, run commands, or start work from here." in note
+    assert "write_file" not in note and "shell" not in note
+
+
 def test_the_prompt_lists_slash_commands_and_the_run_skill_body(
     cfg: AirlieConfig, library: SuperpowersLibrary, chat_skills: dict[str, Skill]
 ) -> None:
@@ -497,8 +510,13 @@ def test_the_prompt_is_its_parts_joined_by_blank_lines_and_ends_with_one_newline
     )
 
 
-def test_a_repository_prompt_without_skills_is_the_role_body_alone(cfg: AirlieConfig, tmp_path: Path) -> None:
-    assert build_system_prompt(prompt_cfg(cfg, tmp_path), "repository", None, {}) == "\n\n  Role body.\n"
+def test_a_repository_prompt_without_skills_is_the_kind_note_then_the_role_body(
+    cfg: AirlieConfig, tmp_path: Path
+) -> None:
+    c = prompt_cfg(cfg, tmp_path)
+    assert build_system_prompt(c, "repository", None, {}) == (
+        repository_note(c.chat.kinds.repository.tools) + "\n\n" + "\n\n  Role body.\n"
+    )
 
 
 async def test_the_refusals_say_exactly_what_was_too_many_and_which_skills_exist(

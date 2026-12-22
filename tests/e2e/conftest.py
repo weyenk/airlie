@@ -119,6 +119,25 @@ def _config(root: Path, *, workflows: bool = False) -> AirlieConfig:
             "superpowers": {
                 "path": str(superpowers_tree(root / "superpowers"))
             },  # the turn route needs its library
+            # The redesign scenario reads a file and asks to push. The shipped default is readonly, so
+            # this server turns publishing back on.
+            "kinds": {
+                "repository": {
+                    "tools": [
+                        "read_file",
+                        "list_dir",
+                        "grep",
+                        "skill",
+                        "todo",
+                        "task",
+                        "web_search",
+                        "web_fetch",
+                        "push_branch",
+                        "open_pr",
+                    ],
+                    "ask_first": ["push_branch", "open_pr", "build_image"],
+                }
+            },
         },
         "observability": {"state_dir": str(root / "state")},
     }

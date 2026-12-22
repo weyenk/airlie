@@ -403,8 +403,9 @@ App's client secret at `story.github_app.client_secret_file` (0600) so refresh a
 linked tokens are sealed with `story.github_app.token_key_file` (losing that file drops every link — people
 connect again). See [`docs/integrations/story.md`](docs/integrations/story.md) (*Publishing as a bot*).
 
-A repository chat works on a checkout inside its own Tart VM, one VM per chat. The model's tools (`shell`,
-`run_tests`, file edits, `compute`) run in the VM, never on the host. There is no host fallback: when Tart is
+A repository chat works on a checkout inside its own Tart VM, one VM per chat. By default the chat may read
+that checkout (`read_file`, `list_dir`, `grep`) and search the web; it does not edit, run commands, or publish
+unless `chat.kinds.repository.tools` lists those tools. Tools that do run, run in the VM, never on the host. There is no host fallback: when Tart is
 missing or the VM cannot start, the chat says so and stops. Install Tart with
 `brew install cirruslabs/cli/tart`, and softnet, which filters the VM's network after setup (`allow_list` and
 `off` both need it; without it a repository chat is refused with this line, and `task doctor` has a `softnet`
