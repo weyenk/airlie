@@ -34,15 +34,6 @@ from tests.unit.serve_helpers import TestClient
 
 ELSEWHERE = ("10.0.0.5", 40000)
 BRANCH = f"airlie/chat-{slug_of('t1')}"
-# The shipped repository chat is readonly. This suite exercises writes, the shell and publishing, so the
-# rig adds those tools back. A test of the shipped default builds its own app.
-WRITE_TOOLS = ["write_file", "edit_file", "shell", "run_tests", "git", "compute", "push_branch", "open_pr"]
-
-
-def enable_writes(cfg: Any) -> Any:
-    tools = list(cfg.chat.kinds.repository.tools)
-    cfg.chat.kinds.repository.tools = [*tools, *[name for name in WRITE_TOOLS if name not in tools]]
-    return cfg
 
 
 def chunks(raw: str) -> list[dict[str, Any]]:
@@ -76,7 +67,6 @@ class Rig:
         recipe: str | None = None,
         cfg: Any = None,
         client: tuple[str, int] | None = None,
-        writes: bool = True,
         **app_kw: Any,
     ) -> None:
         self.fakes = RepoFakes(tmp_path) if recipe is None else RepoFakes(tmp_path, recipe=recipe)
@@ -84,8 +74,6 @@ class Rig:
         self.engine = FakeEngine("main")
         self.manager = Manager([self.engine], budget_gb=100.0, clock=StuckClock())
         cfg = cfg or chat_cfg(tmp_path)
-        if writes:
-            enable_writes(cfg)
         app_kw.setdefault("pinnable", pinnable_or)  # no source: the checkouts airlie has are the person's
         self.app = create_app(
             cfg,
@@ -448,23 +436,6 @@ def test_deleting_the_chat_deletes_its_vm(tmp_path: Path) -> None:
     assert r.status_code == 204 and vm.deleted
     assert [s.name for s in rig.manager.status()] == ["main"]
     assert rig.c.get("/v1/airlie/chat/threads").json() == []
-
-
-def test_a_repository_chat_offers_readonly_tools_by_default(tmp_path: Path) -> None:
-    rig = Rig(tmp_path, writes=False)
-
-    rig.post()
-
-    assert tool_names(rig.up.bodies[0]) == {
-        "read_file",
-        "list_dir",
-        "grep",
-        "skill",
-        "todo",
-        "task",
-        "web_search",
-        "web_fetch",
-    }
 
 
 def test_a_plain_chat_still_has_no_repository_tools_and_no_vm(tmp_path: Path) -> None:

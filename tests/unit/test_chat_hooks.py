@@ -278,11 +278,12 @@ def test_a_plain_chat_prompt_says_there_is_no_repository(
 ) -> None:
     assert (
         "This is a plain chat on the host: there is no repository, file or shell; "
-        "skills that need files: do the work inline."
+        "skills that need files: do the work inline. "
+        "Use the readonly tools this chat offers, including `web_search` and `web_fetch`."
     ) in build_system_prompt(cfg, "plain", library, {})
 
 
-def test_a_repository_chat_prompt_offers_readonly_reads(
+def test_a_repository_chat_prompt_offers_the_full_tool_set(
     cfg: AirlieConfig, library: SuperpowersLibrary
 ) -> None:
     text = build_system_prompt(cfg, "repository", library, {})
@@ -290,8 +291,8 @@ def test_a_repository_chat_prompt_offers_readonly_reads(
 
     assert note in text
     assert "`read_file`" in note and "`list_dir`" in note and "`grep`" in note
-    assert "Do not change files, run commands, or start work from here." in note
-    assert "write_file" not in note and "shell" not in note
+    assert "`write_file`" in note and "`shell`" in note
+    assert "Do not change files, run commands, or start work from here." not in note
 
 
 def test_the_prompt_lists_slash_commands_and_the_run_skill_body(

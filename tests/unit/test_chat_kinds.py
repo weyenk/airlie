@@ -246,8 +246,6 @@ async def test_the_registrys_push_tool_belongs_to_the_session_it_was_given(
             return None
 
     ctx = ToolContext(worktree=Path("/w"), box=FakeBox("vm", state="running"))
-    cfg = cfg.model_copy(deep=True)
-    cfg.chat.kinds.repository.tools = [*cfg.chat.kinds.repository.tools, "push_branch"]
     reg = registry_for(
         "repository",
         cfg,

@@ -51,11 +51,12 @@ def test_the_chat_prompt_tells_the_model_to_search_and_to_report_a_failed_search
     assert "search failed" in lowered or "the search failed" in lowered
 
 
-def test_the_chat_prompt_allows_readonly_repository_reads() -> None:
-    """A repository chat offers read_file, list_dir and grep; the prompt has to send the model at them
-    and must not repeat the old ban on reading a repository."""
+def test_the_chat_prompt_gives_a_plain_chat_readonly_tools_and_a_repository_chat_its_reads() -> None:
+    """A plain chat's tools are readonly. A repository chat may read and change its checkout, so the
+    prompt must not tell that chat it cannot read the repository."""
     _, body = split_frontmatter((ROOT / "prompts/roles/chat.md").read_text())
     lowered = body.lower()
+    assert "readonly tools" in lowered
+    assert "`web_search`" in body and "`web_fetch`" in body
     assert "`read_file`" in body and "`list_dir`" in body and "`grep`" in body
-    assert "cannot read a repository" not in lowered
     assert "do not say you cannot read" in lowered

@@ -32,27 +32,7 @@ VM = "/home/admin/work"
 
 @pytest.fixture(scope="module")
 def cfg() -> AirlieConfig:
-    # These tests cover a subagent that can write. The shipped repository chat is readonly.
-    loaded = load_config(ROOT / "airlie.yaml", ROOT / "no-such-local.yaml").model_copy(deep=True)
-    loaded.chat.kinds.repository.tools = [
-        "read_file",
-        "write_file",
-        "edit_file",
-        "list_dir",
-        "grep",
-        "shell",
-        "run_tests",
-        "git",
-        "compute",
-        "skill",
-        "todo",
-        "task",
-        "web_search",
-        "web_fetch",
-        "push_branch",
-        "open_pr",
-    ]
-    return loaded
+    return load_config(ROOT / "airlie.yaml", ROOT / "no-such-local.yaml")
 
 
 def ctx_for(box: FakeBox, **kw: Any) -> ToolContext:

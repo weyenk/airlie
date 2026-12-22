@@ -317,10 +317,9 @@ class ChatKindsSpec(Strict):
     )
     repository: ChatKindSpec = Field(
         default_factory=lambda: ChatKindSpec(
-            # Readonly by default: the chat may look at the checkout and the web, and hand a question
-            # to a specialist. Writes, the shell, tests, git and publishing stay off unless config lists them.
             tools=[
-                "read_file", "list_dir", "grep", "skill", "todo", "task", "web_search", "web_fetch",
+                "read_file", "write_file", "edit_file", "list_dir", "grep", "shell", "run_tests", "git",
+                "compute", "skill", "todo", "task", "web_search", "web_fetch", "push_branch", "open_pr",
             ],
             ask_first=["push_branch", "open_pr", "build_image"],
         )

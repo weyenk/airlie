@@ -26,7 +26,8 @@ HookName = Literal["session_start", "before_turn", "before_tool", "after_tool", 
 REPLY_BODY_CHARS = 120
 PLAIN_NOTE = (
     "This is a plain chat on the host: there is no repository, file or shell; "
-    "skills that need files: do the work inline."
+    "skills that need files: do the work inline. "
+    "Use the readonly tools this chat offers, including `web_search` and `web_fetch`."
 )
 READ_TOOLS = ("read_file", "list_dir", "grep")
 CHANGE_TOOLS = ("write_file", "edit_file", "shell", "run_tests", "git", "push_branch", "open_pr")

@@ -67,9 +67,9 @@ id (sqlite, on by default; admins only). A model that is allowed shows up in Cha
 and in the `task serve` model catalog; one that is not is hidden from all three and refused with a 400 even if
 the upstream still serves it.
 
-Only the `plain` kind exists (`repository` answers 400 until plan 4). A plain chat has no repository: its tools are
-`web_search` and `web_fetch` (when the web tools are configured), `skill` and `todo`; there is no file or shell
-tool. `chat.kinds.<kind>.tools` names them (`ask_first` marks tools to confirm), and `chat.max_steps` caps the
+Only the `plain` kind exists (`repository` answers 400 until plan 4). A plain chat has no repository. Its tools are
+readonly: `web_search` and `web_fetch` (when the web tools are configured), `skill` and `todo`. There is no file
+or shell tool. `chat.kinds.<kind>.tools` names them (`ask_first` marks tools to confirm), and `chat.max_steps` caps the
 tool rounds in a turn. The composer's model dropdown and the `@` agent menu come from `GET /v1/airlie/chat/options`:
 every model an engine serves, and the roles in `chat.agents`; a turn's `model` picks the model, and an `@name` in
 the message picks who answers it.
@@ -403,9 +403,8 @@ App's client secret at `story.github_app.client_secret_file` (0600) so refresh a
 linked tokens are sealed with `story.github_app.token_key_file` (losing that file drops every link — people
 connect again). See [`docs/integrations/story.md`](docs/integrations/story.md) (*Publishing as a bot*).
 
-A repository chat works on a checkout inside its own Tart VM, one VM per chat. By default the chat may read
-that checkout (`read_file`, `list_dir`, `grep`) and search the web; it does not edit, run commands, or publish
-unless `chat.kinds.repository.tools` lists those tools. Tools that do run, run in the VM, never on the host. There is no host fallback: when Tart is
+A repository chat works on a checkout inside its own Tart VM, one VM per chat. The model's tools (`shell`,
+`run_tests`, file edits, `compute`) run in the VM, never on the host. There is no host fallback: when Tart is
 missing or the VM cannot start, the chat says so and stops. Install Tart with
 `brew install cirruslabs/cli/tart`, and softnet, which filters the VM's network after setup (`allow_list` and
 `off` both need it; without it a repository chat is refused with this line, and `task doctor` has a `softnet`
