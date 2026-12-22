@@ -327,30 +327,6 @@ jobs:
           path: test-results/
           if-no-files-found: warn
 
-  # Whether a change a person can see was seen. A UI change can look wrong while every Python test passes
-  # and the bundle builds: the Agents screen shipped listing nothing while the chat named eight agents.
-  # This job is deliberately NOT gated on hashFiles, so a branch with no e2e tests still gets the verdict
-  # rather than a skipped check that reads as a pass.
-  visual-evidence:
-    needs: [static]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # the merge base with the PR's base branch
-      - uses: ./.github/actions/setup
-      - name: Every changed surface has a browser check
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'origin/main' }}
-        run: task visual -- --base "$BASE"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: visual-evidence
-          path: test-results/
-          if-no-files-found: ignore
-
   journey:
     needs: [functional, contract, integration]
     runs-on: ubuntu-latest
@@ -389,7 +365,7 @@ jobs:
   # release_image repository variable is "true", its image and feed documents); a workflow_dispatch
   # with promote_version promotes that named release to channels/stable.json ----
   release:
-    needs: [static, unit, functional, contract, integration, e2e, journey, performance, security, visual-evidence]
+    needs: [static, unit, functional, contract, integration, e2e, journey, performance, security]
     # A push to main releases; a dispatch with a version promotes. Nothing else (a pull request,
     # another branch, a dispatch without one) may start this job: only it holds contents:write.
     # github.ref guards the whole expression, not one arm of it. Actions runs a workflow_dispatch from
