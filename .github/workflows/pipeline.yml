@@ -40,8 +40,8 @@ permissions:
 jobs:
   # ---- stage 1: static ----
   static:
-    # Linux since 2026-11-02: mlx installs on macOS only (pyproject.toml), and the tests and mutants
-    # that need them run on the `mac` and `mutation-mac` jobs (the tests marked `mac`; tests/conftest.py)
+    # Linux since 2026-11-02: mlx installs on macOS only (pyproject.toml). The learned-controller tests
+    # use torch on CPU and run in the Linux test image.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -92,8 +92,7 @@ jobs:
           name: airlie-test-image
           path: /tmp
       - run: docker load -i /tmp/airlie-test.tar
-      # In the Linux test image with the outside network off, as the layers above it run. The tests marked
-      # `mac` skip there and run on the `mac` job.
+      # In the Linux test image with the outside network off, as the layers above it run.
       # The budget fails the job on a test whose call phase took over 1 s and that tests/unit/quarantine.toml
       # does not list (setup and teardown are not timed, so a worker's cold imports are not charged to its first
       # test; tests/unit/conftest.py). No multiplier: these runners are not slower per test than a Mac under
@@ -168,16 +167,6 @@ jobs:
   #         name: mutation-shard-${{ matrix.shard }}
   #         path: mutation/
   #         if-no-files-found: ignore
-
-  # The unit tests that need mlx, on Apple Silicon. A macOS runner is the longest wait, so the two
-  # mac jobs start with the pipeline (no `needs`) and no other job waits for them: each is its own check.
-  mac:
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-      - run: task test:mac
 
   # The mutants of the sources that import mlx (scripts/mutate_changed.py --mac-only), gated here.
   # mutation-mac:

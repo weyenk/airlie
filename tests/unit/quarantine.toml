@@ -14,7 +14,6 @@
 "tests/unit/test_cli_supervisor.py::test_try_leaves_the_worktree_as_it_was" = "slow: 1220 ms"
 "tests/unit/test_cli_supervisor.py::test_try_triages_the_worktree_and_writes_no_ledger_row" = "slow: 1300 ms"
 "tests/unit/test_cli_supervisor.py::test_try_with_no_finding_asks_no_one" = "slow: 990 ms"
-"tests/unit/test_learned_controller.py::test_lts_admission" = "slow: 3590 ms"
 "tests/unit/test_prompt_audit.py::test_audit_can_be_limited_to_some_roles_and_reports_a_role_the_engine_failed_on" = "unknown: broken after major refactor"
 "tests/unit/test_prompt_audit.py::test_cli_audit_with_role_reads_only_those_roles" = "unknown: broken after major refactor"
 "tests/unit/test_prompt_audit.py::test_instruction_sets_hold_every_text_that_reaches_a_role" = "unknown: broken after major refactor"
