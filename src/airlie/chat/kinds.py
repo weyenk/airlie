@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Literal
 
 from airlie.chat.superpowers import SuperpowersLibrary
-from airlie.chat.tools import SkillTool, TodoList, TodoTool
+from airlie.chat.tools import OfferRepository, SkillTool, TodoList, TodoTool
 from airlie.config.schema import ALWAYS_ASK, CHAT_TOOLS, PLAIN_CHAT_FORBIDDEN, AirlieConfig
 from airlie.engine.protocol import Engine
 from airlie.skills.library import Skill
@@ -96,6 +96,8 @@ def registry_for(
                 tools.append(SkillTool(library, skills_extra))
         elif name == "todo":
             tools.append(TodoTool(todos))
+        elif name == "offer_repository":
+            tools.append(OfferRepository())
     for tool in tools:
         registry.add(tool)
     return registry

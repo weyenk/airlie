@@ -279,7 +279,8 @@ def test_a_plain_chat_prompt_says_there_is_no_repository(
     assert (
         "This is a plain chat on the host: there is no repository, file or shell; "
         "skills that need files: do the work inline. "
-        "Use the readonly tools this chat offers, including `web_search` and `web_fetch`."
+        "Use the readonly tools this chat offers, including `web_search` and `web_fetch`. "
+        "For repository work, call `offer_repository` and wait for them to convert this chat."
     ) in build_system_prompt(cfg, "plain", library, {})
 
 

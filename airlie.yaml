@@ -69,7 +69,7 @@ chat:
   agents: [architect, reviewer, product, ux, design, docs, research, security]   # roles a person may address with @name; the chat model may route to one
   kinds:                           # Plain chat is readonly (web, skill, todo). A repository chat has the full tool set.
     plain:
-      tools: [web_search, web_fetch, skill, todo]
+      tools: [web_search, web_fetch, skill, todo, offer_repository]
     repository:
       tools: [read_file, write_file, edit_file, list_dir, grep, shell, run_tests, git, compute, skill, todo, task, web_search, web_fetch, push_branch, open_pr]
       ask_first: [push_branch, open_pr, build_image]

@@ -1,5 +1,6 @@
-"""The two tools only a chat has: `skill` (a vendored superpowers skill's text, or a file beside it) and
-`todo` (the chat's own checklist, replaced whole on each call as Claude Code's TodoWrite does)."""
+"""The tools only a chat has: `skill` (a vendored superpowers skill's text, or a file beside it), `todo`
+(the chat's own checklist, replaced whole on each call as Claude Code's TodoWrite does), and
+`offer_repository` (a plain chat asks the person to convert it into a repository chat)."""
 
 from __future__ import annotations
 
@@ -149,3 +150,35 @@ class TodoTool:
             return ToolResult(False, f"error: only one item may be in_progress; got {', '.join(busy)}")
         self._todos.replace(items)
         return ToolResult(True, render(items))
+
+
+class OfferRepository:
+    """Ask the person to convert this plain chat into a repository chat. The call does not convert it: the
+    person answers the offer, and only a yes changes the chat."""
+
+    name = "offer_repository"
+    description = (
+        "Ask the person to convert this chat into a repository chat, so the work can read and change a "
+        "repository. Say why in `reason`. Name `repo` as owner/name when they named one. Do not call this "
+        "for a question the readonly tools can answer. The chat stays a plain chat until they convert it."
+    )
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "reason": {"type": "string", "description": "why this request needs a repository chat"},
+            "repo": {"type": "string", "description": "owner/name, when the person named the repository"},
+        },
+        "required": ["reason"],
+    }
+
+    async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        reason = str(args.get("reason") or "").strip()
+        if not reason:
+            return ToolResult(False, "error: reason is required")
+        repo = str(args.get("repo") or "").strip()
+        named = f" Suggested repository: {repo}." if repo else ""
+        return ToolResult(
+            True,
+            "The person has been asked to convert this chat into a repository chat."
+            f"{named} Wait for their answer. Do not claim the repository work is done.",
+        )

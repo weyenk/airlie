@@ -117,7 +117,7 @@ def test_the_system_prompt_carries_the_bootstrap_and_the_skills_listing(tmp_path
 def test_a_plain_chat_offers_the_model_only_the_plain_tools(tmp_path: Path) -> None:
     c, up = client_for(tmp_path)
     post(c)
-    assert tool_names(up.bodies[0]) == {"web_search", "web_fetch", "skill", "todo"}
+    assert tool_names(up.bodies[0]) == {"web_search", "web_fetch", "skill", "todo", "offer_repository"}
 
 
 def test_a_tool_call_runs_on_the_server_and_its_output_goes_back_to_the_model(tmp_path: Path) -> None:

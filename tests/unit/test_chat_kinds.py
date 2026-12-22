@@ -54,7 +54,7 @@ def test_plain_registry_has_exactly_the_configured_tools(
 ) -> None:
     reg = registry_for("plain", cfg, library=library, todos=TodoList(), ctx=CTX, web=WEB)
 
-    assert reg.names() == ["web_search", "web_fetch", "skill", "todo"]
+    assert reg.names() == ["web_search", "web_fetch", "skill", "todo", "offer_repository"]
     assert reg.ctx is CTX
 
 
@@ -65,7 +65,7 @@ def test_plain_registry_has_no_file_shell_or_task_tool(
 
     assert not set(reg.names()) & FORBIDDEN
     assert not PLAIN_TOOLS & FORBIDDEN
-    assert {"web_search", "web_fetch", "skill", "todo"} == PLAIN_TOOLS
+    assert {"web_search", "web_fetch", "skill", "todo", "offer_repository"} == PLAIN_TOOLS
     assert REPOSITORY_TOOLS == KNOWN_CHAT_TOOLS and FORBIDDEN <= REPOSITORY_TOOLS
 
 
@@ -77,8 +77,8 @@ def test_plain_registry_leaves_out_web_tools_when_no_search_is_configured(
     none = registry_for("plain", cfg, library=library, todos=TodoList(), ctx=CTX, web={})
     some = registry_for("plain", cfg, library=library, todos=TodoList(), ctx=CTX, web=only_fetch)
 
-    assert none.names() == ["skill", "todo"]
-    assert some.names() == ["web_fetch", "skill", "todo"]
+    assert none.names() == ["skill", "todo", "offer_repository"]
+    assert some.names() == ["web_fetch", "skill", "todo", "offer_repository"]
 
 
 def test_plain_registry_leaves_out_skill_when_superpowers_is_disabled(
@@ -90,8 +90,8 @@ def test_plain_registry_leaves_out_skill_when_superpowers_is_disabled(
     disabled = registry_for("plain", off, library=library, todos=TodoList(), ctx=CTX, web=WEB)
     no_library = registry_for("plain", cfg, library=None, todos=TodoList(), ctx=CTX, web=WEB)
 
-    assert disabled.names() == ["web_search", "web_fetch", "todo"]
-    assert no_library.names() == ["web_search", "web_fetch", "todo"]
+    assert disabled.names() == ["web_search", "web_fetch", "todo", "offer_repository"]
+    assert no_library.names() == ["web_search", "web_fetch", "todo", "offer_repository"]
 
 
 def test_the_todo_tool_of_a_registry_writes_the_list_it_was_given(

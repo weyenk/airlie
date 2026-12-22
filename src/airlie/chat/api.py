@@ -177,6 +177,16 @@ class TurnBody(BaseModel):
         return self
 
 
+class ConvertBody(BaseModel):
+    """`POST .../convert`: the person's answer to an `offer_repository` prompt."""
+
+    model_config = ConfigDict(extra="forbid")
+    offer_id: str = Field(min_length=1, max_length=128)
+    repo: RepoName | None = None
+    base_ref: BaseRef | None = None
+    decline: bool = False
+
+
 class NewThread(BaseModel):
     """`POST /v1/airlie/chat/threads`: a chat made before its first message, so the panel lists it at once. A
     repository chat names its repository and, optionally, the branch or commit its session starts from."""
@@ -870,6 +880,48 @@ def chat_router(
         except ThreadNotFound:
             return error("no such thread", 404)
         return thread_json(t)
+
+    @router.post("/v1/airlie/chat/threads/{thread_id}/convert")
+    async def convert_thread(thread_id: str, body: ConvertBody, request: Request) -> Any:
+        """Answer a conversion offer. A yes turns this plain chat into a repository chat of `repo` and keeps
+        its messages; the VM starts here when it can, otherwise on the next turn. A no leaves the chat plain.
+        The offer id must be one this chat is still waiting on."""
+        principal = principal_of(request)
+        if principal is None:
+            return error("not signed in", 401)
+        try:
+            threads.get(thread_id, principal.user_id)
+        except ThreadNotFound:
+            return error("no such thread", 404)
+        if thread_id in busy:
+            return error("this thread has a turn running; wait for it to finish", 409)
+        if threads.pending_convert(thread_id, body.offer_id) is None:
+            return error("no conversion offer of this chat waits for that answer", 409)
+        if body.decline:
+            threads.answer_convert(thread_id, body.offer_id, "declined")
+            publish("chat", None)
+            return thread_json(threads.get(thread_id, principal.user_id))
+        if repo_sessions is None:
+            return error("repository chats are not configured on this server", 503)
+        if not body.repo:
+            return error("a repository chat names its repository: repo is owner/name", 422)
+        refused = await denial(principal.user_id, body.repo)
+        if refused is not None:
+            return refused
+        try:
+            threads.convert(thread_id, principal.user_id, body.repo, body.base_ref)
+        except ValueError as e:
+            return error(str(e), 409)
+        threads.answer_convert(thread_id, body.offer_id, "converted", body.repo)
+        publish("chat", None)
+        converted = threads.get(thread_id, principal.user_id)
+        if converted.repo is not None and await may_prewarm(principal.user_id, thread_id, converted.repo):
+            task = asyncio.create_task(prewarm(converted))
+            background.add(task)
+            prewarms[thread_id] = task
+            task.add_done_callback(background.discard)
+            task.add_done_callback(partial(forget_prewarm, thread_id))
+        return thread_json(converted)
 
     @router.patch("/v1/airlie/chat/threads/{thread_id}")
     async def patch_thread(thread_id: str, body: ChatSettings, request: Request) -> Any:

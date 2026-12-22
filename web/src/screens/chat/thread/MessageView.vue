@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import type { ToolUIPart } from "ai";
 import { computed } from "vue";
-import type { AirlieUIMessage, ApprovalData, JobData, StoryData, TodoItem } from "@/api/sessions";
+import type { AirlieUIMessage, ApprovalData, ConvertOffer, JobData, StoryData, TodoItem } from "@/api/sessions";
 import SafeMarkdown from "@/components/SafeMarkdown.vue";
 import type { Attachment, ChatItem } from "@/stores/chat";
 import { useTurns } from "@/stores/turns";
 import Bubble from "../Bubble.vue";
 import JobCard from "../JobCard.vue";
 import CutLine from "./CutLine.vue";
+import ConvertPrompt from "./ConvertPrompt.vue";
 import PermissionPrompt from "./PermissionPrompt.vue";
 import ReasoningBlock from "./ReasoningBlock.vue";
 import StoryCard from "./StoryCard.vue";
@@ -91,6 +92,7 @@ const cut = computed(() => props.last && !busy.value && !waiting.value && (turns
         <ToolBlock v-else-if="isTool(p)" :part="p as unknown as ToolUIPart" :interrupted="interrupted" />
         <TodoList v-else-if="p.type === 'data-todos' && i === newestTodos" :items="p.data as TodoItem[]" />
         <PermissionPrompt v-else-if="p.type === 'data-approval'" :session-id="sessionId" :approval="approvalOf(p)" />
+        <ConvertPrompt v-else-if="p.type === 'data-convert'" :session-id="sessionId" :offer="p.data as ConvertOffer" />
       </template>
     </template>
     <WaitingLine v-if="waiting" :status="waiting" :session-id="sessionId" />

@@ -57,6 +57,7 @@ def test_the_chat_prompt_gives_a_plain_chat_readonly_tools_and_a_repository_chat
     _, body = split_frontmatter((ROOT / "prompts/roles/chat.md").read_text())
     lowered = body.lower()
     assert "readonly tools" in lowered
+    assert "`offer_repository`" in body
     assert "`web_search`" in body and "`web_fetch`" in body
     assert "`read_file`" in body and "`list_dir`" in body and "`grep`" in body
     assert "do not say you cannot read" in lowered
