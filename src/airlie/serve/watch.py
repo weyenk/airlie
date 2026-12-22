@@ -8,7 +8,8 @@ hint carries no data):
   watcher keeps open. SQLite changes that number when any *other* connection commits, so one number covers
   every writer, this server's own board and auth stores included, and two commits between polls are one
   hint. The connection is read-only: the watcher never writes to a database, and never creates one.
-- `stories` / `<key>`: the size of `stories/<key>/events.jsonl` and the size and mtime of `.../state.json`.
+- `stories` / `<key>`: the size of `stories/<key>/events.jsonl` and the size, mtime and content of
+  `.../state.json` (a same-size rewrite can keep mtime on a coarse clock).
 - `epics` / `initiatives`: the size of `<key>/events.jsonl`. No page topic: they only wake `on_log`.
 - `runs` / `<run id>`: the size of `runs/<id>/events.jsonl`, for the newest `recent_runs` run directories
   (run ids sort by time, as `airlie.serve.listing.recent_runs` sorts them).
@@ -20,6 +21,7 @@ run), and a run sliding out of the newest `recent_runs` is not a change."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import sqlite3
@@ -48,7 +50,7 @@ LogChange = tuple[str, str]
 
 class _Seen(NamedTuple):
     versions: dict[str, int | None]  # topic: data_version; None when there is no database to read
-    stories: dict[str, tuple[int | None, tuple[int, int] | None]]  # key: (log size, (state mtime, size))
+    stories: dict[str, tuple[int | None, tuple[int, int, bytes] | None]]  # log size, state mtime/size/hash
     runs: dict[str, int | None]  # run id: event log size
     logs: dict[tuple[str, str], int | None]  # (area, key) of an epic or initiative: event log size
 
@@ -94,6 +96,15 @@ def _dirs(path: Path) -> list[str]:
 def _stat(path: Path) -> os.stat_result | None:
     try:
         return path.stat()
+    except OSError:
+        return None
+
+
+def _digest(path: Path) -> bytes | None:
+    """SHA-256 of `path`, or None when it cannot be read. Story `state.json` is small; hashing it on each
+    poll catches a same-size rewrite whose mtime did not move."""
+    try:
+        return hashlib.sha256(path.read_bytes()).digest()
     except OSError:
         return None
 
@@ -235,14 +246,16 @@ class Watcher:
 
     def _look(self) -> _Seen:
         versions = {topic: db.version() for topic, db in self._dbs.items()}
-        stories: dict[str, tuple[int | None, tuple[int, int] | None]] = {}
+        stories: dict[str, tuple[int | None, tuple[int, int, bytes] | None]] = {}
         root = self._state / "stories"
         for key in sorted(_dirs(root)):
             events = _stat(root / key / "events.jsonl")
-            state = _stat(root / key / "state.json")
+            state_path = root / key / "state.json"
+            state = _stat(state_path)
+            digest = None if state is None else _digest(state_path)
             stories[key] = (
                 None if events is None else events.st_size,
-                None if state is None else (state.st_mtime_ns, state.st_size),
+                None if state is None or digest is None else (state.st_mtime_ns, state.st_size, digest),
             )
         runs: dict[str, int | None] = {}
         runs_dir = self._state / "runs"

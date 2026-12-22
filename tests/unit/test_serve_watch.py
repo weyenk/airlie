@@ -230,6 +230,19 @@ def test_a_state_json_rewritten_to_the_same_size_is_noticed_by_its_mtime(state: 
     assert w.poll() == [("stories", "AIR-7")]
 
 
+def test_a_same_size_state_rewrite_is_noticed_when_mtime_does_not_move(state: Path) -> None:
+    f = write_story(state, "AIR-7", "coding")
+    w = Watcher(state, Feed())
+    w.poll()
+    st = f.stat()
+    write_story(state, "AIR-7", "gnidoc")  # same length; some clocks leave mtime unchanged
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert f.stat().st_size == st.st_size
+    assert f.stat().st_mtime_ns == st.st_mtime_ns
+    assert w.poll() == [("stories", "AIR-7")]
+    assert w.poll() == []
+
+
 def test_a_story_event_log_growing_publishes_its_story_and_a_new_story_directory_does_too(
     state: Path,
 ) -> None:
