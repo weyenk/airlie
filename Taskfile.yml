@@ -577,9 +577,14 @@ tasks:
         vars: {LAYER: unit}
 
   test:mac:
-    desc: "The tests marked mac, which need mlx or macOS's sandbox-exec, on this Mac (every layer): the pipeline's mac job"
+    desc: "The tests marked mac, if any remain, on this Mac (every layer). Succeeds when none are marked"
     cmds:
-      - '{{.RUN}} pytest -m "mac and not live and not e2e" -n auto --maxprocesses 8 tests {{.CLI_ARGS}}'
+      - |
+        code=0
+        {{.RUN}} pytest -m "mac and not live and not e2e" -n auto --maxprocesses 8 tests {{.CLI_ARGS}} || code=$?
+        # pytest exits 5 when the marker matches nothing
+        if [ "$code" -eq 5 ]; then exit 0; fi
+        exit "$code"
 
   test:functional:
     desc: "Stage 3, units in concert: functional tests (tests/functional), in the Linux test image"

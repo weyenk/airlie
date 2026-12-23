@@ -1457,7 +1457,7 @@ def _chat(tmp_path: Path, chat: dict) -> Path:
 
 def test_chat_kind_defaults(tmp_path: Path) -> None:
     kinds = load_config(write(tmp_path, MINIMAL)).chat.kinds
-    assert kinds.plain.tools == ["web_search", "web_fetch", "skill", "todo", "review"]
+    assert kinds.plain.tools == ["web_search", "web_fetch", "skill", "todo", "offer_repository", "review"]
     assert kinds.repository.tools == _REPO_TOOLS
     assert kinds.plain.ask_first == []
     assert kinds.repository.ask_first == ["push_branch", "open_pr", "build_image"]
@@ -1625,6 +1625,14 @@ def test_committed_catalog_uses_upstream_ids() -> None:
     assert "fast" not in cfg.models
     assert "Qwen4-35B-A3B-oQ4e-mtp" in cfg.models
     assert cfg.roles["chat"].model == "Qwen4-35B-A3B-oQ4e-mtp"
-    assert cfg.chat.kinds.plain.tools == ["web_search", "web_fetch", "skill", "todo", "review"]
+    assert cfg.chat.kinds.plain.tools == [
+        "web_search",
+        "web_fetch",
+        "skill",
+        "todo",
+        "offer_repository",
+        "review",
+    ]
+    assert cfg.chat.kinds.repository.tools == _REPO_TOOLS
     assert cfg.roles["architect"].model == "Qwen3.8-27B-oQ4e-mtp"
     assert cfg.engines["workflow"].passthru == {}

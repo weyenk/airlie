@@ -99,10 +99,12 @@ class Task:
         self.engines = sorted({cfg.engine_for_role(r) for r in self.roles})
         """The engines its roles run on: the turn relays their manager status while a task runs."""
         listed = [*self.roles, *self._agents]
+        held = subagent_tools(cfg, self._kind)
+        tools = f"has these tools: {', '.join(held)}" if held else "has no tools and only answers"
         self.description = (
             "Run a subagent with a fresh context on a role, in this VM, and get its final answer back. It "
             "sees only the prompt you give it (write it so it stands alone: what to do, which files, what to "
-            "return), has the file, shell and git tools but cannot push, open a pull request or start "
+            f"return), {tools}, and cannot push, open a pull request or start "
             f"another task. Roles: {', '.join(self.roles)}; none means {self.default_role}."
             + (
                 f" Agents: {', '.join(self._agents)}; each answers on its own instructions."

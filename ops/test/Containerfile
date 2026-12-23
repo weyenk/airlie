@@ -57,8 +57,9 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 
 WORKDIR /src
 
-# Exactly uv.lock with the dev group (pytest, ruff, mypy, ...), less torch and its CUDA stack (5 GB on Linux):
-# only the LTS controller's training uses them, as in ops/e2e/Containerfile.
+# Exactly uv.lock with the dev group (pytest, ruff, mypy, ...), less torch's CUDA stack (5 GB on Linux).
+# The learned-controller tests need torch and run on CPU, so the CPU wheel is installed after the sync.
+# torch stays out of the sync: a later `uv sync` would replace the CPU wheel with the CUDA build.
 COPY pyproject.toml uv.lock README.md ./
 ARG SKIP="torch triton cuda-bindings cuda-pathfinder cuda-toolkit nvidia-cublas nvidia-cuda-cupti \
     nvidia-cuda-nvrtc nvidia-cuda-runtime nvidia-cudnn-cu13 nvidia-cufft nvidia-cufile nvidia-curand \
@@ -70,6 +71,8 @@ RUN uv sync --frozen --no-install-project $(printf -- '--no-install-package %s '
 # a change to airlie's code rebuilds nothing.
 RUN mkdir -p src/airlie && touch src/airlie/__init__.py \
     && uv sync --frozen $(printf -- '--no-install-package %s ' $SKIP) \
+    && ver=$(python -c "import pathlib,re; t=pathlib.Path('uv.lock').read_text(); print(re.search(r'(?m)^name = \"torch\"\\nversion = \"([^\"]+)\"', t).group(1))") \
+    && uv pip install --python /opt/venv/bin/python "torch==${ver}" --index-url https://download.pytorch.org/whl/cpu \
     && rm -rf /src/*
 
 # Not root, as on a developer's machine: a test that takes a permission away (chmod 000) and expects to be

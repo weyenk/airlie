@@ -4,8 +4,7 @@ directory, builds an HTTP client that asks macOS for its proxies, is coloured by
 story beat ask GitHub for a nightly mutation run. An integration test wires several units over real files
 and subprocesses; its call phase may not run longer than 60 seconds.
 
-test_trainer.py and test_cli_controller.py import torch at the top (marked `mac`): the Linux test image
-(ops/test/Containerfile) leaves torch out, so they are not collected there. On a Mac with mlx they run."""
+The learned-controller tests import torch, which the Linux test image installs as the CPU build."""
 
 import importlib.util
 import os
@@ -18,9 +17,9 @@ os.environ.setdefault("NO_PROXY", "*")
 ATLASSIAN = ("ATLASSIAN_API_KEY", "ATLASSIAN_EMAIL", "ATLASSIAN_BASE_URL", "ATLASSIAN_PROJECT_KEY")
 ROOT = Path(__file__).resolve().parents[2]
 
-MAC_ONLY = ("test_trainer.py", "test_cli_controller.py")
-"""The integration modules that import torch/mlx (macOS only): where mlx is missing these are not collected,
-and each is marked `mac` so `task test:mac` runs it on a Mac (see tests/unit/conftest.py MAC_ONLY)."""
+MAC_ONLY: tuple[str, ...] = ()
+"""Integration modules that import mlx (macOS only): where mlx is missing these are not collected, and each
+is marked `mac` so `task test:mac` runs it on a Mac (see tests/unit/conftest.py MAC_ONLY)."""
 HAS_MLX = not os.environ.get("AIRLIE_TEST_WITHOUT_MLX") and importlib.util.find_spec("mlx") is not None
 collect_ignore = [] if HAS_MLX else list(MAC_ONLY)
 

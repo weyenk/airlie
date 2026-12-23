@@ -303,10 +303,11 @@ def test_a_subagent_is_offered_a_boxed_tool_the_kind_never_asks_about_but_not_th
 def test_the_description_names_the_roles_and_the_default(cfg: AirlieConfig) -> None:
     t = task(cfg, FakeEngine({}))
 
+    held = ", ".join(subagent_tools(cfg))
     assert t.description == (
         "Run a subagent with a fresh context on a role, in this VM, and get its final answer back. It sees "
         "only the prompt you give it (write it so it stands alone: what to do, which files, what to "
-        "return), has the file, shell and git tools but cannot push, open a pull request or start another "
+        f"return), has these tools: {held}, and cannot push, open a pull request or start another "
         "task. Roles: architect, reviewer, product, security; none means architect."
     )
 

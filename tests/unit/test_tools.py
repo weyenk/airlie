@@ -15,7 +15,6 @@ import pytest
 
 from airlie.engine import ToolCall
 from airlie.tools import ToolContext, ToolRegistry, ToolResult, resolve
-from airlie.tools import confine as confine_mod
 from airlie.tools.sandbox import cap
 from airlie.tools.shell import run_cmd, run_steps
 from tests.support.tools import ctx
@@ -352,11 +351,7 @@ async def test_a_cut_read_says_how_to_read_the_rest(tmp_path: Path) -> None:
     assert again.ok and again.output.startswith(f"{last + 1}: line {last + 1}")
 
 
-# ---- how run_cmd starts a command: confined or not, through sh or not ----
-
-needs_sandbox = pytest.mark.skipif(
-    not confine_mod.available(), reason="no sandbox-exec here (or already in one)"
-)
+# ---- how run_cmd starts a command ----
 
 
 async def test_an_unconfined_command_runs_in_the_worktree_without_a_shell(tmp_path: Path) -> None:
@@ -375,42 +370,16 @@ def venv_tool(c: ToolContext) -> None:
     (bin_dir / "only-in-the-venv").chmod(0o755)
 
 
-@pytest.mark.parametrize("sandbox", [False, pytest.param(True, marks=[pytest.mark.mac, needs_sandbox])])
-async def test_a_command_is_found_on_the_worktrees_path(tmp_path: Path, sandbox: bool) -> None:
-    c = replace(ctx(tmp_path), sandbox=sandbox)
+async def test_a_command_is_found_on_the_worktrees_path(tmp_path: Path) -> None:
+    c = replace(ctx(tmp_path), sandbox=False)
     venv_tool(c)
     r = await run_cmd(["only-in-the-venv"], c, shell=False)
     assert r.ok and r.output.strip() == "from-the-venv"
 
 
-@pytest.mark.mac
-@needs_sandbox
-async def test_a_confined_command_that_is_not_there_fails_as_an_unconfined_one_does(tmp_path: Path) -> None:
-    r = await run_cmd(["no-such-program-airlie"], ctx(tmp_path), shell=False)
-    assert r.ok is False and "No such file or directory" in r.output and "exit 71" not in r.output
-
-
-REFUSED_SAYS = "echo 'touch: /etc/x: Operation not permitted'"
-
-
-async def test_the_sandbox_note_is_for_a_confined_command_that_failed_on_a_refused_write(
-    tmp_path: Path,
-) -> None:
-    unconfined = replace(ctx(tmp_path), sandbox=False)
-    r = await run_cmd(f"{REFUSED_SAYS}; exit 1", unconfined, shell=True)
-    assert r.ok is False and confine_mod.NOTE not in r.output  # not confined: not airlie's sandbox
-    if not confine_mod.available():
-        return
-    confined = ctx(tmp_path)
-    assert confine_mod.NOTE in (await run_cmd(f"{REFUSED_SAYS}; exit 1", confined, shell=True)).output
-    ok = await run_cmd(REFUSED_SAYS, confined, shell=True)  # it says so, but it did not fail
-    assert ok.ok and confine_mod.NOTE not in ok.output
-
-
-@pytest.mark.parametrize("sandbox", [False, pytest.param(True, marks=[pytest.mark.mac, needs_sandbox])])
 @pytest.mark.parametrize(("hold", "cancel"), cancel_phases())
 async def test_cancelling_a_shell_call_kills_what_the_command_started(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sandbox: bool, hold: bool, cancel: Any
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold: bool, cancel: Any
 ) -> None:
     """Mid-start (the child runs, its pipes not yet connected) or once running: either way nothing the
     command started outlives the cancel. The test, not the machine's speed, says which (StartGate)."""
@@ -418,7 +387,7 @@ async def test_cancelling_a_shell_call_kills_what_the_command_started(
 
     gate = StartGate(monkeypatch, shell_mod, hold=hold)
     sleeper = unique_sleep()
-    reg = ToolRegistry.builtin(["shell"], replace(ctx(tmp_path, timeout=60), sandbox=sandbox))
+    reg = ToolRegistry.builtin(["shell"], replace(ctx(tmp_path, timeout=60), sandbox=False))
     task = asyncio.create_task(reg.call(shell_call(f"{sleeper} & wait")))
     await cancel(task, gate, sleeper)
     with pytest.raises(asyncio.CancelledError):

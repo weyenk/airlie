@@ -60,7 +60,14 @@ export type StartedJob = { job_id: string; kind: string; label?: string };
 /** The `data-job` payload: the job the story card `story` started, kept on its message. */
 export type JobData = StartedJob & { story: string };
 export type JobPart = { type: "data-job"; id: string; data: JobData };
-export type ChatData = { approval: ApprovalData; engine: EngineData; todos: TodoItem[]; story: StoryData; job: JobData };
+export type ChatData = {
+  approval: ApprovalData;
+  convert: ConvertOffer;
+  engine: EngineData;
+  todos: TodoItem[];
+  story: StoryData;
+  job: JobData;
+};
 export type AirlieUIMessage = UIMessage<ChatMeta, ChatData>;
 
 /** What the chat row's status popover shows (`GET .../status`); `since` is epoch seconds, `ahead` and `pushed` are null
@@ -113,6 +120,21 @@ export function updateSession(id: string, settings: { model?: string }): Promise
 
 export function deleteSession(id: string): Promise<void> {
   return request<void>(`${THREADS}/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export type ConvertOffer = {
+  id: string;
+  reason: string;
+  repo: string | null;
+  answer?: "converted" | "declined";
+};
+
+/** Answer a conversion offer. A yes turns this plain chat into a repository chat and keeps its messages. */
+export function convertSession(
+  id: string,
+  body: { offer_id: string; repo?: string; decline?: boolean },
+): Promise<ThreadDetail> {
+  return request<ThreadDetail>(`${THREADS}/${encodeURIComponent(id)}/convert`, { method: "POST", body });
 }
 
 export function stopSession(id: string): Promise<void> {

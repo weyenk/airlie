@@ -156,10 +156,19 @@ def test_a_person_connects_github_sees_their_repositories_and_opens_a_repository
     fake.approve(user_code, "weyenk")
     repo_section = panel.locator(f"section[aria-label='{REPO}']")
     evidence.expect(repo_section, f"{REPO} is listed under GitHub").to_be_visible(timeout=30_000)
+    # `/` already opens a plain chat at /chat/<id>, so waiting for any /chat/ URL returns before the
+    # repository chat is open. The message then lands on that plain chat and the tool block never appears.
+    plain = app_page.url
     repo_section.get_by_role("button", name=f"New chat in {REPO}").click()
-    app_page.wait_for_url("**/chat/**")
+    app_page.wait_for_url(lambda url: url != plain)
+    evidence.expect(
+        app_page.locator("[data-test=chat-header]"), "the header names the repository"
+    ).to_contain_text(REPO)
     app_page.get_by_label("Message", exact=True).fill("what is this repository?")
     app_page.get_by_role("button", name="Send").click()
+    evidence.expect(
+        app_page.locator("[data-msg=user]"), "my message is in the repository chat"
+    ).to_contain_text("what is this repository?")
     tool = app_page.locator("[data-tool]").first
     evidence.expect(tool, "the model's read shows as a tool block").to_contain_text("read_file")
     evidence.expect(tool, "the read finished").to_have_attribute("data-phase", "done")

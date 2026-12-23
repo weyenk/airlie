@@ -202,8 +202,7 @@ def test_tart_and_softnet_are_not_required_when_the_backend_is_docker(tmp_path: 
     rows = by_name(run_checks(cfg, FakeProbe(tools={**TOOLS_OK, "tart": None, "softnet": None})))
     assert rows["tart"].status == "ok"
     assert rows["softnet"].status == "ok"
-    assert rows["portainer"].status == "fail"
-    assert "PORTAINER_API_KEY" in rows["portainer"].detail
+    assert "portainer" not in rows
 
 
 def test_the_tart_row_is_ok_with_the_image_pulled_and_notes_secrets_are_per_repository(

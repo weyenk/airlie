@@ -1,7 +1,6 @@
 """shell._run's choice of how a command starts, on any platform: confined where the context asks for the
-sandbox and it is available, unconfined otherwise. tests/unit/test_confine.py runs the sandbox itself, on
-macOS only; here the confined spawn is stood in for, so the Linux mutation shards hold the choice too (PR 212,
-2026-11-02: `confined = None` survived there, where confine.available() is always false)."""
+sandbox and it is available, unconfined otherwise. The confined spawn is stood in for, so this does not
+need macOS sandbox-exec."""
 
 from __future__ import annotations
 

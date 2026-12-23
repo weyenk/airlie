@@ -202,7 +202,10 @@ export const useTurns = defineStore("turns", () => {
   /** The session's Chat, made once per id; its history is read from the server. */
   function chatFor(session: ThreadRow): Chat<AirlieUIMessage> {
     const known = chats.get(session.id);
-    if (known) return known;
+    if (known) {
+      sessions[session.id].row = session; // a plain chat converted to a repository chat keeps its Chat
+      return known;
+    }
     sessions[session.id] = {
       row: session,
       requests: 0,

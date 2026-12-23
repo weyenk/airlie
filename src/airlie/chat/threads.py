@@ -317,6 +317,56 @@ class ThreadStore:
         parts = [*json.loads(row[1]), part]
         self.conn.execute("update messages set parts = ? where seq = ?", (json.dumps(parts), row[0]))
 
+    def convert(self, thread_id: str, owner: str, repo: str, base_ref: str | None = None) -> Thread:
+        """Turn a plain chat into a repository chat of `repo`, keeping its messages. The VM starts on the
+        next repository turn, or when the caller pre-warms it. A chat that is already a repository chat
+        stays as it is only when it is already that repository; otherwise this refuses."""
+        thread = self.get(thread_id, owner)
+        if thread.kind != "plain":
+            raise ValueError("only a plain chat can be converted into a repository chat")
+        self.conn.execute(
+            "update threads set kind = 'repository', repo = ?, base_ref = ?, updated = ? where id = ?",
+            (repo, base_ref, self._now(), thread_id),
+        )
+        return self.get(thread_id, owner)
+
+    def answer_convert(self, thread_id: str, offer_id: str, answer: str, repo: str | None = None) -> bool:
+        """Mark the stored conversion offer `offer_id` answered (`converted` or `declined`)."""
+        rows = self.conn.execute(
+            "select seq, parts from messages where thread_id = ? and role = 'assistant' "
+            "and parts like '%data-convert%'",
+            (thread_id,),
+        ).fetchall()
+        found = False
+        for seq, raw in rows:
+            parts = json.loads(raw)
+            for part in parts:
+                if part.get("type") == "data-convert" and part.get("id") == offer_id:
+                    data = part.setdefault("data", {})
+                    if "answer" in data:
+                        return False
+                    data["answer"] = answer
+                    if repo:
+                        data["repo"] = repo
+                    found = True
+            if found:
+                self.conn.execute("update messages set parts = ? where seq = ?", (json.dumps(parts), seq))
+                return True
+        return False
+
+    def pending_convert(self, thread_id: str, offer_id: str) -> dict[str, Any] | None:
+        """The unanswered conversion offer `offer_id`, or None."""
+        rows = self.conn.execute(
+            "select parts from messages where thread_id = ? and role = 'assistant'",
+            (thread_id,),
+        ).fetchall()
+        for (raw,) in rows:
+            for part in json.loads(raw):
+                if part.get("type") == "data-convert" and part.get("id") == offer_id:
+                    data = part.get("data") or {}
+                    return None if data.get("answer") else data
+        return None
+
     def answer(self, thread_id: str, answers: Mapping[str, bool]) -> None:
         """Mark the stored permission requests named in `answers` (approval id: yes or no) as answered: the
         tool part becomes `approval-responded` with `approval.approved`, the `data-approval` part gains

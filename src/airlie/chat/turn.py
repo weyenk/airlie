@@ -538,6 +538,15 @@ class _Run:
             self.req.ctx,
             ToolEvent(call.id, call.name, call.arguments, result.output, result.ok),
         )
+        if call.name == "offer_repository" and result.ok and parsed:
+            offered = json.loads(history_arguments(call.arguments))
+            payload = {
+                "id": call.id,
+                "reason": str(offered.get("reason") or ""),
+                "repo": str(offered.get("repo") or "") or None,
+            }
+            self.emit(self.w.data("convert", payload, part_id=call.id))
+            self.parts.append({"type": "data-convert", "id": call.id, "data": payload})
         if call.name == "todo" and result.ok:
             items = [asdict(i) for i in self.todos.items()]
             self.emit(self.w.data("todos", items))

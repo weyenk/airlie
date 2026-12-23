@@ -444,7 +444,14 @@ def test_a_plain_chat_still_has_no_repository_tools_and_no_vm(tmp_path: Path) ->
 
     rig.post(plain)
 
-    assert tool_names(rig.up.bodies[0]) == {"web_search", "web_fetch", "skill", "todo", "review"}
+    assert tool_names(rig.up.bodies[0]) == {
+        "web_search",
+        "web_fetch",
+        "skill",
+        "todo",
+        "offer_repository",
+        "review",
+    }
     assert rig.fakes.boxes == {}
 
 

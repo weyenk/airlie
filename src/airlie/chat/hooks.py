@@ -26,8 +26,31 @@ HookName = Literal["session_start", "before_turn", "before_tool", "after_tool", 
 REPLY_BODY_CHARS = 120
 PLAIN_NOTE = (
     "This is a plain chat on the host: there is no repository, file or shell; "
-    "skills that need files: do the work inline."
+    "skills that need files: do the work inline. "
+    "Use the readonly tools this chat offers, including `web_search` and `web_fetch`. "
+    "For repository work, call `offer_repository` and wait for them to convert this chat."
 )
+READ_TOOLS = ("read_file", "list_dir", "grep")
+CHANGE_TOOLS = ("write_file", "edit_file", "shell", "run_tests", "git", "push_branch", "open_pr")
+
+
+def repository_note(tools: Sequence[str]) -> str:
+    """What a repository chat may do with its checkout: the read tools it was given, and whether any tool
+    that changes the checkout is offered. Built from the kind's tool list so the prompt matches the tools."""
+    reads = [name for name in READ_TOOLS if name in tools]
+    changes = [name for name in CHANGE_TOOLS if name in tools]
+    parts = ["This is a repository chat."]
+    if reads:
+        named = ", ".join(f"`{name}`" for name in reads)
+        parts.append(f"Read this checkout with {named} before answering questions about the code.")
+    else:
+        parts.append("This chat offers no tool that reads the repository.")
+    if changes:
+        named = ", ".join(f"`{name}`" for name in changes)
+        parts.append(f"This chat may also change the checkout with {named}.")
+    else:
+        parts.append("Do not change files, run commands, or start work from here.")
+    return " ".join(parts)
 
 
 class TurnRefused(Exception):
@@ -189,6 +212,8 @@ def build_system_prompt(
         parts.append(f"## Skills\n\n{library.listing()}")
     if kind == "plain":
         parts.append(PLAIN_NOTE)
+    else:
+        parts.append(repository_note(cfg.chat.kinds.repository.tools))
     parts.append(prompt_text(cfg.roles["chat"].prompt).rstrip())
     if agents := agent_section(cfg, addressed, stored):
         parts.append(agents)

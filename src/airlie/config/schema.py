@@ -279,7 +279,8 @@ class AttachmentsSpec(Strict):
 CHAT_TOOLS = frozenset(
     {
         "read_file", "write_file", "edit_file", "list_dir", "grep", "shell", "run_tests", "git", "compute",
-        "skill", "todo", "task", "web_search", "web_fetch", "push_branch", "open_pr", "review",
+        "skill", "todo", "task", "web_search", "web_fetch", "push_branch", "open_pr", "offer_repository",
+        "review",
     }
 )  # fmt: skip
 ALWAYS_ASK = frozenset({"push_branch", "open_pr", "build_image"})
@@ -313,7 +314,9 @@ class ChatKindSpec(Strict):
 
 class ChatKindsSpec(Strict):
     plain: ChatKindSpec = Field(
-        default_factory=lambda: ChatKindSpec(tools=["web_search", "web_fetch", "skill", "todo", "review"])
+        default_factory=lambda: ChatKindSpec(
+            tools=["web_search", "web_fetch", "skill", "todo", "offer_repository", "review"]
+        )
     )
     repository: ChatKindSpec = Field(
         default_factory=lambda: ChatKindSpec(

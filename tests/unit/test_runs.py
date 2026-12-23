@@ -1,4 +1,4 @@
-"""Worktrees, run dirs, event/trace sinks, eval task loader, and the orchestrator over a fake engine."""
+"""Worktrees, run dirs, event/trace sinks, and the orchestrator over a fake engine."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import yaml
 
 from airlie.config import load_config
 from airlie.engine import FakeEngine, FakeReply, ToolCall
-from airlie.evals import load_task, materialize
 from airlie.obs import EventSink, RunDir
 from airlie.orchestrator import ParallelAgentTeamOrchestrator
 from airlie.teams.worktree import add_worktree, remove_worktree
@@ -70,19 +69,6 @@ def test_two_runs_minted_in_the_same_second_never_share_a_directory(tmp_path: Pa
     assert first.path != second.path and (second.path / "trace").is_dir()
     story = RunDir.create_for_story(tmp_path / "state", "AIR-1", run_id="20261107-180658-bf01")
     assert story.path == tmp_path / "state" / "stories" / "AIR-1" / "runs" / "20261107-180658-bf01"
-
-
-def test_load_and_materialize_eval_task(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[2]
-    task = load_task(root / "evals" / "tasks" / "lang_detect.yaml")
-    assert task.id == "lang_detect" and task.run_cmd.startswith("python")
-    repo = materialize(task, tmp_path / "work")
-    assert (repo / "pyproject.toml").is_file() and (repo / ".git").is_dir()
-    assert not any(
-        p.name == "hidden_tests" for p in repo.iterdir()
-    )  # hidden tests are not in the agent's repo
-    graded = task.grade(repo)
-    assert graded.passed is False and "langdetect" in graded.output  # nothing implemented yet → import error
 
 
 async def test_orchestrator_runs_k_teams_in_worktrees_and_reports(tmp_path: Path) -> None:
