@@ -34,7 +34,12 @@ reads `image.pull_digest` from it and deploys that digest.
      (`--host 0.0.0.0`) without a key it will accept.
    - `PORTAINER_API_KEY` — a Portainer API token. Repository chats use `boxes.backend: docker` and
      ask Portainer to create the containers; the airlie container has no Docker socket.
-4. **Log in to GHCR** so the box can pull the private image:
+4. **Mount the GitHub App private key** at the path `story.github_app.key_file` names (default
+   `~/.config/airlie/github-app.pem` inside the container). Repository chats mirror code through the
+   App's installation token into `state_dir/chat/mirrors`; without the key (or a local checkout under
+   `story.repos_root`) every turn answers 422. The compose stack bind-mounts `./serve-home` to
+   `/home/airlie/.config/airlie` for this.
+5. **Log in to GHCR** so the box can pull the private image:
    `docker login ghcr.io` with a read-only PAT scoped to the `airlie` package.
 
 ## Deploying a release

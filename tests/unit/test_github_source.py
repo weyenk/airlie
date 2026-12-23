@@ -302,3 +302,27 @@ async def test_an_oauth_url_with_http_to_another_host_is_refused(tmp_path: Path)
     spec = app_spec(tmp_path, client_id=CLIENT_ID, oauth_url="http://github.example.com")
     with pytest.raises(SourceError, match="oauth_url"):
         await GitHubSource(spec, "o/r").start_link()
+
+
+def test_jobs_github_app_is_none_when_app_id_is_unset() -> None:
+    from types import SimpleNamespace
+
+    from airlie.config import GitHubAppSpec
+    from airlie.story.jobs import github_app as make
+
+    cfg = SimpleNamespace(story=SimpleNamespace(github_app=GitHubAppSpec()))
+    assert make(cfg) is None
+
+
+def test_jobs_github_app_builds_the_bot_when_app_id_is_set(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from airlie.story.github_app import GitHubApp
+    from airlie.story.jobs import github_app as make
+    from tests.unit.github_helpers import APP_ID
+
+    spec = app_spec(tmp_path)
+    cfg = SimpleNamespace(story=SimpleNamespace(github_app=spec))
+    app = make(cfg)
+    assert isinstance(app, GitHubApp)
+    assert app.app_id == APP_ID

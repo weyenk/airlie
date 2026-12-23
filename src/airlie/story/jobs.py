@@ -25,7 +25,17 @@ def story_config[T](cfg: T) -> T:
 
 
 def github_app(cfg: Any) -> Any:
-    return None
+    """The story.github_app bot when `app_id` is set; None falls chat mirrors back to a local checkout.
+
+    Story *run* jobs are retired, but serve still needs this for repository-chat mirrors and publish:
+    `Publisher(app=…)` and `default_repo_sessions` call it. A missing app_id keeps the pre-bot path
+    (read `story.repos_root` only; never push)."""
+    spec = cfg.story.github_app
+    if spec.app_id is None:
+        return None
+    from airlie.story.github_app import GitHubApp
+
+    return GitHubApp(spec)
 
 
 def _saved(cfg: Any, key: str) -> dict[str, Any] | None:
