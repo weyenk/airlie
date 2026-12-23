@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { Ellipsis, Trash2 } from "lucide-vue-next";
+import { Ellipsis, Pin, PinOff, Trash2 } from "lucide-vue-next";
 import { ago } from "./ago";
 import type { ThreadRow } from "@/api/sessions";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 const props = defineProps<{ session: ThreadRow; current: boolean }>();
-defineEmits<{ pick: []; remove: [id: string] }>();
+defineEmits<{ pick: []; remove: [id: string]; pin: [id: string, pinned: boolean] }>();
 
 const when = computed(() => ago(props.session.updated));
 const iso = computed(() => new Date(props.session.updated * 1000).toISOString());
@@ -27,7 +27,7 @@ const iso = computed(() => new Date(props.session.updated * 1000).toISOString())
         <time :datetime="iso" class="shrink-0 text-xs font-normal text-muted-foreground">{{ when }}</time>
       </span>
       <span v-if="session.kind === 'repository'" class="truncate text-xs font-normal text-muted-foreground">
-        {{ session.repo }}, {{ session.branch }}
+        {{ session.repo }}, {{ session.branch }}<template v-if="session.worktree_pinned">, worktree pinned</template>
       </span>
     </button>
     <DropdownMenu>
@@ -35,6 +35,11 @@ const iso = computed(() => new Date(props.session.updated * 1000).toISOString())
         <Button variant="ghost" size="icon-xs" aria-label="Chat actions" class="mt-1 mr-1 shrink-0"><Ellipsis /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        <DropdownMenuItem v-if="session.kind === 'repository'" @select="$emit('pin', session.id, !session.worktree_pinned)">
+          <PinOff v-if="session.worktree_pinned" />
+          <Pin v-else />
+          {{ session.worktree_pinned ? "Unpin worktree" : "Pin worktree" }}
+        </DropdownMenuItem>
         <DropdownMenuItem variant="destructive" @select="$emit('remove', session.id)"><Trash2 />Delete</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

@@ -11,6 +11,7 @@ import contextvars
 import hashlib
 import logging
 import re
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,7 +20,7 @@ from airlie.boxes.images import Images
 from airlie.boxes.mirror import Mirror
 from airlie.boxes.protocol import BackendMissing, Box, BoxUnavailable, ConfirmationRequired, Network
 from airlie.boxes.recipe import load_recipe
-from airlie.boxes.transit import seed
+from airlie.boxes.transit import drop_worktree, repo_layout, seed, seed_worktree, worktree_unsaved
 from airlie.chat.confirm import Confirmations, NeedsApproval
 from airlie.chat.repo_tools import RepoChat
 from airlie.chat.threads import Thread, ThreadStore
@@ -57,6 +58,21 @@ def valid_repo(repo: str) -> bool:
 def slug_of(thread_id: str) -> str:
     """A thread id (any text the client chose) as a name safe for a VM and a branch."""
     return hashlib.sha256(thread_id.encode()).hexdigest()[:12]
+
+
+def repo_box_name(owner: str, repo: str) -> str:
+    """The one Docker container that holds `owner`'s worktrees of `repo`."""
+    return "airlie-repo-" + hashlib.sha256(f"{owner}\0{repo}".encode()).hexdigest()[:12]
+
+
+def worktree_expired(
+    *, pinned: bool, merged: bool, idle_s: float, idle_limit_s: float, unsaved: bool
+) -> bool:
+    """An unpinned worktree goes once its branch is merged, or once it has been idle past the limit, unless
+    it holds work the host does not have."""
+    if pinned or unsaved:
+        return False
+    return merged or idle_s >= idle_limit_s
 
 
 def session_branch(thread_id: str) -> str:
@@ -115,18 +131,43 @@ class RepoSessions:
         self._threads = threads
         self._chats: dict[str, RepoChat] = {}
         self._resources: dict[str, VMResource] = {}
+        self._shared: dict[str, VMResource] = {}
+        self._box_locks: dict[str, asyncio.Lock] = {}
+        self._holding: set[str] = set()
 
     # --- the VM's resource --------------------------------------------------------------------------------
 
+    def _backend(self, thread: Thread) -> str:
+        return thread.backend or self._cfg.boxes.backend
+
+    def box_name(self, thread: Thread) -> str:
+        """Docker: one container per person's repository. Other backends: one box per chat."""
+        assert thread.repo is not None
+        if self._backend(thread) == "docker":
+            return repo_box_name(thread.owner, thread.repo)
+        return f"airlie-chat-{slug_of(thread.id)}"
+
+    def resource_name(self, thread: Thread) -> str:
+        assert thread.repo is not None
+        if self._backend(thread) == "docker":
+            return f"vm:{repo_box_name(thread.owner, thread.repo)}"
+        return f"vm:{thread.id}"
+
     def _resource(self, thread: Thread) -> VMResource:
-        """The thread's VM resource, registered with the manager once (a restart's `adopt` made it first)."""
+        """The thread's box resource, registered with the manager once (a restart's `adopt` made it first).
+        Docker chats of one person's repository share that repository's container."""
         found = self._resources.get(thread.id)
         if found is not None:
             return found
         assert thread.repo is not None
         # Use the thread's backend if set, otherwise fall back to the server default
-        backend = thread.backend or self._cfg.boxes.backend
-        box = self._box_for(f"airlie-chat-{slug_of(thread.id)}", backend)
+        backend = self._backend(thread)
+        name = self.box_name(thread)
+        shared = self._shared.get(name) if backend == "docker" else None
+        if shared is not None:
+            self._resources[thread.id] = shared
+            return shared
+        box = self._box_for(name, backend)
         resource = VMResource(
             thread.id,
             thread.repo,
@@ -135,15 +176,22 @@ class RepoSessions:
             image=lambda: self._image(thread.id),
             network=self._network,
         )
+        resource.name = self.resource_name(thread)
         self._manager.add(resource)
         self._resources[thread.id] = resource
+        if backend == "docker":
+            self._shared[name] = resource
         return resource
 
     async def _image(self, thread_id: str) -> str:
         chat = self._chats.get(thread_id)
         if chat is None:
+            resource = self._resources.get(thread_id)
+            if resource is not None:
+                chat = next((c for c in self._chats.values() if c.box is resource.box), None)
+        if chat is None:
             raise EngineError("this chat's environment is not known yet: send a message to open it")
-        token = _session.set(thread_id)
+        token = _session.set(chat.session_id)
         try:
             return await self._images.ensure(chat.recipe, chat.repo)
         finally:
@@ -188,15 +236,24 @@ class RepoSessions:
                 base_sha = await mirror.resolve(qualified(thread.base_ref))
                 self._threads.set_base(thread.id, base_sha)
             recipe = load_recipe(await mirror.recipe_text(base_sha), self._cfg.boxes)
+        slug = slug_of(thread.id)
+        shared = backend == "docker"
+        primary = recipe.workdir
+        if shared:
+            primary, worktree = repo_layout(recipe.workdir, slug)
+            recipe = recipe.model_copy(update={"workdir": worktree})
         chat = RepoChat(
             session_id=thread.id,
-            slug=slug_of(thread.id),
+            slug=slug,
             repo=thread.repo,
             branch=session_branch(thread.id),
             base_ref=qualified(thread.base_ref),
             base_sha=base_sha,
             recipe=recipe,
             box=resource.box,
+            resource_name=resource.name,
+            shared=shared,
+            primary=primary,
             mirror=mirror,
             max_bytes=self._cfg.boxes.bundle_max_mb * 1024 * 1024,
             may_publish=lambda: self._may_push(owner, repo),
@@ -254,6 +311,29 @@ class RepoSessions:
         first turn puts the code in. `owner` is the holder's name; the hold ends with the turn."""
         try:
             async with self._manager.hold(chat.vm_name, owner):
+                if chat.shared:
+                    self._holding.add(chat.session_id)
+                    try:
+                        lock = self._box_locks.setdefault(chat.vm_name, asyncio.Lock())
+                        async with lock:
+                            try:
+                                await self._sweep_worktrees(chat)
+                            except Exception:
+                                log.warning("could not sweep the worktrees of %s", chat.repo, exc_info=True)
+                            await seed_worktree(
+                                chat.box,
+                                chat.mirror,
+                                chat.recipe,
+                                ref=chat.base_sha,
+                                branch=chat.branch,
+                                session_id=chat.slug,
+                                primary=chat.primary,
+                                worktree=chat.recipe.workdir,
+                            )
+                        yield self.tool_context(chat)
+                    finally:
+                        self._holding.discard(chat.session_id)
+                    return
                 await seed(
                     chat.box,
                     chat.mirror,
@@ -268,15 +348,117 @@ class RepoSessions:
             approval_id = self._confirmations.request(chat.session_id, "", "build_image", args)
             raise NeedsApproval(approval_id, "build_image", args, e.what) from e
 
+    async def _merged(self, chat: RepoChat, thread: Thread, tip: str) -> bool:
+        """Whether `tip` has landed on the base the chat began on: an ancestor of the base, or the tip of a
+        merged pull request."""
+        if thread.base_sha is None or tip == thread.base_sha:
+            return False
+        base = qualified(thread.base_ref)
+        try:
+            await chat.mirror.git("merge-base", "--is-ancestor", tip, base)
+            return True
+        except Exception:
+            pass
+        try:
+            out = await chat.mirror.publisher.pr_state_of(chat.mirror.path, session_branch(thread.id))
+        except Exception:
+            return False
+        return out == "MERGED"
+
+    async def _sweep_worktrees(self, current: RepoChat) -> None:
+        """Delete unpinned worktrees in this repository container that are merged, or idle and saved."""
+        now = time.time()
+        limit = self._cfg.boxes.worktree_idle_s
+        for thread in self._threads.repository_threads():
+            if thread.id == current.session_id or thread.id in self._holding:
+                continue
+            if thread.repo is None or self._backend(thread) != "docker":
+                continue
+            if self.box_name(thread) != current.box.name:
+                continue
+            worktree = repo_layout(current.primary, slug_of(thread.id))[1]
+            present = await current.box.exec(["test", "-e", f"{worktree}/.git"])
+            if present.rc != 0:
+                continue
+            branch = session_branch(thread.id)
+            saved: str | None
+            try:
+                saved = (
+                    await current.mirror.git("rev-parse", "--verify", "-q", f"refs/heads/{branch}")
+                ).strip()
+            except Exception:
+                saved = thread.base_sha
+            try:
+                unsaved = await worktree_unsaved(current.box, worktree, branch, saved)
+                head = await current.box.exec(["git", "rev-parse", "HEAD"], cwd=worktree)
+                tip = head.output.strip() if head.rc == 0 else ""
+                merged = bool(tip) and await self._merged(current, thread, tip)
+            except Exception:
+                log.warning("could not inspect the worktree of chat %s", thread.id, exc_info=True)
+                continue
+            if worktree_expired(
+                pinned=thread.worktree_pinned,
+                merged=merged,
+                idle_s=now - thread.updated,
+                idle_limit_s=limit,
+                unsaved=unsaved,
+            ):
+                try:
+                    await drop_worktree(current.box, current.primary, worktree, branch)
+                except Exception:
+                    log.warning("could not delete the worktree of chat %s", thread.id, exc_info=True)
+                else:
+                    log.info("deleted the worktree of chat %s", thread.id)
+
     async def delete(self, thread: Thread) -> None:
         """The chat is going: stop and forget its VM, delete the disk and drop the session branch from the
         mirror. A VM held by a turn is not deleted (EngineError "in use": the route refuses a busy thread
         first)."""
         if thread.kind != "repository":
             return
-        name = f"vm:{thread.id}"
+        name = self.resource_name(thread) if thread.repo is not None else f"vm:{thread.id}"
+        shared = thread.repo is not None and self._backend(thread) == "docker"
+        others = [
+            t
+            for t in self._threads.repository_threads()
+            if shared
+            and t.id != thread.id
+            and t.repo is not None
+            and self.box_name(t) == self.box_name(thread)
+        ]
         chat = self._chats.pop(thread.id, None)  # first: nothing can open this session while its disk goes
         resource = self._resources.pop(thread.id, None)
+        box = (
+            resource.box
+            if resource is not None
+            else self._box_for(
+                self.box_name(thread) if thread.repo is not None else f"airlie-chat-{slug_of(thread.id)}",
+                thread.backend,
+            )
+        )
+        if shared and others:
+            try:
+                if await box.exists():
+                    primary, worktree = repo_layout(
+                        chat.primary if chat is not None and chat.primary else "/home/admin/work",
+                        slug_of(thread.id),
+                    )
+                    if not await box.running():
+                        await box.boot(
+                            network=self._configured_network(), timeout_s=self._cfg.boxes.boot_timeout_s
+                        )
+                    await drop_worktree(box, primary, worktree, session_branch(thread.id))
+            except Exception as e:
+                if chat is not None:
+                    self._chats[thread.id] = chat
+                if resource is not None:
+                    self._resources[thread.id] = resource
+                raise EngineError(
+                    f"could not delete the worktree of {box.name} (the chat is kept; try again): {e}"
+                ) from e
+            self._confirmations.forget(thread.id)
+            await self._drop_branch(thread)
+            return
         try:
             if name in {s.name for s in self._manager.status()}:
                 await self._manager.discard(name)
@@ -286,14 +468,11 @@ class RepoSessions:
             if resource is not None:
                 self._resources[thread.id] = resource
             raise
-        box = (
-            resource.box
-            if resource is not None
-            else self._box_for(f"airlie-chat-{slug_of(thread.id)}", thread.backend)
-        )
         try:
             if await box.exists():
                 await box.delete()
+                if shared:
+                    self._shared.pop(box.name, None)
         except BackendMissing:  # no tart at all: no VM disk can be there
             pass
         except BoxUnavailable as e:  # tart failed: the disk may be there, so the chat that names it stays
@@ -304,6 +483,9 @@ class RepoSessions:
                 self._manager.add(resource)  # discarded above: registered again, stopped
             raise EngineError(f"could not delete the VM {box.name} (the chat is kept; try again): {e}") from e
         self._confirmations.forget(thread.id)
+        await self._drop_branch(thread)
+
+    async def _drop_branch(self, thread: Thread) -> None:
         if thread.repo is not None:
             try:  # the host's copy of the session branch (pushed or not)
                 mirror = self._local_mirror(thread)
@@ -328,8 +510,25 @@ class RepoSessions:
         manager mark the running ones ready."""
         for thread in self._threads.repository_threads():
             try:
-                if not await self._box_for(f"airlie-chat-{slug_of(thread.id)}", thread.backend).exists():
+                if thread.repo is None:
                     continue
+                shared = self._box_for(self.box_name(thread), thread.backend)
+                if not await shared.exists():
+                    if self._backend(thread) != "docker":
+                        continue
+                    legacy = self._box_for(f"airlie-chat-{slug_of(thread.id)}", "docker")
+                    if not await legacy.exists():
+                        continue
+                    rename = getattr(legacy, "rename_container", None)
+                    if rename is None:
+                        continue
+                    await rename(shared.name)
+                elif self._backend(thread) == "docker":
+                    legacy = self._box_for(f"airlie-chat-{slug_of(thread.id)}", "docker")
+                    if legacy.name != shared.name and await legacy.exists() and await legacy.running():
+                        seeded = await legacy.exec(["test", "-d", "/home/admin/work/.git"])
+                        if seeded.rc != 0:
+                            await legacy.delete()
                 self._resource(thread)
             except Exception:
                 log.warning("could not adopt the VM of chat %s", thread.id, exc_info=True)

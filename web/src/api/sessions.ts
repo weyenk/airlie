@@ -19,6 +19,8 @@ export type ThreadRow = {
   running: boolean;
   created: number;
   updated: number;
+  /** A repository chat whose worktree automatic cleanup keeps. */
+  worktree_pinned?: boolean;
 };
 
 export type Usage = { prompt_tokens: number; completion_tokens: number; cached_tokens: number; max_context: number };
@@ -114,7 +116,10 @@ export function chatOptions(): Promise<ChatOptions> {
 }
 
 /** Change the model a chat runs with (409 while a turn runs, 400 for one not allowed). */
-export function updateSession(id: string, settings: { model?: string }): Promise<ThreadRow & { model: string }> {
+export function updateSession(
+  id: string,
+  settings: { model?: string; worktree_pinned?: boolean },
+): Promise<ThreadRow & { model: string }> {
   return request(`${THREADS}/${encodeURIComponent(id)}`, { method: "PATCH", body: settings });
 }
 

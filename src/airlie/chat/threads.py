@@ -66,6 +66,8 @@ class Thread:
     """The upstream model id the thread's turns run on."""
     backend: str | None = None
     """tart, local, or docker (Portainer). None: use the server default."""
+    worktree_pinned: bool = False
+    """A repository chat whose worktree is kept through automatic cleanup."""
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,7 @@ class ThreadSummary:
     model: str = ""
     backend: str | None = None
     """tart, local, or docker (Portainer). None: the server default."""
+    worktree_pinned: bool = False
 
 
 def _title_of(message: StoredMessage) -> str:
@@ -139,6 +142,8 @@ class ThreadStore:
         ):  # a store made before repository chats
             if column not in have:
                 self.conn.execute(f"alter table threads add column {column} text")
+        if "worktree_pinned" not in have:
+            self.conn.execute("alter table threads add column worktree_pinned integer not null default 0")
         self._on_delete: list[Callable[[Thread], Awaitable[None]]] = []
 
     def close(self) -> None:
@@ -147,7 +152,7 @@ class ThreadStore:
     def _load(self, thread_id: str, owner: str, kind: ChatKind | None = None) -> Thread:
         row = self.conn.execute(
             "select id, owner, kind, title, todos, created, updated, repo, base_ref, base_sha, "
-            "model, backend from threads where id = ?",
+            "model, backend, worktree_pinned from threads where id = ?",
             (thread_id,),
         ).fetchone()
         if row is None or row[1] != owner or (kind is not None and row[2] != kind):
@@ -183,6 +188,7 @@ class ThreadStore:
             row[9],
             row[10] or self._default_model,
             row[11],
+            bool(row[12]),
         )
 
     def exists(self, thread_id: str) -> bool:
@@ -235,6 +241,12 @@ class ThreadStore:
         """Change the thread's model (None leaves it as it is)."""
         if model is not None:
             self.conn.execute("update threads set model = ? where id = ?", (model, thread_id))
+
+    def set_worktree_pinned(self, thread_id: str, pinned: bool) -> None:
+        """Keep this repository chat's worktree through automatic cleanup, or let cleanup take it."""
+        self.conn.execute(
+            "update threads set worktree_pinned = ? where id = ?", (1 if pinned else 0, thread_id)
+        )
 
     def set_base(self, thread_id: str, base_sha: str) -> None:
         self.conn.execute("update threads set base_sha = ? where id = ?", (base_sha, thread_id))
@@ -416,7 +428,7 @@ class ThreadStore:
     def list(self, owner: str, kind: ChatKind | None = None) -> list[ThreadSummary]:
         where, args = ("owner = ?", (owner,)) if kind is None else ("owner = ? and kind = ?", (owner, kind))
         rows = self.conn.execute(
-            f"select id, title, kind, updated, created, repo, base_ref, model, backend "
+            f"select id, title, kind, updated, created, repo, base_ref, model, backend, worktree_pinned "
             f"from threads where {where} "
             "order by updated desc, rowid desc",
             args,
@@ -432,6 +444,7 @@ class ThreadStore:
                 r[6],
                 r[7] or self._default_model,
                 r[8],
+                bool(r[9]),
             )
             for r in rows
         ]

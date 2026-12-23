@@ -523,3 +523,48 @@ async def test_open_pr_refuses_a_branch_pushed_again_since_the_yes(tmp_path: Pat
     with pytest.raises(TransitError, match="was pushed again since the person approved"):
         await open_pr(mirror, publisher, branch=BRANCH, base="main", title="t", head="e" * 40)
     assert publisher.events == []
+
+
+async def test_two_chats_get_worktrees_of_one_repository_clone(tmp_path: Path, shared_source: Path) -> None:
+    from airlie.boxes.transit import drop_worktree, repo_layout, seed_worktree, worktree_unsaved
+
+    mirror = await refreshed(tmp_path, shared_source)
+    home = tmp_path / "box"
+    home.mkdir()
+    box = LocalBox(home)
+    work = str(home / "work")
+    (home / "work").mkdir()
+    recipe = Recipe(workdir=work)
+    first_primary, first = repo_layout(work, "aaaaaaaaaaaa")
+    second_primary, second = repo_layout(work, "bbbbbbbbbbbb")
+    assert first_primary == second_primary
+    await seed_worktree(
+        box,
+        mirror,
+        recipe,
+        ref="origin/main",
+        branch="airlie/chat-aaaaaaaaaaaa",
+        session_id="aaaaaaaaaaaa",
+        primary=first_primary,
+        worktree=first,
+    )
+    await seed_worktree(
+        box,
+        mirror,
+        recipe,
+        ref="origin/main",
+        branch="airlie/chat-bbbbbbbbbbbb",
+        session_id="bbbbbbbbbbbb",
+        primary=second_primary,
+        worktree=second,
+    )
+    assert Path(first, "README.md").read_text() == Path(second, "README.md").read_text() == "hi\n"
+    listed = git(Path(first_primary), "worktree", "list", "--porcelain")
+    assert first in listed and second in listed
+    tip = git(Path(first), "rev-parse", "HEAD")
+    assert await worktree_unsaved(box, first, "airlie/chat-aaaaaaaaaaaa", tip) is False
+    Path(first, "README.md").write_text("changed\n")
+    assert await worktree_unsaved(box, first, "airlie/chat-aaaaaaaaaaaa", tip) is True
+    await drop_worktree(box, first_primary, first, "airlie/chat-aaaaaaaaaaaa")
+    assert not Path(first).exists()
+    assert Path(second, "README.md").exists()

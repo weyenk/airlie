@@ -106,6 +106,102 @@ async def seed(box: Box, mirror: Mirror, recipe: Recipe, *, ref: str, branch: st
     await box.exec(["rm", "-f", BUNDLE_IN_VM])
 
 
+def repo_layout(workdir: str, slug: str) -> tuple[str, str]:
+    """`(primary, worktree)` inside a repository container: one clone of the repository, and this chat's
+    worktree beside it."""
+    parent = workdir.rstrip("/").rsplit("/", 1)[0] or "/"
+    parent = "" if parent == "/" else parent
+    return f"{parent}/repo", f"{parent}/worktrees/{slug}"
+
+
+async def seed_worktree(
+    box: Box,
+    mirror: Mirror,
+    recipe: Recipe,
+    *,
+    ref: str,
+    branch: str,
+    session_id: str,
+    primary: str,
+    worktree: str,
+) -> None:
+    """Give this chat its own worktree of the repository container's one clone. The clone is seeded once;
+    a later chat fetches its base into that clone and checks out its own branch in `worktree`."""
+    _check_branch(branch)
+    if (await box.exec(["test", "-e", f"{worktree}/.git"])).rc == 0:
+        return
+    sha = await mirror.resolve(ref)
+    source = sha
+    try:
+        kept = (await mirror.git("rev-parse", "--verify", "-q", f"refs/heads/{branch}")).strip()
+    except Exception:
+        kept = ""
+    if _SHA.fullmatch(kept):
+        source = kept
+    if (await box.exec(["test", "-d", f"{primary}/.git"])).rc != 0:
+        legacy = primary.rsplit("/", 1)[0] + "/work"
+        if (await box.exec(["test", "-d", f"{legacy}/.git"])).rc == 0:
+            await _vm(box, ["mv", "-T", legacy, primary])
+            await _vm(box, ["git", "checkout", "-q", "--detach"], cwd=primary)
+        else:
+            primary_recipe = recipe.model_copy(update={"workdir": primary})
+            await seed(box, mirror, primary_recipe, ref=ref, branch=branch, session_id=session_id)
+            await _vm(box, ["git", "checkout", "-q", "--detach", sha], cwd=primary)
+    seed_ref = f"refs/heads/airlie-seed-{re.sub(r'[^A-Za-z0-9]', '', session_id) or 'x'}"
+    await mirror.git("update-ref", seed_ref, source)
+    try:
+        with tempfile.TemporaryDirectory(prefix="airlie-seed-") as tmp:
+            bundle = Path(tmp) / "in.bundle"
+            await mirror.git("bundle", "create", str(bundle), seed_ref)
+            data = bundle.read_bytes()
+    finally:
+        await mirror.git("update-ref", "-d", seed_ref)
+    await _vm(box, ["sh", "-c", f"cat > {BUNDLE_IN_VM}"], stdin=data)
+    try:
+        await _vm(
+            box,
+            ["git", "fetch", "-q", BUNDLE_IN_VM, f"+{seed_ref}:{seed_ref}"],
+            cwd=primary,
+        )
+    finally:
+        await box.exec(["rm", "-f", BUNDLE_IN_VM])
+    parent = worktree.rsplit("/", 1)[0]
+    await _vm(box, ["mkdir", "-p", parent])
+    await _vm(box, ["rm", "-rf", worktree])
+    await _vm(box, ["git", "worktree", "prune"], cwd=primary)
+    existing = await box.exec(["git", "show-ref", "--verify", "-q", f"refs/heads/{branch}"], cwd=primary)
+    if existing.rc == 0:
+        await _vm(box, ["git", "worktree", "add", "-q", worktree, branch], cwd=primary)
+    else:
+        await _vm(box, ["git", "worktree", "add", "-q", "-b", branch, worktree, source], cwd=primary)
+    await _vm(box, ["git", "update-ref", "-d", seed_ref], cwd=primary)
+    await _vm(box, ["git", "config", "user.name", "airlie"], cwd=worktree)
+    await _vm(box, ["git", "config", "user.email", "airlie@local"], cwd=worktree)
+
+
+async def drop_worktree(box: Box, primary: str, worktree: str, branch: str) -> None:
+    """Remove one chat's worktree and its branch from the repository container's clone."""
+    _check_branch(branch)
+    if (await box.exec(["test", "-d", f"{primary}/.git"])).rc != 0:
+        await box.exec(["rm", "-rf", worktree])
+        return
+    await box.exec(["git", "worktree", "remove", "--force", worktree], cwd=primary)
+    await box.exec(["rm", "-rf", worktree])
+    await box.exec(["git", "worktree", "prune"], cwd=primary)
+    await box.exec(["git", "branch", "-D", branch], cwd=primary)
+
+
+async def worktree_unsaved(box: Box, worktree: str, branch: str, saved: str | None) -> bool:
+    """Whether `worktree` holds work the host does not: uncommitted changes, or a tip other than `saved`."""
+    status = await box.exec(["git", "status", "--porcelain"], cwd=worktree)
+    if status.rc != 0 or status.output.strip():
+        return True
+    head = await box.exec(["git", "rev-parse", "HEAD"], cwd=worktree)
+    if head.rc != 0:
+        return True
+    return saved is None or head.output.strip() != saved
+
+
 async def harvest(
     box: Box, mirror: Mirror, *, base_sha: str, branch: str, workdir: str, max_bytes: int
 ) -> HarvestResult:

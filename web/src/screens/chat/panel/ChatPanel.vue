@@ -84,6 +84,15 @@ async function remove(id: string): Promise<void> {
   if (id === props.currentId) void router.push(next ? `/chat/${encodeURIComponent(next)}` : "/");
 }
 
+async function pinWorktree(id: string, pinned: boolean): Promise<void> {
+  failed.value = undefined;
+  try {
+    await sessions.pinWorktree(id, pinned);
+  } catch (e) {
+    failed.value = e instanceof Error ? e : new Error(String(e));
+  }
+}
+
 async function unpin(repo: string): Promise<void> {
   failed.value = undefined;
   try {
@@ -178,7 +187,7 @@ function onLinked(): void {
             @new="(repo, backend) => create('repository', repo, backend)"
             @pick="pick"
             @unpin="unpin"
-            @remove="remove"
+            @remove="remove" @pin="pinWorktree"
           />
           <div class="px-2 pt-2">
             <Button size="sm" variant="outline" data-test="refresh-repos" @click="refreshRepositories">Refresh repositories</Button>
@@ -196,7 +205,7 @@ function onLinked(): void {
         @new="(repo, backend) => create('repository', repo, backend)"
         @pick="pick"
         @unpin="unpin"
-        @remove="remove"
+        @remove="remove" @pin="pinWorktree"
       />
         <EmptyState v-if="empty" text="Pin a repository to start a chat in a VM" />
       </template>
@@ -205,7 +214,7 @@ function onLinked(): void {
       <template v-if="sessions.loaded">
         <section v-if="groups.other.length" aria-label="Other repositories" class="flex flex-col gap-0.5">
           <h3 class="px-2 pt-3 text-[11px] font-bold tracking-wider text-muted-foreground uppercase">Other repositories</h3>
-          <PanelRepository v-for="g in groups.other" :key="g.repo" :group="g" :current-id="currentId" :pinned="false" @new="(repo, backend) => create('repository', repo, backend)" @pick="pick" @remove="remove" />
+          <PanelRepository v-for="g in groups.other" :key="g.repo" :group="g" :current-id="currentId" :pinned="false" @new="(repo, backend) => create('repository', repo, backend)" @pick="pick" @remove="remove" @pin="pinWorktree" />
         </section>
       </template>
     </div>

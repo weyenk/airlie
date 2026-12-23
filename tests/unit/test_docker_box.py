@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import json
+import tarfile
 from collections.abc import Coroutine
 from typing import Any
 
+import httpx
 import pytest
 
-from airlie.boxes.docker import DockerBox, demux, image_ref, network_mode
+from airlie.boxes.docker import DockerBox, PortainerAPI, demux, image_ref, network_mode
 from airlie.boxes.protocol import BoxUnavailable, Network
 from tests.support.docker_api import FakeDockerAPI
 
@@ -83,6 +87,59 @@ def test_exec_returns_merged_output_and_the_exit_code() -> None:
     created = [body for body in api.execs.values() if body["body"].get("Cmd") == ["echo", "hello"]]
     assert created and created[0]["body"]["WorkingDir"] == "/home/admin/work"
     assert created[0]["body"]["Env"] == ["PATH=/usr/bin"]
+
+
+def test_exec_stdin_is_staged_in_the_container_and_removed_after() -> None:
+    chat, api = box()
+    api.images.add("ubuntu:24.04")
+    run(chat.create("ubuntu:24.04", cpus=1, memory_gb=1, disk_gb=1))
+    run(chat.boot(network=Network("open"), timeout_s=2))
+    payload = b"bundle-bytes"
+    run(chat.exec(["cat"], stdin=payload))
+    fed = [body for body in api.execs.values() if body["body"].get("Cmd") == ["cat"]]
+    assert fed and fed[0]["stdin"] == payload
+    assert fed[0]["body"]["AttachStdin"] is False
+    assert ("PUT", "/containers/airlie-chat-ab12/archive") in api.calls
+    assert api.containers["airlie-chat-ab12"].get("files") == {}
+
+
+def test_portainer_exec_is_an_ordinary_post_and_archive_carries_the_tar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PORTAINER_API_KEY", "test-token")
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/start"):
+            return httpx.Response(200, content=frame(1, b"ok"))
+        return httpx.Response(200)
+
+    async def go() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            api = PortainerAPI("http://portainer.test", 3, client=client)
+            rc, out, err = await api.exec_stream("exec-1", stdin=None, timeout_s=5, limit=64)
+            assert (rc, out, err) == (0, b"ok", b"")
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                info = tarfile.TarInfo("in")
+                info.size = 3
+                tar.addfile(info, io.BytesIO(b"abc"))
+            await api.put_archive("box", "/tmp", buf.getvalue())
+            with pytest.raises(BoxUnavailable):
+                await api.exec_stream("exec-1", stdin=b"abc", timeout_s=5, limit=64)
+
+    run(go())
+    start, archive = seen
+    assert start.method == "POST"
+    assert "upgrade" not in {k.lower() for k in start.headers}
+    assert json.loads(start.content) == {"Detach": False, "Tty": False}
+    assert archive.method == "PUT"
+    assert archive.url.path.endswith("/containers/box/archive")
+    assert archive.url.params["path"] == "/tmp"
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r") as tar:
+        member = tar.extractfile("in")
+        assert member is not None and member.read() == b"abc"
 
 
 def test_exec_bytes_returns_stdout_on_success_and_stderr_on_failure() -> None:

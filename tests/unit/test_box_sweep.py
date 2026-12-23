@@ -5,7 +5,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from airlie.boxes.images import LIVE_BUILDS
-from airlie.boxes.sweep import Vm, leftovers, parse_vms, sweep
+from airlie.boxes.sweep import Vm, docker_vms, leftovers, parse_vms, sweep
 from tests.support.box import FakeBox
 
 NOW = datetime(2026, 11, 12, 12, 0, tzinfo=UTC)
@@ -33,6 +33,19 @@ def test_parse_keeps_local_vms_with_size_and_access_time() -> None:
     )
     assert parse_vms(raw) == [Vm(BUILD, 7.0, True, datetime(2026, 11, 12, 8, tzinfo=UTC))]
     assert parse_vms("nope") is None
+
+
+def test_docker_vms_keeps_only_labelled_box_containers() -> None:
+    created = int(OLD.timestamp())
+    raw = json.dumps(
+        [
+            {"Names": [f"/{CHAT}"], "Labels": {"airlie.box": "1"}, "Created": created, "State": "exited"},
+            {"Names": ["/unrelated"], "Labels": {}, "Created": created, "State": "running"},
+            {"Names": ["/airlie-chat-ffffffffffff"], "Labels": None, "Created": created, "State": "running"},
+        ]
+    ).encode()
+    assert docker_vms(raw) == [Vm(CHAT, 0.0, False, OLD)]
+    assert docker_vms(b"nope") is None
 
 
 def test_an_old_building_disk_nobody_owns_is_a_leftover_but_not_a_young_or_owned_one() -> None:

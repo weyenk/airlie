@@ -45,10 +45,16 @@ class RepoChat:
     may_publish: Callable[[], Awaitable[str | None]] = _no_refusal
     """The refusal, or None when the person may have airlie push this repository for them: asked live each
     time (RepoAccess.may_push), when the prompt is made and again when a yes is carried out."""
+    resource_name: str | None = None
+    """The manager resource of this chat's box; None means the chat's own `vm:<session_id>`."""
+    shared: bool = False
+    """Whether the box is the repository's container, holding one worktree per chat."""
+    primary: str = ""
+    """The repository container's one clone, when `shared`."""
 
     @property
     def vm_name(self) -> str:
-        return f"vm:{self.session_id}"
+        return self.resource_name or f"vm:{self.session_id}"
 
     @property
     def base_branch(self) -> str:

@@ -8,14 +8,15 @@ is a committed Docker image of the same name Tart would give a cached VM.
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import io
 import json
 import os
-import ssl
+import tarfile
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Protocol
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 import httpx
 
@@ -91,6 +92,10 @@ class DockerAPI(Protocol):
         limit: int,
     ) -> tuple[int | None, bytes, bytes]: ...
 
+    async def put_archive(
+        self, container: str, path: str, archive: bytes, *, timeout_s: float = 60.0
+    ) -> None: ...
+
 
 class PortainerAPI:
     """Portainer's Docker proxy for one endpoint. The API token is read from the environment at call
@@ -133,17 +138,23 @@ class PortainerAPI:
         client = self._client or httpx.AsyncClient(timeout=timeout_s)
         own = self._client is None
         try:
-            try:
-                response = await client.request(
-                    method,
-                    self._docker(path),
-                    params=dict(params or {}),
-                    json=None if json_body is None else dict(json_body),
-                    headers=self._headers(),
-                    timeout=timeout_s,
-                )
-            except httpx.HTTPError as e:
-                raise BoxUnavailable(f"Portainer did not answer {method} {path}: {e}") from e
+            for attempt in range(3):
+                try:
+                    response = await client.request(
+                        method,
+                        self._docker(path),
+                        params=dict(params or {}),
+                        json=None if json_body is None else dict(json_body),
+                        headers=self._headers(),
+                        timeout=timeout_s,
+                    )
+                    break
+                except httpx.ConnectError as e:
+                    if attempt == 2:
+                        raise BoxUnavailable(f"Portainer did not answer {method} {path}: {e}") from e
+                    await asyncio.sleep(0.2 * (attempt + 1))
+                except httpx.HTTPError as e:
+                    raise BoxUnavailable(f"Portainer did not answer {method} {path}: {e}") from e
             return response.status_code, response.content
         finally:
             if own:
@@ -157,94 +168,62 @@ class PortainerAPI:
         timeout_s: float,
         limit: int,
     ) -> tuple[int | None, bytes, bytes]:
-        """Start an exec over a hijacked connection so stdin can be written, then demux stdout/stderr.
-        httpx cannot write and read the same upgraded connection, so this is a raw HTTP/1.1 exchange."""
-        key = self._key()
-        parsed = urlparse(self._base)
-        host = parsed.hostname or ""
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        path = f"{parsed.path.rstrip('/')}/api/endpoints/{self._endpoint}/docker/exec/{quote(exec_id)}/start"
-        body = json.dumps({"Detach": False, "Tty": False}).encode()
-        header = (
-            f"POST {path} HTTP/1.1\r\n"
-            f"Host: {host}\r\n"
-            f"X-API-Key: {key}\r\n"
-            "Content-Type: application/json\r\n"
-            f"Content-Length: {len(body)}\r\n"
-            "Connection: Upgrade\r\n"
-            "Upgrade: tcp\r\n"
-            "\r\n"
-        ).encode()
-        ssl_ctx = ssl.create_default_context() if parsed.scheme == "https" else None
+        """Start an exec and demux stdout/stderr. Portainer does not answer a hijacked `Upgrade: tcp`
+        exec, so this is an ordinary POST; stdin is staged in a file by the caller instead."""
+        if stdin:
+            raise BoxUnavailable("Portainer exec cannot carry stdin; stage it in a file first")
         try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(host, port, ssl=ssl_ctx), timeout=timeout_s
+            status, raw = await self.request(
+                "POST",
+                f"/exec/{quote(exec_id)}/start",
+                json_body={"Detach": False, "Tty": False},
+                timeout_s=timeout_s,
             )
-        except (OSError, TimeoutError) as e:
-            raise BoxUnavailable(f"Portainer did not accept the exec stream: {e}") from e
-        try:
-            writer.write(header + body)
-            await writer.drain()
-            status, rest = await _read_http_head(reader, timeout_s)
-            if status not in (101, 200):
-                raise BoxUnavailable(f"Portainer exec start failed ({status})")
-            if stdin:
-                writer.write(stdin)
-                await writer.drain()
-            writer.write_eof()
-            raw = rest + await _read_capped(reader, limit * 2 + 64, timeout_s)
-        except TimeoutError:
-            return None, b"", b""
-        finally:
-            writer.close()
-            with contextlib.suppress(Exception):
-                await writer.wait_closed()
+        except BoxUnavailable as e:
+            if isinstance(e.__cause__, httpx.TimeoutException):
+                return None, b"", b""
+            raise
+        if status not in (200, 101):
+            raise BoxUnavailable(f"Portainer exec start failed ({status})")
         out, err = demux(raw)
         return 0, out[: limit + 1], err[: limit + 1]
 
+    async def put_archive(
+        self, container: str, path: str, archive: bytes, *, timeout_s: float = 60.0
+    ) -> None:
+        """Extract the tar `archive` into `path` inside `container`."""
+        client = self._client or httpx.AsyncClient(timeout=timeout_s)
+        own = self._client is None
+        try:
+            try:
+                response = await client.put(
+                    self._docker(f"/containers/{quote(container)}/archive"),
+                    params={"path": path},
+                    content=archive,
+                    headers={**self._headers(), "Content-Type": "application/x-tar"},
+                    timeout=timeout_s,
+                )
+            except httpx.HTTPError as e:
+                raise BoxUnavailable(f"Portainer did not accept an archive for {container}: {e}") from e
+        finally:
+            if own:
+                await client.aclose()
+        if response.status_code != 200:
+            detail = response.content.decode("utf-8", "replace").strip()[:500]
+            raise BoxUnavailable(
+                f"Portainer archive for {container} failed ({response.status_code}): {detail}"
+            )
 
-async def _read_http_head(reader: asyncio.StreamReader, timeout_s: float) -> tuple[int, bytes]:
-    buf = b""
-    deadline = time.monotonic() + timeout_s
-    while b"\r\n\r\n" not in buf:
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise TimeoutError
-        chunk = await asyncio.wait_for(reader.read(4096), timeout=left)
-        if not chunk:
-            break
-        buf += chunk
-        if len(buf) > 65536:
-            raise BoxUnavailable("Portainer exec response headers were too large")
-    head, _, rest = buf.partition(b"\r\n\r\n")
-    line = head.split(b"\r\n", 1)[0].decode("ascii", "replace")
-    parts = line.split()
-    status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-    return status, rest
 
-
-async def _read_capped(reader: asyncio.StreamReader, limit: int, timeout_s: float) -> bytes:
-    buf = bytearray()
-    deadline = time.monotonic() + timeout_s
-    while True:
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise TimeoutError
-        chunk = await asyncio.wait_for(reader.read(65536), timeout=left)
-        if not chunk:
-            return bytes(buf)
-        room = limit - len(buf)
-        if room > 0:
-            buf += chunk[:room]
-        if len(buf) >= limit:
-            # keep reading so the command is not blocked, but drop the rest
-            while True:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise TimeoutError
-                more = await asyncio.wait_for(reader.read(65536), timeout=left)
-                if not more:
-                    return bytes(buf)
+def stdin_archive(name: str, data: bytes) -> bytes:
+    """A tar holding one file `name` with `data`, for `put_archive`."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        info = tarfile.TarInfo(name)
+        info.size = len(data)
+        info.mode = 0o600
+        tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
 
 
 class DockerBox:
@@ -487,15 +466,31 @@ class DockerBox:
         timeout_s: float,
         limit: int,
     ) -> tuple[int | None, bytes, bytes]:
-        exec_id = await self._exec_id(argv, env, cwd, stdin=stdin is not None)
-        rc, out, err = await self._api.exec_stream(exec_id, stdin=stdin, timeout_s=timeout_s, limit=limit)
-        _, inspected = await self._call("GET", f"/exec/{quote(exec_id)}/json", missing_ok=True)
+        staged: str | None = None
+        if stdin is not None:
+            staged = f"airlie-stdin-{uuid.uuid4().hex}"
+            await self._api.put_archive(self.name, "/tmp", stdin_archive(staged, stdin), timeout_s=timeout_s)
+            argv = ["sh", "-c", 'f=$1; shift; exec "$@" < "$f"', "airlie-stdin", f"/tmp/{staged}", *argv]
         try:
-            info = json.loads(inspected) if inspected else {}
-        except json.JSONDecodeError:
-            info = {}
-        if isinstance(info, dict) and info.get("Running"):
-            return None, out, err
+            exec_id = await self._exec_id(argv, env, cwd, stdin=False)
+            rc, out, err = await self._api.exec_stream(exec_id, stdin=None, timeout_s=timeout_s, limit=limit)
+        finally:
+            if staged is not None:
+                cleanup = await self._exec_id(["rm", "-f", f"/tmp/{staged}"], {}, None, stdin=False)
+                await self._api.exec_stream(cleanup, stdin=None, timeout_s=30.0, limit=1024)
+        deadline = self._now() + timeout_s
+        info: Any = {}
+        while True:
+            _, inspected = await self._call("GET", f"/exec/{quote(exec_id)}/json", missing_ok=True)
+            try:
+                info = json.loads(inspected) if inspected else {}
+            except json.JSONDecodeError:
+                info = {}
+            if rc is None or not (isinstance(info, dict) and info.get("Running")):
+                break
+            if self._now() >= deadline:
+                return None, out, err
+            await self._sleep(self._poll_s)
         exit_code = info.get("ExitCode") if isinstance(info, dict) else None
         if rc is None:
             return None, out, err
@@ -558,6 +553,16 @@ class DockerBox:
             "POST", "/commit", params={"container": self.name, "repo": new_name, "tag": "latest"}
         )
         await self._call("DELETE", f"/containers/{quote(self.name)}", params={"force": "true"})
+        self.name = new_name
+
+    async def rename_container(self, new_name: str) -> None:
+        """Rename this container in place, keeping its filesystem."""
+        await self._call(
+            "POST",
+            f"/containers/{quote(self.name)}/rename",
+            params={"name": new_name},
+            ok=(204,),
+        )
         self.name = new_name
 
     async def delete(self) -> None:

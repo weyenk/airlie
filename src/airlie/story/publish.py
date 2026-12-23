@@ -550,6 +550,24 @@ class Publisher:
                     return False
         return True
 
+    async def pr_state_of(self, repo: Path, branch: str) -> str | None:
+        """The state of the newest pull request whose head is `branch`, or None when there is none."""
+        _refuse_option_like(branch)
+        async with self._step(repo) as env:
+            out = await self.run(
+                ["gh", "pr", "list", "--head", branch, "--state", "all", "--json", "state", "--limit", "1"],
+                repo,
+                env,
+            )
+        try:
+            rows = json.loads(out or "[]")
+        except ValueError:
+            return None
+        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+            return None
+        state = rows[0].get("state")
+        return str(state) if isinstance(state, str) else None
+
     async def pr_state(self, repo: Path, number: int) -> str:
         """The state of pull request `number` as gh says it (OPEN, CLOSED or MERGED). Only reads; a gh that
         fails is a PublishError."""

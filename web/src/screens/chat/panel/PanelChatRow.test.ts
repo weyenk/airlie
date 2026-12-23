@@ -62,6 +62,17 @@ describe("its menu", () => {
     expect(w.emitted("remove")).toEqual([["c1"]]);
   });
 
+  test("a repository chat's menu pins and unpins its worktree", async () => {
+    const session = thread("c1", { kind: "repository", title: "one", repo: "acme/api", branch: "airlie/chat-ab12" });
+    const w = mount(PanelChatRow, { props: { session, current: false }, attachTo: document.body });
+    await w.get('[aria-label="Chat actions"]').trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Pin worktree")!;
+    item.click();
+    await flushPromises();
+    expect(w.emitted("pin")).toEqual([["c1", true]]);
+  });
+
   test("choosing the row itself picks the chat, the menu does not", async () => {
     const w = mount(PanelChatRow, { props: { session: thread("c1", { title: "one" }), current: false }, attachTo: document.body });
     await w.get('[aria-label="Chat actions"]').trigger("click");

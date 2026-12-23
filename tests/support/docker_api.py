@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import tarfile
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import unquote
@@ -95,7 +97,16 @@ class FakeDockerAPI:
                 return 409, b'{"message":"container is not running"}'
             self._exec_n += 1
             exec_id = f"exec-{self._exec_n}"
-            self.execs[exec_id] = {"container": name, "body": dict(json_body or {}), "Running": False}
+            body = dict(json_body or {})
+            cmd = list(body.get("Cmd") or [])
+            staged: bytes | None = None
+            if len(cmd) >= 5 and cmd[:4] == ["sh", "-c", 'f=$1; shift; exec "$@" < "$f"', "airlie-stdin"]:
+                files = self.containers[name].get("files") or {}
+                staged = files.get(cmd[4])
+                body["Cmd"] = cmd[5:]
+            if len(cmd) == 3 and cmd[:2] == ["rm", "-f"] and str(cmd[2]).startswith("/tmp/airlie-stdin-"):
+                (self.containers[name].get("files") or {}).pop(cmd[2], None)
+            self.execs[exec_id] = {"container": name, "body": body, "Running": False, "staged": staged}
             return 201, json.dumps({"Id": exec_id}).encode()
         if method == "GET" and path.startswith("/exec/") and path.endswith("/json"):
             exec_id = unquote(path[len("/exec/") : -len("/json")])
@@ -123,6 +134,19 @@ class FakeDockerAPI:
             return 200, b"[]"
         return 500, f"unhandled {method} {path}".encode()
 
+    async def put_archive(
+        self, container: str, path: str, archive: bytes, *, timeout_s: float = 60.0
+    ) -> None:
+        del timeout_s
+        self.calls.append(("PUT", f"/containers/{container}/archive"))
+        if container not in self.containers:
+            raise RuntimeError(f"no container {container}")
+        files = self.containers[container].setdefault("files", {})
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r") as tar:
+            for member in tar.getmembers():
+                extracted = tar.extractfile(member)
+                files[f"{path.rstrip('/')}/{member.name}"] = b"" if extracted is None else extracted.read()
+
     async def exec_stream(
         self,
         exec_id: str,
@@ -135,7 +159,9 @@ class FakeDockerAPI:
         found = self.execs.get(exec_id)
         if found is None:
             return 1, b"", b"missing exec"
-        found["stdin"] = stdin
+        if stdin:
+            raise RuntimeError("Portainer exec cannot carry stdin")
+        found["stdin"] = found.get("staged")
         if self.hang:
             return None, self.stdout[: limit + 1], self.stderr[: limit + 1]
         return 0, self.stdout[: limit + 1], self.stderr[: limit + 1]

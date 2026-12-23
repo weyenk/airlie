@@ -67,6 +67,10 @@ class LocalBox:
             value = value.replace(BUNDLE_IN_VM, bundle)
         return value
 
+    def _unmap(self, value: str) -> str:
+        """Rewrite this box's host workspace back onto the guest paths the tools compare against."""
+        return value.replace(str(self._workdir), _GUEST_WORK)
+
     def _guest_home(self) -> Path:
         # LocalBox is the host. The host HOME keeps live-evidence CLIs on the runner cache and
         # developer accounts they already have; a fresh HOME makes xcodebuild fail to build the
@@ -246,7 +250,7 @@ class LocalBox:
         rc, out, err = await self._run(
             argv, env=env, cwd=cwd, stdin=stdin, timeout_s=timeout_s, limit=OUTPUT_MAX, merged=True
         )
-        text = (out + err).decode("utf-8", errors="replace")
+        text = self._unmap((out + err).decode("utf-8", errors="replace"))
         if rc is None:
             note = f"error: command timed out after {timeout_s:g}s"
             return ExecResult(None, f"{text}\n{note}" if text.strip() else note)

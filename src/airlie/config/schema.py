@@ -523,6 +523,11 @@ class BoxesSpec(Strict):
     idle_stop_s: float = Field(
         default=900.0, gt=0, description="seconds idle before a running box is stopped"
     )
+    worktree_idle_s: float = Field(
+        default=7 * 24 * 3600.0,
+        gt=0,
+        description="seconds unused before an unpinned chat worktree with no unsaved work is deleted",
+    )
     setup_timeout_s: float = Field(
         default=1800.0, gt=0, description="seconds the repository's setup may take"
     )

@@ -525,11 +525,33 @@ async def _no_sweep() -> None:
 
 
 def _leftover_sweep(cfg: AirlieConfig, threads: Any) -> Callable[[], Any]:
-    """At serve's start: delete the image-build disks a crash left and the chat VMs whose chat is gone."""
-    from airlie.boxes.sweep import serve_sweep
+    """At serve's start: delete the image-build disks a crash left and the chat boxes whose chat is gone."""
+    from airlie.boxes.sweep import docker_vms, serve_sweep
     from airlie.boxes.tart import TartBox
 
     log_dir = cfg.observability.state_dir.expanduser() / "boxes" / "logs"
+    portainer = cfg.boxes.portainer
+    if cfg.boxes.backend == "docker" and portainer is not None:
+        from airlie.boxes.docker import PortainerAPI, docker_box
+
+        api = PortainerAPI(portainer.url, portainer.endpoint_id, api_key_env=portainer.api_key_env)
+
+        def docker_for(name: str, backend: str | None = None) -> Any:
+            return docker_box(name, portainer.url, portainer.endpoint_id, portainer.api_key_env)
+
+        async def list_containers() -> list[Any] | None:
+            import json
+
+            filters = json.dumps({"label": ["airlie.box=1"]})
+            try:
+                status, body = await api.request(
+                    "GET", "/containers/json", params={"all": "1", "filters": filters}
+                )
+            except Exception:
+                return None
+            return docker_vms(body) if status == 200 else None
+
+        return serve_sweep(threads, docker_for, list_vms=list_containers)
 
     def box_for(name: str, backend: str | None = None) -> Any:
         log_dir.mkdir(parents=True, exist_ok=True)

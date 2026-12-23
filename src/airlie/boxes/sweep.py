@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 GRACE_S = 3600.0
 BUILDING = re.compile(r"airlie-env-.+-building-[0-9a-f]+")
 CHAT = re.compile(r"airlie-chat-([0-9a-f]{12})")
+REPO_BOX = re.compile(r"airlie-repo-([0-9a-f]{12})")
 
 
 @dataclass(frozen=True)
@@ -85,13 +86,16 @@ def leftovers(
         if BUILDING.fullmatch(vm.name):
             if vm.name not in live_builds:
                 found.append(vm)
-        elif (m := CHAT.fullmatch(vm.name)) and chat_slugs is not None and m.group(1) not in chat_slugs:
+        elif chat_slugs is not None and (
+            ((m := CHAT.fullmatch(vm.name)) and m.group(1) not in chat_slugs)
+            or (REPO_BOX.fullmatch(vm.name) and vm.name not in chat_slugs)
+        ):
             found.append(vm)
     return found
 
 
 async def sweep(
-    list_vms: Callable[[], list[Vm] | None],
+    list_vms: Callable[[], list[Vm] | None | Awaitable[list[Vm] | None]],
     box_for: Callable[[str], Box],
     *,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -101,7 +105,8 @@ async def sweep(
 ) -> list[str]:
     """Delete (stopping first when it runs) every leftover; a VM that will not go is logged and left. The
     names deleted."""
-    vms = list_vms()
+    listed = list_vms()
+    vms = await listed if isinstance(listed, Awaitable) else listed
     if vms is None:
         return []
     gone: list[str] = []
@@ -116,17 +121,48 @@ async def sweep(
     return gone
 
 
+def docker_vms(raw: bytes) -> list[Vm] | None:
+    """The airlie box containers in Docker's `GET /containers/json` answer; None when it is not that."""
+    try:
+        rows = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(rows, list):
+        return None
+    vms: list[Vm] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        labels = row.get("Labels") or {}
+        if not isinstance(labels, dict) or labels.get("airlie.box") != "1":
+            continue
+        names = row.get("Names") or []
+        if not isinstance(names, list) or not names:
+            continue
+        name = str(names[0]).lstrip("/")
+        created = row.get("Created")
+        accessed = datetime.fromtimestamp(float(created), UTC) if isinstance(created, int | float) else None
+        vms.append(Vm(name, 0.0, row.get("State") == "running", accessed))
+    return vms
+
+
 def serve_sweep(
     threads: ThreadStore,
     box_for: Callable[[str], Box],
-    list_vms: Callable[[], list[Vm] | None] = tart_vms,
+    list_vms: Callable[[], list[Vm] | None | Awaitable[list[Vm] | None]] = tart_vms,
 ) -> Callable[[], Awaitable[list[str]]]:
     """Serve's start step: `sweep` against the stored repository chats and this process's builds."""
     from airlie.boxes.images import LIVE_BUILDS
     from airlie.chat.repo_session import slug_of
 
     async def sweep_leftovers() -> list[str]:
-        slugs = {slug_of(t.id) for t in threads.repository_threads()}
+        from airlie.chat.repo_session import repo_box_name
+
+        stored = threads.repository_threads()
+        slugs = {slug_of(t.id) for t in stored}
+        slugs |= {
+            repo_box_name(t.owner, repo) for t in stored if (repo := getattr(t, "repo", None)) is not None
+        }
         return await sweep(list_vms, box_for, live_builds=lambda: LIVE_BUILDS, chat_slugs=lambda: slugs)
 
     return sweep_leftovers

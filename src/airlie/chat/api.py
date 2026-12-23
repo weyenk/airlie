@@ -238,7 +238,14 @@ class ChatSettings(BaseModel):
     """`PATCH /v1/airlie/chat/threads/{id}`: the model a chat runs with."""
 
     model_config = ConfigDict(extra="forbid")
-    model: str = Field(min_length=1, max_length=200)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    worktree_pinned: bool | None = None
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> ChatSettings:
+        if self.model is None and self.worktree_pinned is None:
+            raise ValueError("a settings change names a model or a worktree pin")
+        return self
 
 
 StartStoryJob = Callable[[str, str, str | None], Awaitable[dict[str, Any]]]
@@ -455,6 +462,7 @@ def chat_router(
             "base_ref": t.base_ref,
             "branch": branch_of(t.id, t.kind),
             "model": t.model,
+            "worktree_pinned": t.worktree_pinned,
             "running": t.id in busy,
             "created": t.created,
             "updated": t.updated,
@@ -935,12 +943,15 @@ def chat_router(
             threads.get(thread_id, principal.user_id)
         except ThreadNotFound:
             return error("no such thread", 404)
-        if thread_id in busy:
+        if thread_id in busy and body.model is not None:
             return error("this thread has a turn running; wait for it to finish", 409)
-        refused = await refuse_settings(body.model)
-        if refused is not None:
-            return refused
-        threads.set_settings(thread_id, model=body.model)
+        if body.model is not None:
+            refused = await refuse_settings(body.model)
+            if refused is not None:
+                return refused
+            threads.set_settings(thread_id, model=body.model)
+        if body.worktree_pinned is not None:
+            threads.set_worktree_pinned(thread_id, body.worktree_pinned)
         publish("chat", None)
         return thread_json(threads.get(thread_id, principal.user_id))
 
@@ -986,7 +997,7 @@ def chat_router(
         vm = None
         branch = None
         if t.kind == "repository":
-            row = rows.get(f"vm:{t.id}")
+            row = rows.get(repo_sessions.resource_name(t) if repo_sessions is not None else f"vm:{t.id}")
             if row is not None:
                 vm = {
                     "name": row.name,

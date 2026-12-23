@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { createSession, deleteSession, listSessions } from "@/api/sessions";
+import { createSession, deleteSession, listSessions, updateSession } from "@/api/sessions";
 import type { ChatKind, ThreadRow } from "@/api/sessions";
 import { liveResource } from "./live";
 import { useTurns } from "./turns";
@@ -66,5 +66,10 @@ export const useSessions = defineStore("sessions", () => {
     await live.refresh();
   }
 
-  return { rows, loaded, error: live.error, refresh: live.refresh, grouped, currentId, create, remove };
+  async function pinWorktree(id: string, pinned: boolean): Promise<void> {
+    await updateSession(id, { worktree_pinned: pinned });
+    await live.refresh();
+  }
+
+  return { rows, loaded, error: live.error, refresh: live.refresh, grouped, currentId, create, remove, pinWorktree };
 });

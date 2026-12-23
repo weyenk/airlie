@@ -216,9 +216,9 @@ def test_not_running_until_the_workspace_exists(tmp_path: Path) -> None:
     run(box.create("img", cpus=1, memory_gb=1.0, disk_gb=1))
     assert run(box.running()) is True
     seen = run(box.exec(["pwd"]))
-    assert seen.rc == 0 and str(tmp_path / "later") in seen.output
+    assert seen.rc == 0 and seen.output.strip() == "/home/admin/work"
     mapped = run(box.exec(["pwd"], cwd="/home/admin/work"))
-    assert mapped.rc == 0 and str(tmp_path / "later") in mapped.output
+    assert mapped.rc == 0 and mapped.output.strip() == "/home/admin/work"
     moved = run(box.exec(["mv", "-T", str(tmp_path / "later"), str(tmp_path / "later")]))
     # empty workspace is cleared so seed can mv the clone into place; a no-op mv of a missing
     # source then fails as mv, not as a missing cwd.
@@ -248,3 +248,14 @@ def test_delete_is_refused_while_a_command_runs(box: LocalBox) -> None:
             await asyncio.sleep(0)  # the killed process is reaped before the loop goes
 
     run(scenario())
+
+
+def test_exec_output_names_files_by_the_guest_workspace(box: LocalBox, tmp_path: Path) -> None:
+    (tmp_path / "work" / "notes.txt").write_text("hello\n")
+    found = run(box.exec(["find", "/home/admin/work", "-type", "f"]))
+    assert found.rc == 0
+    lines = [line for line in found.output.splitlines() if line.strip()]
+    assert lines
+    assert all(line.startswith("/home/admin/work/") for line in lines)
+    assert "/home/admin/work/notes.txt" in lines
+    assert str(tmp_path / "work") not in found.output

@@ -284,6 +284,45 @@ def test_a_first_turn_opens_the_session_seeds_the_vm_and_keeps_the_repo(tmp_path
     ) == 1
 
 
+def test_docker_chats_of_one_repository_share_one_container_with_a_worktree_each(tmp_path: Path) -> None:
+    from airlie.config.schema import PortainerSpec
+
+    cfg = chat_cfg(tmp_path)
+    cfg.boxes.backend = "docker"
+    cfg.boxes.portainer = PortainerSpec(url="http://portainer.test", endpoint_id=3)
+    rig = Rig(tmp_path, Text("one"), Text("two"), cfg=cfg)
+
+    assert rig.post().status_code == 200
+    assert rig.post({**body("again"), "id": "t2"}).status_code == 200
+
+    owner = rig.c.get("/v1/airlie/chat/threads/t1").json()
+    names = [n for n in rig.fakes.boxes if n.startswith("airlie-repo-") or n.startswith("airlie-chat-")]
+    assert len(names) == 1 and names[0].startswith("airlie-repo-")
+    box = rig.fakes.boxes[names[0]]
+    worktrees = [c.argv for c in box.calls if c.argv[:3] == ("git", "worktree", "add")]
+    assert len(worktrees) == 2
+    paths = {part for argv in worktrees for part in argv if "/worktrees/" in part}
+    assert paths == {f"/worktrees/{slug_of('t1')}", f"/worktrees/{slug_of('t2')}"}
+    assert owner["worktree_pinned"] is False
+    pinned = rig.c.patch("/v1/airlie/chat/threads/t1", json={"worktree_pinned": True})
+    assert pinned.status_code == 200 and pinned.json()["worktree_pinned"] is True
+    assert rig.c.delete("/v1/airlie/chat/threads/t2").status_code in (200, 204)
+    assert names[0] in rig.fakes.boxes and not box.deleted
+    removed = [c.argv for c in box.calls if c.argv[:3] == ("git", "worktree", "remove")]
+    assert any(f"/worktrees/{slug_of('t2')}" in argv for argv in removed)
+
+
+def test_an_unpinned_worktree_expires_when_merged_or_idle_and_saved() -> None:
+    from airlie.chat.repo_session import worktree_expired
+
+    limit = 100.0
+    assert worktree_expired(pinned=False, merged=True, idle_s=0, idle_limit_s=limit, unsaved=False)
+    assert worktree_expired(pinned=False, merged=False, idle_s=limit, idle_limit_s=limit, unsaved=False)
+    assert not worktree_expired(pinned=True, merged=True, idle_s=limit * 2, idle_limit_s=limit, unsaved=False)
+    assert not worktree_expired(pinned=False, merged=True, idle_s=limit * 2, idle_limit_s=limit, unsaved=True)
+    assert not worktree_expired(pinned=False, merged=False, idle_s=0, idle_limit_s=limit, unsaved=False)
+
+
 def test_a_vm_tool_call_runs_in_the_vm_never_on_the_host(tmp_path: Path) -> None:
     rig = Rig(tmp_path, Call("read_file", {"path": "README.md"}), Text("read it"))
     rig.fakes.box_for(f"airlie-chat-{slug_of('t1')}")
