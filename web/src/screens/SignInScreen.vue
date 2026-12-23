@@ -11,7 +11,16 @@ import { Building2, Fingerprint } from "lucide-vue-next";
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError } from "@/api";
-import { passkeyLogin, passkeysSupported, signInOptions, signInWithKey } from "@/api/auth";
+import {
+  passkeyLogin,
+  passkeysSupported,
+  passwordLogin,
+  setupAdmin,
+  setupOpen,
+  setupPasskey,
+  signInOptions,
+  signInWithKey,
+} from "@/api/auth";
 import BarePanel from "@/components/BarePanel.vue";
 import ErrorBanner from "@/components/ErrorBanner.vue";
 import { Button } from "@/components/ui/button";
@@ -30,6 +39,11 @@ const supported = passkeysSupported();
 const error = ref("");
 const busy = ref(false);
 const key = ref("");
+const email = ref("");
+const password = ref("");
+const setupName = ref("");
+/** Nobody has joined yet: the email and password form creates the first admin. */
+const setup = ref(false);
 
 /** The person was refused because no airlie account is linked to their IdP identity. */
 const UNBOUND_NOTE =
@@ -64,10 +78,15 @@ async function done(): Promise<void> {
 
 async function usePasskey(): Promise<void> {
   if (busy.value) return;
+  if (setup.value && !setupName.value.trim()) {
+    error.value = "Enter a name for the first admin, then create the passkey.";
+    return;
+  }
   busy.value = true;
   error.value = "";
   try {
-    await passkeyLogin();
+    if (setup.value) await setupPasskey(setupName.value.trim());
+    else await passkeyLogin();
     await done();
   } catch (e) {
     const name = (e as { name?: string })?.name;
@@ -82,8 +101,38 @@ async function usePasskey(): Promise<void> {
         `Passkey didn't complete on ${window.location.origin}. Open airlie at the same address you used when you created the passkey ` +
         `(this install's usual https:// address, or http://127.0.0.1:8090 when you created it locally), then try again.`;
     } else if (e instanceof ApiError && e.status === 401) error.value = unknownPasskey();
+    else if (e instanceof ApiError && e.status === 409 && setup.value) {
+      setup.value = false;
+      error.value = "This install already has people. Sign in with your passkey.";
+    } else if (name === "InvalidStateError" && setup.value) {
+      error.value =
+        "This device already has a passkey for this address. Create the first admin with an email and a password.";
+    }
     else if (e instanceof TypeError) error.value = unreachableHost();
     else error.value = `Can't sign in: ${(e as Error).message}`;
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function submitPassword(): Promise<void> {
+  if (busy.value) return;
+  const address = email.value.trim();
+  if (!address || !password.value) return;
+  if (setup.value && !setupName.value.trim()) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    if (setup.value) await setupAdmin({ name: setupName.value.trim(), email: address, password: password.value });
+    else await passwordLogin(address, password.value);
+    await done();
+  } catch (e) {
+    if (e instanceof TypeError) error.value = unreachableHost();
+    else if (e instanceof ApiError && e.status === 401) error.value = "That email or password is incorrect.";
+    else if (e instanceof ApiError && e.status === 409 && setup.value) {
+      setup.value = false;
+      error.value = "This install already has people. Sign in with your email and password.";
+    } else error.value = `Can't sign in: ${(e as Error).message}`;
   } finally {
     busy.value = false;
   }
@@ -120,6 +169,11 @@ onMounted(async () => {
       sso.value = o.oidc;
     })
     .catch(() => {});
+  void setupOpen()
+    .then((s) => {
+      setup.value = s.open;
+    })
+    .catch(() => {});
   try {
     await session.load();
   } catch {
@@ -134,8 +188,33 @@ onMounted(async () => {
   <BarePanel>
     <h1 class="text-xl font-bold tracking-[-0.01em]">Sign in</h1>
     <p class="m-0 leading-normal text-muted-foreground">{{ studioOn() }}. Sign in as yourself.</p>
+    <form data-password-form class="flex flex-col gap-2.5" @submit.prevent="submitPassword">
+      <p v-if="setup" data-setup class="m-0 text-[13px] leading-normal text-muted-foreground">
+        Nobody has joined yet. Create the first admin account with an email and a password, or with a passkey.
+      </p>
+      <template v-if="setup">
+        <label for="setup-name" class="sr-only">Name</label>
+        <Input id="setup-name" v-model="setupName" autocomplete="name" placeholder="Name" class="h-10" />
+      </template>
+      <label for="email" class="sr-only">Email</label>
+      <Input id="email" v-model="email" type="email" autocomplete="username" placeholder="Email" class="h-10" />
+      <label for="password" class="sr-only">Password</label>
+      <Input
+        id="password"
+        v-model="password"
+        type="password"
+        :autocomplete="setup ? 'new-password' : 'current-password'"
+        placeholder="Password"
+        class="h-10"
+      />
+      <Button type="submit" class="h-11 text-sm" :disabled="busy || !email.trim() || !password || (setup && !setupName.trim())">
+        {{ setup ? "Create admin account" : "Sign in with email" }}
+      </Button>
+    </form>
     <Button data-passkey class="h-11 text-sm" :disabled="busy || !supported" @click="usePasskey">
-      <Fingerprint v-if="supported" />{{ supported ? "Use this device" : "Passkeys aren't available in this browser" }}
+      <Fingerprint v-if="supported" />{{
+        !supported ? "Passkeys aren't available in this browser" : setup ? "Create admin with a passkey" : "Use this device"
+      }}
     </Button>
     <!-- A plain anchor, never a router link or a click handler: the sign-in leaves this app for the IdP, and a
          client-side navigation would hand the 302 to vue-router (which reads it as an app route) instead of
@@ -151,7 +230,7 @@ onMounted(async () => {
     </a>
     <ErrorBanner v-if="unbound" :error="UNBOUND_NOTE" />
     <ErrorBanner v-else-if="error" :error="error" />
-    <div data-invite-pointer v-if="!unbound" class="text-xs leading-normal text-muted-foreground">{{ invitePointer() }}</div>
+    <div data-invite-pointer v-if="!unbound && !setup" class="text-xs leading-normal text-muted-foreground">{{ invitePointer() }}</div>
     <div class="flex items-center gap-2.5 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border before:content-[''] after:h-px after:flex-1 after:bg-border after:content-['']">or</div>
     <details class="group">
       <summary class="cursor-pointer list-none text-[13px] text-muted-foreground [&::-webkit-details-marker]:hidden">Sign in with the admin key ›</summary>

@@ -142,6 +142,82 @@ export async function passkeyRegister(invite: string): Promise<User> {
   return out.user;
 }
 
+/** Whether nobody has joined yet, so the first admin can be created with an email and a password. */
+export function setupOpen(): Promise<{ open: boolean }> {
+  return request<{ open: boolean }>("/v1/auth/setup", { key: "", quiet401: true });
+}
+
+/** Create the first admin with an email and a password and sign in as them. */
+export async function setupAdmin(body: { name: string; email: string; password: string }): Promise<User> {
+  const out = await request<{ user: User }>("/v1/auth/setup", { method: "POST", body, quiet401: true, key: "" });
+  setKey("");
+  return out.user;
+}
+
+/** Sign in with an email and a password; resolves with the person. */
+export async function passwordLogin(email: string, password: string): Promise<User> {
+  const out = await request<{ user: User }>("/v1/auth/login/password", {
+    method: "POST",
+    body: { email, password },
+    quiet401: true,
+    key: "",
+  });
+  setKey("");
+  return out.user;
+}
+
+/** An invited person sets an email and a password and is signed in. */
+export async function registerPassword(invite: string, email: string, password: string): Promise<User> {
+  const out = await request<{ user: User }>("/v1/auth/register/password", {
+    method: "POST",
+    body: { invite, email, password },
+    quiet401: true,
+    key: "",
+  });
+  setKey("");
+  return out.user;
+}
+
+export type MyPassword = { email: string | null; has_password: boolean };
+
+export function myPassword(): Promise<MyPassword> {
+  return request<MyPassword>("/v1/auth/password");
+}
+
+export function setMyPassword(body: { email: string; password: string; current_password?: string }): Promise<MyPassword> {
+  return request<MyPassword>("/v1/auth/password", { method: "PUT", body });
+}
+
+/** Add a passkey for the person already signed in. */
+export async function enrollPasskey(): Promise<User> {
+  const options = await request<Json>("/v1/auth/passkeys/options", { method: "POST" });
+  const cred = (await navigator.credentials.create({ publicKey: creationOptions(options) })) as PublicKeyCredential;
+  const out = await request<{ user: User }>("/v1/auth/passkeys/verify", {
+    method: "POST",
+    body: { credential: credentialToJSON(cred) },
+  });
+  return out.user;
+}
+
+/** Create the first admin with a new passkey on this device and sign in as them. */
+export async function setupPasskey(name: string): Promise<User> {
+  const options = await request<Json>("/v1/auth/setup/passkey/options", {
+    method: "POST",
+    body: { name },
+    quiet401: true,
+    key: "",
+  });
+  const cred = (await navigator.credentials.create({ publicKey: creationOptions(options) })) as PublicKeyCredential;
+  const out = await request<{ user: User }>("/v1/auth/setup/passkey/verify", {
+    method: "POST",
+    body: { name, credential: credentialToJSON(cred) },
+    quiet401: true,
+    key: "",
+  });
+  setKey("");
+  return out.user;
+}
+
 /** Sign in with a passkey already on this device (or synced to it); resolves with the person. */
 export async function passkeyLogin(): Promise<User> {
   const options = await request<Json>("/v1/auth/login/options", { method: "POST", quiet401: true, key: "" });

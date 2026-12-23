@@ -466,3 +466,145 @@ def test_renewal_keeps_the_same_token(tmp_path: Path) -> None:
     s.get("/v1/auth/me", token)
     assert s.get("/v1/auth/users", token).status_code == 200  # the old cookie, still in flight elsewhere
     s.store.close()
+
+
+def _empty(tmp_path: Path) -> Studio:
+    s = Studio(tmp_path)
+    s.store.delete_user(s.noah.id)
+    return s
+
+
+def test_the_first_admin_is_created_with_a_password_only_while_nobody_exists(tmp_path: Path) -> None:
+    s = _empty(tmp_path)
+    assert s.phone.get("/v1/auth/setup").json() == {"open": True}
+    body = {"name": "Ada", "email": "Ada@Example.com", "password": "correct horse"}
+    r = s.phone.post("/v1/auth/setup", json=body)
+    assert r.status_code == 201, r.text
+    assert r.json()["user"]["role"] == "admin"
+    assert s.phone.get("/v1/auth/setup").json() == {"open": False}
+    again = s.phone.post("/v1/auth/setup", json={**body, "email": "other@example.com"})
+    assert again.status_code == 409
+    assert [u.name for u in s.store.users()] == ["Ada"]
+    s.store.close()
+
+
+def test_an_email_and_password_sign_in_and_a_wrong_password_does_not(studio: Studio) -> None:
+    token = studio.invite("Pat")
+    r = studio.phone.post(
+        "/v1/auth/register/password",
+        json={"invite": token, "email": "pat@example.com", "password": "correct horse"},
+    )
+    assert r.status_code == 201, r.text
+    pat = r.json()["user"]["id"]
+    held = studio.store.password_of(pat)
+    assert held is not None and "correct horse" not in held[1]
+    assert (
+        studio.phone.post(
+            "/v1/auth/register/password",
+            json={"invite": token, "email": "pat@example.com", "password": "correct horse"},
+        ).status_code
+        == 410
+    )
+
+    ok = studio.phone.post(
+        "/v1/auth/login/password", json={"email": "PAT@example.com", "password": "correct horse"}
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["user"]["id"] == pat
+    assert "airlie_session" in ok.cookies
+    bad = studio.phone.post(
+        "/v1/auth/login/password", json={"email": "pat@example.com", "password": "wrong horse"}
+    )
+    unknown = studio.phone.post(
+        "/v1/auth/login/password", json={"email": "nobody@example.com", "password": "wrong horse"}
+    )
+    assert bad.status_code == unknown.status_code == 401
+    assert bad.json() == unknown.json()
+
+
+def test_repeated_wrong_passwords_are_throttled(studio: Studio) -> None:
+    token = studio.invite("Pat")
+    studio.phone.post(
+        "/v1/auth/register/password",
+        json={"invite": token, "email": "pat@example.com", "password": "correct horse"},
+    )
+    codes = [
+        studio.phone.post(
+            "/v1/auth/login/password", json={"email": "pat@example.com", "password": "wrong horse"}
+        ).status_code
+        for _ in range(6)
+    ]
+    assert codes[-1] == 429
+    assert set(codes[:5]) == {401}
+
+
+def test_a_signed_in_person_sets_and_changes_their_password(studio: Studio) -> None:
+    assert studio.admin.get("/v1/auth/password").json() == {"email": None, "has_password": False}
+    first = studio.admin.put(
+        "/v1/auth/password", json={"email": "noah@example.com", "password": "correct horse"}
+    )
+    assert first.status_code == 200, first.text
+    refused = studio.admin.put(
+        "/v1/auth/password",
+        json={"email": "noah@example.com", "password": "another horse", "current_password": "nope nope"},
+    )
+    assert refused.status_code == 403
+    changed = studio.admin.put(
+        "/v1/auth/password",
+        json={"email": "noah@example.com", "password": "another horse", "current_password": "correct horse"},
+    )
+    assert changed.status_code == 200, changed.text
+    login = studio.phone.post(
+        "/v1/auth/login/password", json={"email": "noah@example.com", "password": "another horse"}
+    )
+    assert login.status_code == 200
+    stranger = TestClient(studio.app, base_url=ORIGIN, headers={"Origin": ORIGIN}, client=ELSEWHERE)
+    assert studio.store.password_of(studio.noah.id) is not None
+    assert (
+        stranger.put(
+            "/v1/auth/password", json={"email": "x@example.com", "password": "correct horse"}
+        ).status_code
+        == 401
+    )
+
+
+def test_a_short_password_and_a_malformed_email_are_refused(studio: Studio) -> None:
+    token = studio.invite("Pat")
+    short = studio.phone.post(
+        "/v1/auth/register/password", json={"invite": token, "email": "pat@example.com", "password": "short"}
+    )
+    malformed = studio.phone.post(
+        "/v1/auth/register/password",
+        json={"invite": token, "email": "not-an-email", "password": "correct horse"},
+    )
+    assert short.status_code == malformed.status_code == 422
+    assert studio.store.peek_invite(token) is not None
+
+
+def test_a_signed_in_person_can_add_a_passkey(studio: Studio) -> None:
+    auth = SoftAuthenticator()
+    options = studio.admin.post("/v1/auth/passkeys/options")
+    assert options.status_code == 200, options.text
+    cred = auth.create(options.json(), ORIGIN)
+    enrolled = studio.admin.post("/v1/auth/passkeys/verify", json={"credential": cred})
+    assert enrolled.status_code == 201, enrolled.text
+    assert len(studio.store.credentials(studio.noah.id)) == 1
+    assert studio.login(auth, studio.phone).status_code == 200
+
+
+def test_the_first_admin_can_be_created_with_a_passkey_only_while_nobody_exists(tmp_path: Path) -> None:
+    s = _empty(tmp_path)
+    auth = SoftAuthenticator()
+    options = s.phone.post("/v1/auth/setup/passkey/options", json={"name": "Ada"})
+    assert options.status_code == 200, options.text
+    cred = auth.create(options.json(), ORIGIN)
+    made = s.phone.post("/v1/auth/setup/passkey/verify", json={"name": "Ada", "credential": cred})
+    assert made.status_code == 201, made.text
+    user = made.json()["user"]
+    assert user["role"] == "admin"
+    assert len(s.store.credentials(user["id"])) == 1
+    assert s.phone.get("/v1/auth/setup").json() == {"open": False}
+    assert s.login(auth, s.phone).status_code == 200
+    again = s.phone.post("/v1/auth/setup/passkey/options", json={"name": "Bea"})
+    assert again.status_code == 409
+    assert len(s.store.users()) == 1

@@ -684,6 +684,63 @@ def auth_invite(
         store.close()
 
 
+@auth_app.command("password")
+def auth_password(
+    email: Annotated[str, typer.Option("--email", help="the email this person signs in with")],
+    id: Annotated[str | None, typer.Option("--id", help="an existing person (airlie auth users)")] = None,
+    name: Annotated[
+        str | None, typer.Option("--name", help="create the first admin with this name when nobody exists")
+    ] = None,
+    password: Annotated[
+        str,
+        typer.Option(
+            "--password",
+            prompt="Password",
+            hide_input=True,
+            confirmation_prompt=True,
+            help="the password; prompted for when not given",
+        ),
+    ] = "",
+    config: ConfigOpt = None,
+) -> None:
+    """Set a person's email and password, or create the first admin with one when nobody exists."""
+    from airlie.auth.password import hash_password, normalize_email, password_problem
+
+    normalized = normalize_email(email)
+    if normalized is None:
+        console.print("that is not an email address")
+        raise typer.Exit(2)
+    problem = password_problem(password)
+    if problem is not None:
+        console.print(problem)
+        raise typer.Exit(2)
+    if (id is None) == (name is None):
+        console.print("pass --id ID for an existing person, or --name NAME to create the first admin")
+        raise typer.Exit(2)
+    cfg = _load(config)
+    store = _auth_store(cfg)
+    try:
+        hashed = hash_password(password)
+        if id is not None:
+            user = store.user(id)
+            if user is None:
+                console.print(f"no user with id {id!r}")
+                raise typer.Exit(1)
+            held = store.password_by_email(normalized)
+            if held is not None and held[0].id != user.id:
+                console.print("that email already signs in here")
+                raise typer.Exit(1)
+            store.set_password(user.id, normalized, hashed)
+        else:
+            user = store.add_first_admin(name or "", normalized, hashed)
+            if user is None:
+                console.print("people already exist: pass --id ID (airlie auth users)")
+                raise typer.Exit(1)
+        console.print(f"{user.name} signs in with {normalized}")
+    finally:
+        store.close()
+
+
 @auth_app.command("users")
 def auth_users(config: ConfigOpt = None) -> None:
     """List people: id, name, Tailscale login, role, passkeys."""

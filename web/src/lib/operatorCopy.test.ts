@@ -44,7 +44,7 @@ test("with no key set the invite screen reads as finished English", () => {
   expect(inviteExpired()).toBe("Invites work once and for a day. Ask your administrator for a new one.");
   expect(invitedBy()).toBe("invited by your administrator");
   expect(invitedYou()).toBe(
-    "your administrator invited you to airlie. Create a passkey to sign in here from now on.",
+    "your administrator invited you to airlie. Create a passkey, or use an email and a password, to sign in here from now on.",
   );
 });
 
@@ -123,7 +123,7 @@ test("an organization-shaped label reads in every sentence that uses it", () => 
   expect(invitePointer()).toBe("No passkey yet? Open the invite link Acme Inc sent you on this device.");
   expect(inviteExpired()).toBe("Invites work once and for a day. Ask Acme Inc for a new one.");
   expect(invitedBy()).toBe("invited by Acme Inc");
-  expect(invitedYou()).toBe("Acme Inc invited you to airlie. Create a passkey to sign in here from now on.");
+  expect(invitedYou()).toBe("Acme Inc invited you to airlie. Create a passkey, or use an email and a password, to sign in here from now on.");
 });
 
 test("a role-shaped label reads too — the install need not name a person at all", () => {
@@ -133,14 +133,14 @@ test("a role-shaped label reads too — the install need not name a person at al
   expect(invitePointer()).toBe("No passkey yet? Open the invite link your workspace admin sent you on this device.");
   expect(inviteExpired()).toBe("Invites work once and for a day. Ask your workspace admin for a new one.");
   expect(invitedBy()).toBe("invited by your workspace admin");
-  expect(invitedYou()).toBe("your workspace admin invited you to airlie. Create a passkey to sign in here from now on.");
+  expect(invitedYou()).toBe("your workspace admin invited you to airlie. Create a passkey, or use an email and a password, to sign in here from now on.");
 });
 
 test("a label ending in s reads without an added letter", () => {
   setOperatorLabel("Ops");
   expect(unknownPasskey()).toBe("That passkey isn't known here. Ask Ops for an invite.");
   expect(invitedBy()).toBe("invited by Ops");
-  expect(invitedYou()).toBe("Ops invited you to airlie. Create a passkey to sign in here from now on.");
+  expect(invitedYou()).toBe("Ops invited you to airlie. Create a passkey, or use an email and a password, to sign in here from now on.");
 });
 
 test.each([[null], [undefined], [""], ["   "], [42], [{}]])(
@@ -164,5 +164,5 @@ test("a personal label still reads, which is what an install gets when it sets a
   expect(badKey()).toBe("That key isn't valid. Ask Dana for a new one.");
   expect(invitePointer()).toBe("No passkey yet? Open the invite link Dana sent you on this device.");
   expect(invitedBy()).toBe("invited by Dana");
-  expect(invitedYou()).toBe("Dana invited you to airlie. Create a passkey to sign in here from now on.");
+  expect(invitedYou()).toBe("Dana invited you to airlie. Create a passkey, or use an email and a password, to sign in here from now on.");
 });

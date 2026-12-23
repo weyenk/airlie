@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { useRoute } from "vue-router";
 import LiveBadge from "./LiveBadge.vue";
 import NotificationsSheet from "./NotificationsSheet.vue";
+import PasswordSheet from "./PasswordSheet.vue";
 import ThemeToggle from "./ThemeToggle.vue";
 import { TABS } from "./tabs";
 import { filterUpdateTab } from "@/lib/updateGating";
@@ -20,6 +21,7 @@ const route = useRoute();
 const session = useSessionStore();
 const visibleTabs = computed(() => filterUpdateTab(TABS, session.me));
 const notificationsOpen = ref(false);
+const passwordOpen = ref(false);
 const initials = computed(() => {
   const words = (session.me?.name ?? "").split(/\s+/).filter(Boolean);
   return words.length > 1 ? (words[0][0] + words[words.length - 1][0]).toUpperCase() : (words[0] ?? "?").slice(0, 2).toUpperCase();
@@ -66,9 +68,11 @@ const initials = computed(() => {
         <DropdownMenuSeparator />
         <DropdownMenuItem class="min-[641px]:hidden" as-child><ThemeToggle /></DropdownMenuItem>
         <DropdownMenuItem data-test="notifications" @select="notificationsOpen = true">Notifications</DropdownMenuItem>
+        <DropdownMenuItem v-if="session.me && session.me.via !== 'api-key'" data-test="password" @select="passwordOpen = true">Email and password</DropdownMenuItem>
         <DropdownMenuItem data-test="sign-out" @select="session.signOut()">Sign out</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
     <NotificationsSheet v-model:open="notificationsOpen" />
+    <PasswordSheet v-model:open="passwordOpen" />
   </header>
 </template>

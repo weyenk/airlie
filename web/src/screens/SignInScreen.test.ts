@@ -11,6 +11,10 @@ const api = vi.hoisted(() => ({
   signInWithKey: vi.fn(),
   passkeysSupported: vi.fn(),
   signInOptions: vi.fn(),
+  passwordLogin: vi.fn(),
+  setupAdmin: vi.fn(),
+  setupOpen: vi.fn(),
+  setupPasskey: vi.fn(),
 }));
 vi.mock("@/api/auth", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/api/auth")>()), ...api }));
 
@@ -56,6 +60,60 @@ beforeEach(() => {
   api.passkeyLogin.mockReset().mockResolvedValue({ id: "u1" });
   api.signInWithKey.mockReset().mockResolvedValue(undefined);
   api.signInOptions.mockReset().mockImplementation(NO_SSO);
+  api.passwordLogin.mockReset().mockResolvedValue({ id: "u1" });
+  api.setupAdmin.mockReset().mockResolvedValue({ id: "u1" });
+  api.setupOpen.mockReset().mockResolvedValue({ open: false });
+  api.setupPasskey.mockReset().mockResolvedValue({ id: "u1" });
+});
+
+test("when nobody has joined, the passkey button creates the first admin with a passkey", async () => {
+  api.setupOpen.mockResolvedValue({ open: true });
+  const { w, router } = await open();
+  await w.get("[data-passkey]").trigger("click");
+  await flushPromises();
+  expect(api.setupPasskey).not.toHaveBeenCalled();
+  expect(alertText(w)).toContain("Enter a name");
+  await w.get("#setup-name").setValue("Ada");
+  await w.get("[data-passkey]").trigger("click");
+  await flushPromises();
+  expect(api.setupPasskey).toHaveBeenCalledWith("Ada");
+  expect(api.passkeyLogin).not.toHaveBeenCalled();
+  expect(router.currentRoute.value.fullPath).toBe("/board");
+});
+
+test("an email and password sign in and land on the page asked for", async () => {
+  const { w, router } = await open();
+  await w.get("#email").setValue("ada@example.com");
+  await w.get("#password").setValue("correct horse");
+  await w.get("[data-password-form]").trigger("submit");
+  await flushPromises();
+  expect(api.passwordLogin).toHaveBeenCalledWith("ada@example.com", "correct horse");
+  expect(router.currentRoute.value.fullPath).toBe("/board");
+});
+
+test("a refused email and password says so and stays", async () => {
+  const { w, router } = await open();
+  api.passwordLogin.mockRejectedValue(new ApiError(401, "email or password is incorrect"));
+  await w.get("#email").setValue("ada@example.com");
+  await w.get("#password").setValue("wrong horse");
+  await w.get("[data-password-form]").trigger("submit");
+  await flushPromises();
+  expect(alertText(w)).toBe("That email or password is incorrect.");
+  expect(router.currentRoute.value.path).toBe("/signin");
+});
+
+test("when nobody has joined, the email form creates the first admin", async () => {
+  api.setupOpen.mockResolvedValue({ open: true });
+  const { w, router } = await open();
+  expect(w.find("[data-setup]").exists()).toBe(true);
+  await w.get("#setup-name").setValue("Ada");
+  await w.get("#email").setValue("ada@example.com");
+  await w.get("#password").setValue("correct horse");
+  await w.get("[data-password-form]").trigger("submit");
+  await flushPromises();
+  expect(api.setupAdmin).toHaveBeenCalledWith({ name: "Ada", email: "ada@example.com", password: "correct horse" });
+  expect(api.passwordLogin).not.toHaveBeenCalled();
+  expect(router.currentRoute.value.fullPath).toBe("/board");
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -133,8 +191,8 @@ test("a browser without passkeys says so and cannot try", async () => {
 
 test("the admin key signs in and lands on the page asked for", async () => {
   const { w, router } = await open();
-  await w.get("input[type=password]").setValue("  airlie_k_abc  ");
-  await w.get("form").trigger("submit");
+  await w.get("details input[type=password]").setValue("  airlie_k_abc  ");
+  await w.get("details form").trigger("submit");
   await flushPromises();
   expect(api.signInWithKey).toHaveBeenCalledWith("airlie_k_abc");
   expect(router.currentRoute.value.fullPath).toBe("/board");
@@ -142,15 +200,15 @@ test("the admin key signs in and lands on the page asked for", async () => {
 
 test("an empty key asks nothing", async () => {
   const { w } = await open();
-  await w.get("form").trigger("submit");
+  await w.get("details form").trigger("submit");
   expect(api.signInWithKey).not.toHaveBeenCalled();
 });
 
 test("a refused key says so and stays", async () => {
   const { w, router } = await open(undefined, undefined, undefined, "Ada");
   api.signInWithKey.mockRejectedValue(new ApiError(401, "no"));
-  await w.get("input[type=password]").setValue("nope");
-  await w.get("form").trigger("submit");
+  await w.get("details input[type=password]").setValue("nope");
+  await w.get("details form").trigger("submit");
   await flushPromises();
   expect(alertText(w)).toBe(badKey("Ada"));
   expect(router.currentRoute.value.path).toBe("/signin");
@@ -159,8 +217,8 @@ test("a refused key says so and stays", async () => {
 test("an unreachable server on the key says so", async () => {
   const { w } = await open();
   api.signInWithKey.mockRejectedValue(new TypeError("Failed to fetch"));
-  await w.get("input[type=password]").setValue("k");
-  await w.get("form").trigger("submit");
+  await w.get("details input[type=password]").setValue("k");
+  await w.get("details form").trigger("submit");
   await flushPromises();
   expect(alertText(w)).toBe("Can't reach airlie: Failed to fetch");
 });

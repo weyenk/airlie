@@ -6,7 +6,12 @@ import { invitedBy, invitedYou } from "@/lib/operatorCopy";
 import { useSessionStore } from "@/stores/session";
 import JoinScreen from "./JoinScreen.vue";
 
-const api = vi.hoisted(() => ({ peekInvite: vi.fn(), passkeyRegister: vi.fn(), passkeysSupported: vi.fn() }));
+const api = vi.hoisted(() => ({
+  peekInvite: vi.fn(),
+  passkeyRegister: vi.fn(),
+  passkeysSupported: vi.fn(),
+  registerPassword: vi.fn(),
+}));
 vi.mock("@/api/auth", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/api/auth")>()), ...api }));
 
 async function open(token = "tok%2Fen", operator?: string) {
@@ -40,6 +45,17 @@ beforeEach(() => {
   api.passkeysSupported.mockReset().mockReturnValue(true);
   api.peekInvite.mockReset().mockResolvedValue("Marcus");
   api.passkeyRegister.mockReset().mockResolvedValue({ id: "u1", name: "Marcus" });
+  api.registerPassword.mockReset().mockResolvedValue({ id: "u1", name: "Marcus" });
+});
+
+test("an invited person can join with an email and a password", async () => {
+  const { w, router } = await open();
+  await w.get("#join-email").setValue("marcus@example.com");
+  await w.get("#join-password").setValue("correct horse");
+  await w.get("[data-password-form]").trigger("submit");
+  await flushPromises();
+  expect(api.registerPassword).toHaveBeenCalledWith("tok/en", "marcus@example.com", "correct horse");
+  expect(router.currentRoute.value.path).toBe("/");
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -139,7 +155,7 @@ test("the invite page names the sender, and an organization's name reads as well
   // also hung the install's hardware on the label, which an organization's name cannot carry.
   const { w } = await open("tok%2Fen", "Acme Inc");
   expect(w.text()).toContain("invited by Acme Inc");
-  expect(w.text()).toContain("Acme Inc invited you to airlie. Create a passkey to sign in here from now on.");
+  expect(w.text()).toContain("Acme Inc invited you to airlie. Create a passkey, or use an email and a password, to sign in here from now on.");
   expect(w.text()).not.toContain("undefined");
   expect(w.text()).not.toMatch(/Acme Inc'/);
 });
@@ -156,6 +172,6 @@ test("with no label configured the invite page still renders finished English", 
   // prove the two share a fallback, not that the fallback is finished English.
   const { w } = await open();
   expect(w.text()).toContain("invited by your administrator");
-  expect(w.text()).toContain("your administrator invited you to airlie. Create a passkey to sign in here from now on.");
+  expect(w.text()).toContain("your administrator invited you to airlie. Create a passkey, or use an email and a password, to sign in here from now on.");
   expect(w.text()).not.toContain("undefined");
 });

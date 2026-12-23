@@ -139,6 +139,10 @@ create table if not exists source_links (
 -- survive to mint them a session (api.py refuses a binding without a user; this is what drops it).
 -- `bound_by` has no foreign key on purpose: the admin who clicked Bind is itself either a user row or the
 -- API key / bootstrap admin, which are no row of users, as with chat_pins and source_links above.
+-- one email and password per person; the hash is scrypt (auth/password.py), never the password
+create table if not exists passwords (
+    user_id text primary key references users(id) on delete cascade,
+    email text not null unique, password_hash text not null, updated_at real not null);
 create table if not exists oidc_bindings (
     iss text not null, sub text not null, user_id text not null references users(id) on delete cascade,
     email_display text, groups_cached_at real, bound_at real not null, bound_by text not null,
@@ -233,6 +237,72 @@ class AuthStore:
         self.conn.execute("delete from chat_pins where user_id = ?", (id,))
         self.conn.execute("delete from repo_hidden where user_id = ?", (id,))
         self.conn.execute("delete from source_links where user_id = ?", (id,))
+
+    # ---- email and password ----
+    def password_of(self, user_id: str) -> tuple[str, str] | None:
+        """This person's `(email, password_hash)`, or None when they have no password."""
+        row = self.conn.execute(
+            "select email, password_hash from passwords where user_id = ?", (user_id,)
+        ).fetchone()
+        return None if row is None else (str(row[0]), str(row[1]))
+
+    def password_by_email(self, email: str) -> tuple[User, str] | None:
+        """The person who signs in with `email` (already normalized) and their password hash."""
+        row = self.conn.execute(
+            "select user_id, password_hash from passwords where email = ?", (email,)
+        ).fetchone()
+        if row is None:
+            return None
+        user = self.user(str(row[0]))
+        return None if user is None else (user, str(row[1]))
+
+    def set_password(self, user_id: str, email: str, password_hash: str) -> None:
+        """Give this person an email and a password hash, replacing the one they had.
+
+        Raises `sqlite3.IntegrityError` when another person already signs in with `email`."""
+        self.conn.execute(
+            "insert into passwords (user_id, email, password_hash, updated_at) values (?, ?, ?, ?)"
+            " on conflict (user_id) do update set email = excluded.email,"
+            " password_hash = excluded.password_hash, updated_at = excluded.updated_at",
+            (user_id, email, password_hash, self._now()),
+        )
+
+    def add_first_admin(self, name: str, email: str, password_hash: str) -> User | None:
+        """The first admin of an install nobody has joined yet. None when anyone already exists.
+
+        One transaction, so two setups racing each other cannot both become the first admin."""
+        self.conn.execute("begin immediate")
+        try:
+            if self.conn.execute("select 1 from users limit 1").fetchone() is not None:
+                self.conn.execute("rollback")
+                return None
+            user = self.add_user(name, "admin")
+            self.set_password(user.id, email, password_hash)
+            self.conn.execute("commit")
+        except BaseException:
+            self.conn.execute("rollback")
+            raise
+        return user
+
+    def add_first_admin_passkey(self, user_id: str, name: str, cred: Credential) -> User | None:
+        """The first admin of an install nobody has joined yet, signed in by a passkey. None when anyone
+        already exists. `user_id` is the id the registration ceremony was opened for."""
+        self.conn.execute("begin immediate")
+        try:
+            if self.conn.execute("select 1 from users limit 1").fetchone() is not None:
+                self.conn.execute("rollback")
+                return None
+            user = User(user_id, name, None, "admin", self._now())
+            self.conn.execute(
+                "insert into users (id, name, login, role, created_at) values (?, ?, ?, ?, ?)",
+                (user.id, user.name, user.login, user.role, user.created_at),
+            )
+            self.add_credential(cred)
+            self.conn.execute("commit")
+        except BaseException:
+            self.conn.execute("rollback")
+            raise
+        return user
 
     # ---- invites ----
     def make_invite(self, user_id: str, hours: int) -> str:

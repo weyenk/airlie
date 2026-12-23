@@ -5,10 +5,11 @@ import { Lock } from "lucide-vue-next";
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError } from "@/api";
-import { passkeyRegister, passkeysSupported, peekInvite } from "@/api/auth";
+import { passkeyRegister, passkeysSupported, peekInvite, registerPassword } from "@/api/auth";
 import BarePanel from "@/components/BarePanel.vue";
 import ErrorBanner from "@/components/ErrorBanner.vue";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { fetchOperatorLabel } from "@/lib/operator";
 import { invitedBy, invitedYou, inviteExpired, unreachableHost } from "@/lib/operatorCopy";
 import { useSessionStore } from "@/stores/session";
@@ -24,6 +25,8 @@ const expired = ref(false);
 const ready = ref(false);
 const busy = ref(false);
 const error = ref("");
+const email = ref("");
+const password = ref("");
 
 const initials = computed(() => (name.value ?? "?").trim().slice(0, 2).toUpperCase());
 
@@ -39,6 +42,23 @@ onMounted(async () => {
     else error.value = `Can't reach airlie: ${(e as Error).message}`;
   }
 });
+
+async function createPassword(): Promise<void> {
+  if (busy.value || !email.value.trim() || !password.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    await registerPassword(token.value, email.value.trim(), password.value);
+    await session.load();
+    await router.replace("/");
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 410) expired.value = true;
+    else if (e instanceof TypeError) error.value = unreachableHost();
+    else error.value = `Couldn't set the password: ${(e as Error).message}`;
+  } finally {
+    busy.value = false;
+  }
+}
 
 async function create(): Promise<void> {
   if (busy.value) return;
@@ -87,6 +107,15 @@ async function create(): Promise<void> {
       <p v-else-if="ready" class="m-0 leading-normal text-muted-foreground">{{ invitedYou() }}</p>
       <p v-else-if="!error" class="m-0 leading-normal text-muted-foreground">Checking your invite.</p>
       <Button data-create class="h-11 text-sm" :disabled="!ready || !supported || busy" @click="create"><Lock />Create passkey</Button>
+      <form data-password-form class="flex flex-col gap-2.5" @submit.prevent="createPassword">
+        <label for="join-email" class="sr-only">Email</label>
+        <Input id="join-email" v-model="email" type="email" autocomplete="username" placeholder="Email" class="h-10" />
+        <label for="join-password" class="sr-only">Password</label>
+        <Input id="join-password" v-model="password" type="password" autocomplete="new-password" placeholder="Password" class="h-10" />
+        <Button type="submit" variant="outline" class="h-11 text-sm" :disabled="!ready || busy || !email.trim() || !password">
+          Use email and password
+        </Button>
+      </form>
       <ErrorBanner v-if="error" :error="error" />
       <div class="text-xs leading-normal text-muted-foreground">
         A passkey is this device's Face ID or Touch ID. iCloud Keychain carries it to your other Apple devices. Already have one?

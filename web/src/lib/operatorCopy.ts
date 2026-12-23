@@ -48,7 +48,7 @@ export const invitedBy = (name: string = operatorLabel.value): string => `invite
 
 /** Who sent the invite, in their own sentence. */
 export const invitedYou = (name: string = operatorLabel.value): string =>
-  `${name} invited you to airlie. Create a passkey to sign in here from now on.`;
+  `${name} invited you to airlie. Create a passkey, or use an email and a password, to sign in here from now on.`;
 
 /** The address is not reachable at all — nothing answered. Says what to check without naming the network:
  * tailscale serve, a company VPN and a plain HTTPS host all look the same from here, and a reader who is

@@ -155,3 +155,36 @@ def test_invite_by_id_issues_a_fresh_link_for_an_existing_person(tmp_path: Path)
     assert runner.invoke(cli.app, ["auth", "invite", *config(tmp_path)]).exit_code == 2
     again = runner.invoke(cli.app, ["auth", "admin", "--name", "Sam", *config(tmp_path)])
     assert again.exit_code == 1 and f"--id {noah.id}" in again.output
+
+
+def test_password_creates_the_first_admin_and_sets_an_existing_persons_password(tmp_path: Path) -> None:
+    from airlie.auth.password import verify_password
+
+    r = runner.invoke(
+        cli.app,
+        ["auth", "password", "--email", "Ada@Example.com", "--name", "Ada", *config(tmp_path)],
+        input="correct horse\ncorrect horse\n",
+    )
+    assert r.exit_code == 0, r.output
+    s = store(tmp_path)
+    try:
+        (u,) = s.users()
+        held = s.password_of(u.id)
+        assert u.role == "admin" and held is not None and held[0] == "ada@example.com"
+        assert verify_password("correct horse", held[1])
+        again = runner.invoke(
+            cli.app,
+            ["auth", "password", "--email", "ada@example.com", "--id", u.id, *config(tmp_path)],
+            input="another horse\nanother horse\n",
+        )
+        assert again.exit_code == 0, again.output
+        held = s.password_of(u.id)
+        assert held is not None and verify_password("another horse", held[1])
+        second = runner.invoke(
+            cli.app,
+            ["auth", "password", "--email", "sam@example.com", "--name", "Sam", *config(tmp_path)],
+            input="correct horse\ncorrect horse\n",
+        )
+        assert second.exit_code == 1
+    finally:
+        s.close()

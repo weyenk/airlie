@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import time
+import uuid
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -29,6 +31,14 @@ from webauthn.helpers.structs import (
 )
 
 from airlie.auth.oidc_flow import Flow, Refused, Unsigned
+from airlie.auth.password import (
+    MAX_PASSWORD,
+    hash_password,
+    normalize_email,
+    password_problem,
+    spend_password_check,
+    verify_password,
+)
 from airlie.auth.principal import SESSION_COOKIE, Principal, Resolver, speaks_for_clients
 from airlie.auth.store import VIA_OIDC, AuthStore, Credential, OIDCBinding, User
 from airlie.config.schema import AuthSpec
@@ -43,6 +53,11 @@ PUBLIC_PATHS = frozenset(
         "register/verify",
         "login/options",
         "login/verify",
+        "login/password",
+        "register/password",
+        "setup",
+        "setup/passkey/options",
+        "setup/passkey/verify",
         "logout",
         "oidc/start",
         "oidc/callback",
@@ -62,6 +77,10 @@ MAX_CEREMONIES = 1000
 """Outstanding challenges kept at once; login/options is public, so the oldest go when a flood opens more."""
 LOCAL_ORIGIN = re.compile(r"^http://(localhost|127\.0\.0\.1)(:\d+)?$")
 INVITE_GONE = "invite expired or already used"
+BAD_LOGIN = "email or password is incorrect"
+LOGIN_FAILURES = 5
+LOGIN_WINDOW_S = 300
+"""Failed password sign-ins for one email inside this window before further tries wait."""
 
 
 class InviteRequest(BaseModel):
@@ -80,6 +99,42 @@ class RegisterVerify(BaseModel):
 
 
 class LoginVerify(BaseModel):
+    credential: dict[str, Any]
+
+
+class PasswordLogin(BaseModel):
+    email: str
+    password: str
+
+
+class PasswordSetup(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    email: str
+    password: str
+
+
+class InvitePassword(BaseModel):
+    invite: str
+    email: str
+    password: str
+
+
+class PasswordChange(BaseModel):
+    email: str
+    password: str
+    current_password: str | None = None
+
+
+class PasskeyEnroll(BaseModel):
+    credential: dict[str, Any]
+
+
+class PasskeySetupOptions(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class PasskeySetup(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
     credential: dict[str, Any]
 
 
@@ -218,6 +273,39 @@ def auth_router(
 ) -> APIRouter:
     router = APIRouter(prefix=PREFIX)
     ceremonies = Ceremonies(now)
+    failures: dict[str, list[float]] = {}
+
+    def throttled(email: str) -> bool:
+        t = now()
+        recent = [at for at in failures.get(email, []) if at > t - LOGIN_WINDOW_S]
+        if recent:
+            failures[email] = recent
+        else:
+            failures.pop(email, None)
+        return len(recent) >= LOGIN_FAILURES
+
+    def failed_login(email: str) -> None:
+        failures.setdefault(email, []).append(now())
+        while len(failures) > MAX_CEREMONIES:
+            del failures[next(iter(failures))]
+
+    def password_fields(email: str, password: str) -> tuple[str, str] | JSONResponse:
+        """The normalized email and the password, or the refusal to answer with."""
+        normalized = normalize_email(email)
+        if normalized is None:
+            return JSONResponse({"error": "that is not an email address"}, status_code=422)
+        problem = password_problem(password)
+        if problem is not None:
+            return JSONResponse({"error": problem}, status_code=422)
+        return normalized, password
+
+    def person(request: Request) -> User:
+        """The signed-in person. The admin key and the bootstrap admin are nobody in the user store."""
+        p = _principal(request)
+        user = store.user(p.user_id)
+        if user is None:
+            raise HTTPException(403, "sign in as a person to manage their email and password")
+        return user
 
     def rp_id(request: Request) -> str:
         if cfg.rp_id:
@@ -648,6 +736,225 @@ def auth_router(
         response = JSONResponse({"user": _user_dict(user)})
         sign_in(response, request, user)
         return response
+
+    # ---- email and password ----
+
+    @router.get("/setup")
+    async def setup_state() -> dict[str, bool]:
+        """Whether nobody has joined yet, so the sign-in screen may offer to create the first admin."""
+        return {"open": not store.users()}
+
+    @router.post("/setup", status_code=201)
+    async def setup(request: Request, req: PasswordSetup) -> Response:
+        """Create the first admin with an email and a password. Only while nobody exists."""
+        fields = password_fields(req.email, req.password)
+        if isinstance(fields, JSONResponse):
+            return fields
+        email, password = fields
+        name = req.name.strip()
+        if not name:
+            return JSONResponse({"error": "a name is needed"}, status_code=422)
+        user = store.add_first_admin(name, email, hash_password(password))
+        if user is None:
+            refused("setup: someone already exists")
+            return JSONResponse({"error": "this install already has people; sign in"}, status_code=409)
+        response = JSONResponse({"user": _user_dict(user)}, status_code=201)
+        sign_in(response, request, user)
+        return response
+
+    @router.post("/setup/passkey/options")
+    async def setup_passkey_options(request: Request, req: PasskeySetupOptions) -> JSONResponse:
+        """Start the first admin's passkey. Only while nobody exists."""
+        if store.users():
+            return JSONResponse({"error": "this install already has people; sign in"}, status_code=409)
+        name = req.name.strip()
+        if not name:
+            return JSONResponse({"error": "a name is needed"}, status_code=422)
+        user_id = uuid.uuid4().hex
+        options = generate_registration_options(
+            rp_id=rp_id(request),
+            rp_name="airlie",
+            user_id=user_id.encode(),
+            user_name=name,
+            user_display_name=name,
+            authenticator_selection=AuthenticatorSelectionCriteria(
+                resident_key=ResidentKeyRequirement.REQUIRED,
+                user_verification=UserVerificationRequirement.REQUIRED,
+            ),
+            exclude_credentials=[],
+        )
+        ceremonies.open(options.challenge, "setup", user_id)
+        return JSONResponse(options_to_json_dict(options))
+
+    @router.post("/setup/passkey/verify", status_code=201)
+    async def setup_passkey_verify(request: Request, req: PasskeySetup) -> Response:
+        """Create the first admin with the passkey this device just made. Only while nobody exists."""
+        name = req.name.strip()
+        if not name:
+            return JSONResponse({"error": "a name is needed"}, status_code=422)
+        user_id = ceremonies.take(req.credential, "setup")
+        if not user_id:
+            refused("setup: no passkey registration in progress")
+            return JSONResponse({"error": "registration failed"}, status_code=400)
+        try:
+            verified = verify_registration_response(
+                credential=req.credential,
+                expected_challenge=parse_client_data_json(
+                    base64url_to_bytes(req.credential["response"]["clientDataJSON"])
+                ).challenge,
+                expected_rp_id=rp_id(request),
+                expected_origin=origins(request),
+                require_user_verification=True,
+            )
+        except (WebAuthnException, KeyError, TypeError, ValueError) as e:
+            refused(f"setup passkey: {e}")
+            return JSONResponse({"error": "registration failed"}, status_code=400)
+        transports = tuple(str(t) for t in (req.credential.get("response", {}).get("transports") or ()))
+        user = store.add_first_admin_passkey(
+            user_id,
+            name,
+            Credential(
+                verified.credential_id,
+                user_id,
+                verified.credential_public_key,
+                verified.sign_count,
+                transports,
+                now(),
+            ),
+        )
+        if user is None:
+            refused("setup: someone already exists")
+            return JSONResponse({"error": "this install already has people; sign in"}, status_code=409)
+        response = JSONResponse({"user": _user_dict(user)}, status_code=201)
+        sign_in(response, request, user)
+        return response
+
+    @router.post("/login/password")
+    async def login_password(request: Request, req: PasswordLogin) -> Response:
+        failed = JSONResponse({"error": BAD_LOGIN}, status_code=401)
+        email = normalize_email(req.email)
+        if email is None or len(req.password) > MAX_PASSWORD:
+            refused("password login: malformed")
+            return failed
+        if throttled(email):
+            refused("password login: too many failures")
+            return JSONResponse({"error": "too many tries; wait a few minutes"}, status_code=429)
+        found = store.password_by_email(email)
+        if found is None:
+            spend_password_check(req.password)
+            failed_login(email)
+            refused("password login: unknown email")
+            return failed
+        user, stored = found
+        if not verify_password(req.password, stored):
+            failed_login(email)
+            refused("password login: wrong password", user=user.id)
+            return failed
+        failures.pop(email, None)
+        response = JSONResponse({"user": _user_dict(user)})
+        sign_in(response, request, user)
+        return response
+
+    @router.post("/register/password", status_code=201)
+    async def register_password(request: Request, req: InvitePassword) -> Response:
+        """An invited person sets an email and a password instead of a passkey; the invite is used up."""
+        user = store.peek_invite(req.invite)
+        if user is None:
+            return JSONResponse({"error": INVITE_GONE}, status_code=410)
+        fields = password_fields(req.email, req.password)
+        if isinstance(fields, JSONResponse):
+            return fields
+        email, password = fields
+        taken = store.password_by_email(email)
+        if taken is not None and taken[0].id != user.id:
+            return JSONResponse({"error": "that email already signs in here"}, status_code=409)
+        hashed = hash_password(password)
+        if store.take_invite(req.invite) is None:
+            return JSONResponse({"error": INVITE_GONE}, status_code=410)
+        try:
+            store.set_password(user.id, email, hashed)
+        except sqlite3.IntegrityError:
+            return JSONResponse({"error": "that email already signs in here"}, status_code=409)
+        response = JSONResponse({"user": _user_dict(user)}, status_code=201)
+        sign_in(response, request, user)
+        return response
+
+    @router.get("/password")
+    async def my_password(request: Request) -> dict[str, Any]:
+        user = person(request)
+        held = store.password_of(user.id)
+        return {"email": None if held is None else held[0], "has_password": held is not None}
+
+    @router.put("/password")
+    async def set_my_password(request: Request, req: PasswordChange) -> Response:
+        """Set or change the signed-in person's email and password. Changing one needs the current
+        password."""
+        user = person(request)
+        fields = password_fields(req.email, req.password)
+        if isinstance(fields, JSONResponse):
+            return fields
+        email, password = fields
+        held = store.password_of(user.id)
+        if held is not None and not verify_password(req.current_password or "", held[1]):
+            refused("password change: wrong current password", user=user.id)
+            return JSONResponse({"error": "the current password is incorrect"}, status_code=403)
+        try:
+            store.set_password(user.id, email, hash_password(password))
+        except sqlite3.IntegrityError:
+            return JSONResponse({"error": "that email already signs in here"}, status_code=409)
+        return JSONResponse({"email": email, "has_password": True})
+
+    @router.post("/passkeys/options")
+    async def passkey_options(request: Request) -> JSONResponse:
+        """A signed-in person adds a passkey of their own, so a password account can also use one."""
+        user = person(request)
+        options = generate_registration_options(
+            rp_id=rp_id(request),
+            rp_name="airlie",
+            user_id=user.id.encode(),
+            user_name=user.name,
+            user_display_name=user.name,
+            authenticator_selection=AuthenticatorSelectionCriteria(
+                resident_key=ResidentKeyRequirement.REQUIRED,
+                user_verification=UserVerificationRequirement.REQUIRED,
+            ),
+            exclude_credentials=[],
+        )
+        ceremonies.open(options.challenge, "enroll", user.id)
+        return JSONResponse(options_to_json_dict(options))
+
+    @router.post("/passkeys/verify", status_code=201)
+    async def passkey_verify(request: Request, req: PasskeyEnroll) -> Response:
+        user = person(request)
+        opened_for = ceremonies.take(req.credential, "enroll")
+        if opened_for != user.id:
+            refused("no passkey enrollment in progress", user=user.id)
+            return JSONResponse({"error": "registration failed"}, status_code=400)
+        try:
+            verified = verify_registration_response(
+                credential=req.credential,
+                expected_challenge=parse_client_data_json(
+                    base64url_to_bytes(req.credential["response"]["clientDataJSON"])
+                ).challenge,
+                expected_rp_id=rp_id(request),
+                expected_origin=origins(request),
+                require_user_verification=True,
+            )
+        except (WebAuthnException, KeyError, TypeError, ValueError) as e:
+            refused(f"passkey enrollment: {e}", user=user.id)
+            return JSONResponse({"error": "registration failed"}, status_code=400)
+        transports = tuple(req.credential.get("response", {}).get("transports") or ())
+        store.add_credential(
+            Credential(
+                verified.credential_id,
+                user.id,
+                verified.credential_public_key,
+                verified.sign_count,
+                tuple(str(t) for t in transports),
+                now(),
+            )
+        )
+        return JSONResponse({"user": _user_dict(user)}, status_code=201)
 
     @router.post("/logout", status_code=204)
     async def logout(request: Request) -> Response:

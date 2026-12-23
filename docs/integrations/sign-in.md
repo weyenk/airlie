@@ -11,8 +11,9 @@ People use the web app as themselves. `task serve` decides who a request is in t
    `X-Forwarded-For`. From any other address, or through any other local proxy (`task tunnel`, Funnel, a reverse
    proxy), the header is ignored. A login nobody has invited, with no passkey session either, gets
    `401 {"error": "not invited"}`; a person invited without a login signs in with their passkey as usual.
-3. **A passkey session**: the `airlie_session` cookie a passkey sign-in set (HttpOnly, SameSite=Strict, Secure
-   over https, `auth.session_days`, 30 by default). Sessions live in the store, so revoking a person ends them.
+3. **A session**: the `airlie_session` cookie a passkey sign-in or an email-and-password sign-in set (HttpOnly,
+   SameSite=Strict, Secure over https, `auth.session_days`, 30 by default). Sessions live in the store, so
+   revoking a person ends them.
 
 A request to `/v1` that is nobody gets `401 {"error": "not signed in"}`. `/health` is open.
 
@@ -149,11 +150,28 @@ prints a fresh one for that person (the first admin's included).
 | `POST /users/{id}/invites` | admin | a fresh link for an existing person (a lapsed invite, a second device) |
 | `POST /register/options` `{invite}` → `POST /register/verify` `{invite, credential}` | the invited person | WebAuthn creation; 410 when the invite is used or expired; 201 with the session cookie |
 | `POST /login/options` → `POST /login/verify` `{credential}` | anyone with a passkey | discoverable credentials, user verification required; a stale sign count (a cloned authenticator) is 401 |
+| `POST /login/password` `{email, password}` | anyone with a password | the same session cookie a passkey login mints; 401 for a wrong email or password, 429 after repeated failures |
+| `GET /setup`, `POST /setup` `{name, email, password}` | anyone, while nobody exists | creates the first admin with an email and a password; 409 once anyone exists |
+| `POST /setup/passkey/options` `{name}` → `POST /setup/passkey/verify` `{name, credential}` | anyone, while nobody exists | creates the first admin with a passkey; 409 once anyone exists |
+| `POST /register/password` `{invite, email, password}` | the invited person | sets that person's email and password and signs them in; 410 when the invite is used or expired |
+| `GET /password`, `PUT /password` `{email, password, current_password?}` | a signed-in person | read or set their own email and password |
+| `POST /passkeys/options` → `POST /passkeys/verify` `{credential}` | a signed-in person | adds a passkey to that person |
 | `POST /logout` | anyone | ends this device's session |
 | `GET /signin/options` | anyone | `{oidc}` — whether this install has an IdP; nothing else, so a stranger learns no issuer |
 | `GET /operator` | anyone | `{operator_label}` — who the sign-in copy names as the person to ask (`auth.operator_label`; the default is the role phrase `your administrator`) |
 
 Ceremony challenges are kept for five minutes and used once.
+
+## Email and password
+
+The sign-in screen also takes an email and a password. Passwords are stored as scrypt hashes. While nobody
+exists, that form creates the first admin. An invite can be finished with an email and a password as well as a
+passkey, and a signed-in person can set or change their own password from the account menu.
+
+```bash
+task auth:password -- --email me@example.com --name Noah
+task auth:password -- --email me@example.com --id ID
+```
 
 ## Sign in with a company IdP
 

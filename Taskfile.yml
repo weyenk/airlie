@@ -333,6 +333,11 @@ tasks:
     cmds:
       - '{{.RUN}} airlie auth invite {{.CLI_ARGS}}'
 
+  auth:password:
+    desc: "Set a person's email and password (task auth:password -- --email me@example.com (--id ID | --name NAME))"
+    cmds:
+      - '{{.RUN}} airlie auth password {{.CLI_ARGS}}'
+
   auth:users:
     desc: "List people: id, name, Tailscale login, role, passkeys"
     cmds:
