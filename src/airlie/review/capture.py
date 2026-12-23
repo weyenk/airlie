@@ -8,6 +8,25 @@ from pathlib import Path
 from typing import Any
 
 from airlie.subproc import NO_HOOKS_ARGS, agent_env
+from airlie.tools.sandbox import secret_like
+
+UNTRACKED_MAX_BYTES = 256 * 1024
+"""Skip untracked files larger than this: a review is not a dump of node_modules or data files."""
+
+
+class CaptureError(ValueError):
+    """Git could not produce the diff under review. An empty string is a clean tree, not a failure."""
+
+
+def contained_path(worktree: Path, path: str) -> Path:
+    """Resolve `path` inside `worktree`, refusing escapes and secret-like names."""
+    if secret_like(Path(path).name):
+        raise CaptureError(f"refusing to review a likely secret file: {path}")
+    root = worktree.resolve()
+    candidate = (root / path).resolve()
+    if candidate != root and root not in candidate.parents:
+        raise CaptureError(f"path escapes the session tree: {path}")
+    return candidate
 
 
 @dataclass(frozen=True)
@@ -59,8 +78,8 @@ def capture_local(worktree: Path) -> CapturedScope:
 def capture_file(worktree: Path, path: str) -> CapturedScope:
     """One file relative to the session tree: its diff against HEAD, or the whole file if untracked."""
     worktree = worktree.resolve()
-    rel = path.lstrip("./")
-    target = worktree / rel
+    target = contained_path(worktree, path)
+    rel = str(target.relative_to(worktree))
     if not target.exists():
         return CapturedScope(
             kind="file",
@@ -86,7 +105,18 @@ def capture_file(worktree: Path, path: str) -> CapturedScope:
                 notes="no uncommitted changes in this file",
             )
     else:
-        diff = _file_as_added_diff(rel, target.read_text(encoding="utf-8", errors="replace"))
+        text = _read_untracked(target)
+        if text is None:
+            return CapturedScope(
+                kind="file",
+                label=f"file:{rel}",
+                diff="",
+                paths=(rel,),
+                empty=True,
+                worktree=str(worktree),
+                notes=f"untracked file skipped (unreadable or over {UNTRACKED_MAX_BYTES} bytes): {rel}",
+            )
+        diff = _file_as_added_diff(rel, text)
     return CapturedScope(
         kind="file",
         label=f"file:{rel}",
@@ -116,16 +146,21 @@ def capture_worktree_range(worktree: Path, base: str, head: str = "HEAD", *, lab
 
 
 def _git(repo: Path, *args: str) -> str:
-    out = subprocess.run(
-        ["git", *NO_HOOKS_ARGS, *args],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-        env=agent_env(),
-    )
-    if out.returncode != 0 and "diff" not in args[:1]:
-        return ""
+    try:
+        out = subprocess.run(
+            ["git", *NO_HOOKS_ARGS, *args],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=agent_env(),
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise CaptureError(f"git {' '.join(args)} timed out") from e
+    if out.returncode != 0:
+        detail = (out.stderr or out.stdout or "").strip() or f"git {' '.join(args)} failed"
+        raise CaptureError(detail)
     return out.stdout
 
 
@@ -150,18 +185,39 @@ def _untracked_diff(worktree: Path) -> str:
         rel = rel.strip()
         if not rel:
             continue
-        path = worktree / rel
-        if not path.is_file():
+        if secret_like(Path(rel).name):
             continue
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            path = contained_path(worktree, rel)
+        except CaptureError:
+            continue
+        if not path.is_file():
+            continue
+        text = _read_untracked(path)
+        if text is None:
             continue
         parts.append(_file_as_added_diff(rel, text))
     return "\n".join(parts)
 
 
+def _read_untracked(path: Path) -> str | None:
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size > UNTRACKED_MAX_BYTES:
+        return None
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
 def _file_as_added_diff(rel: str, text: str) -> str:
-    lines = text.splitlines()
+    body_src = text
+    lines = body_src.splitlines()
     body = "\n".join(f"+{line}" for line in lines)
-    return f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n@@\n{body}\n"
+    count = len(lines)
+    hunk = f"@@ -0,0 +1,{count} @@" if count else "@@ -0,0 +1,0 @@"
+    suffix = f"{hunk}\n{body}\n" if body else f"{hunk}\n"
+    return f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n{suffix}"

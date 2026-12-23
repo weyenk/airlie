@@ -12,7 +12,7 @@ TargetKind = Literal["local", "file", "pr-number", "pr-url"]
 
 EFFORTS: tuple[Effort, ...] = ("low", "medium", "high")
 _PR_URL = re.compile(
-    r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/pull/(?P<number>\d+)/?$",
+    r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/pull/(?P<number>\d+)(?:/.*)?$",
     re.I,
 )
 
@@ -91,9 +91,25 @@ class _ParseState:
 
 def parse_args(raw: str, *, default_effort: Effort | None = None) -> ReviewArgs:
     """Parse the argument string after `/review`. Empty → local; high for PR, medium for local/file."""
-    state = _ParseState(tokens=_tokenize(raw.strip()))
+    tokens, unterminated = _tokenize(raw.strip())
+    state = _ParseState(tokens=tokens)
+    if unterminated:
+        state.warnings.append("unbalanced quote in /review arguments")
     _consume_flags(state)
     target, extras = _classify_target(state.positionals)
+    if (
+        state.positionals
+        and extras
+        and extras[0] == state.positionals[0]
+        and target.kind == "local"
+        and not state.positionals[0].startswith(("http://", "https://"))
+    ):
+        state.warnings.append(f"unrecognized /review target {state.positionals[0]!r}")
+    if target.kind == "pr-url" and target.host not in ("github.com",):
+        state.warnings.append(
+            f"pull-request host {target.host!r} is not github.com; "
+            "the first Chat /review pass is GitHub.com only"
+        )
     if default_effort is not None and state.effort is None:
         effort, source = default_effort, "configured"
     elif state.effort is not None:
@@ -102,6 +118,7 @@ def parse_args(raw: str, *, default_effort: Effort | None = None) -> ReviewArgs:
         effort = "high" if target.kind in ("pr-number", "pr-url") else "medium"
         source = "default"
 
+    # Posting and --fix are deferred in this release, so neither flag is effective yet.
     comment_effective = False
     fix_effective = False
     warnings = list(state.warnings)
@@ -121,7 +138,8 @@ def parse_args(raw: str, *, default_effort: Effort | None = None) -> ReviewArgs:
         else:
             warnings.append("--fix is ignored on a pull-request review")
 
-    if effort == "low" and state.fix:
+    # --fix only floors effort when a later feature would apply findings on local/file.
+    if effort == "low" and state.fix and target.kind in ("local", "file"):
         effort = "medium"
         source = "fix-floor"
         warnings.append("--fix floors effort at medium (low findings are unverified)")
@@ -140,9 +158,9 @@ def parse_args(raw: str, *, default_effort: Effort | None = None) -> ReviewArgs:
     )
 
 
-def _tokenize(raw: str) -> list[str]:
+def _tokenize(raw: str) -> tuple[list[str], bool]:
     if not raw:
-        return []
+        return [], False
     out: list[str] = []
     buf: list[str] = []
     quote = ""
@@ -164,7 +182,7 @@ def _tokenize(raw: str) -> list[str]:
         buf.append(ch)
     if buf:
         out.append("".join(buf))
-    return out
+    return out, bool(quote)
 
 
 def _consume_flags(state: _ParseState) -> None:
@@ -172,14 +190,19 @@ def _consume_flags(state: _ParseState) -> None:
     i = 0
     while i < len(tokens):
         tok = tokens[i]
-        if tok in ("--effort", "-e") and i + 1 < len(tokens):
+        if tok in ("--effort", "-e"):
+            if i + 1 >= len(tokens) or tokens[i + 1].startswith("-"):
+                state.warnings.append("--effort needs a value: low, medium, or high")
+                i += 1
+                continue
             level = tokens[i + 1].lower()
             if level in EFFORTS:
                 state.effort = level
                 state.effort_source = "flag"
-            else:
-                state.warnings.append(f"unknown effort {tokens[i + 1]!r}; use low, medium, or high")
-            i += 2
+                i += 2
+                continue
+            state.warnings.append(f"unknown effort {tokens[i + 1]!r}; use low, medium, or high")
+            i += 1
             continue
         if tok.startswith("--effort="):
             level = tok.split("=", 1)[1].lower()
@@ -214,10 +237,6 @@ def _classify_target(positionals: list[str]) -> tuple[Target, list[str]]:
         return Target(kind="pr-number", number=int(first), host="github.com"), rest
     m = _PR_URL.match(first)
     if m:
-        host = m.group("host").lower()
-        if host not in ("github.com", "www.github.com"):
-            # First pass is github.com only; still parse so the skill can refuse clearly.
-            pass
         return (
             Target(
                 kind="pr-url",
@@ -233,6 +252,9 @@ def _classify_target(positionals: list[str]) -> tuple[Target, list[str]]:
     parsed = urlparse(first)
     if parsed.scheme in ("http", "https") and parsed.netloc:
         return Target(kind="local"), [first, *rest]
+    if first.isdigit() is False and first[:1].isdigit():
+        extras = [first, *rest]
+        return Target(kind="local"), extras
     return Target(kind="file", path=first), rest
 
 

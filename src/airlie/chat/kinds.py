@@ -102,6 +102,11 @@ def registry_for(
                 ReviewTool(
                     state_dir=cfg.observability.state_dir,
                     repo_slug=str(repo_slug) if repo_slug else None,
+                    session_tree=repo is not None,
+                    host_git=(
+                        getattr(getattr(repo, "mirror", None), "path", None) if repo is not None else None
+                    ),
+                    serve_url=cfg.bridge.serve_url,
                 )
             )
     for tool in tools:

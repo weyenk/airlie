@@ -134,15 +134,31 @@ def roster_for(effort: Effort, *, is_pr: bool = False) -> list[Dimension]:
     return out
 
 
-def build_agent_prompt(dim: Dimension, *, diff: str, rules: str, paths: list[str]) -> str:
+def build_agent_prompt(
+    dim: Dimension,
+    *,
+    diff: str,
+    rules: str,
+    paths: list[str],
+    tree: str = ".",
+    diff_path: str = ".airlie-review/diff.patch",
+) -> str:
+    """A short specialist prompt. The diff lives on disk so Chat does not replay it once per agent."""
     rules_block = f"## Project review rules\n\n{rules}\n\n" if rules.strip() else ""
-    path_list = ", ".join(paths) if paths else "(see diff)"
+    path_list = ", ".join(paths) if paths else "(see the diff file)"
+    # Keep a tiny excerpt only when the capture is small enough to be cheaper than a file read.
+    excerpt = ""
+    if diff.strip() and len(diff) <= 4000:
+        excerpt = f"## Diff excerpt\n\n```\n{diff}\n```\n\n"
     return (
         f"You are the {dim.title} specialist for an Airlie `/review`.\n\n"
         f"{dim.prompt}\n\n"
         f"{rules_block}"
+        f"## Review tree\n\nRead files under `{tree}` (session-relative). "
+        f"The full unified diff is `{diff_path}`.\n\n"
         f"## Changed paths\n\n{path_list}\n\n"
-        f"## Diff\n\n```\n{diff}\n```\n\n"
+        f"{excerpt}"
+        "Use read_file / grep on those paths. Do not invent a screenshot or a finding.\n\n"
         "Reply with JSON only:\n"
         '{"findings":[{"severity":"critical|suggestion|nice_to_have","confidence":"high|medium|low",'
         '"summary":"...","failure_scenario":"...","locations":[{"path":"...","start_line":1}],'

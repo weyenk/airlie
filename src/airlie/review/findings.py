@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal
 
 Severity = Literal["critical", "suggestion", "nice_to_have"]
@@ -74,13 +74,7 @@ class Finding:
                 continue
             start = loc.get("start_line", loc.get("line"))
             end = loc.get("end_line")
-            locations.append(
-                Location(
-                    path,
-                    int(start) if isinstance(start, int) else None,
-                    int(end) if isinstance(end, int) else None,
-                )
-            )
+            locations.append(Location(path, _as_line(start), _as_line(end)))
         return cls(
             id=str(raw.get("id") or ""),
             severity=severity,
@@ -91,6 +85,17 @@ class Finding:
             evidence=str(raw.get("evidence") or ""),
             verified=bool(raw.get("verified", False)),
         )
+
+
+def _as_line(value: object) -> int | None:
+    """A line number from model JSON: ints, and digit strings models often emit."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
 
 
 @dataclass
@@ -109,18 +114,7 @@ class ReviewReport:
         numbered: list[Finding] = []
         for i, finding in enumerate(self.findings, 1):
             fid = finding.id or f"F{i}"
-            numbered.append(
-                Finding(
-                    id=fid,
-                    severity=finding.severity,
-                    confidence=finding.confidence,
-                    summary=finding.summary,
-                    failure_scenario=finding.failure_scenario,
-                    locations=finding.locations,
-                    evidence=finding.evidence,
-                    verified=finding.verified,
-                )
-            )
+            numbered.append(replace(finding, id=fid))
         self.findings = numbered
 
     def to_dict(self) -> dict[str, Any]:
@@ -172,8 +166,15 @@ class ReviewReport:
             for item in self.live_evidence:
                 tool = item.get("tool", "?")
                 status = item.get("status", "?")
-                detail = item.get("detail", "")
-                lines.append(f"- `{tool}`: {status}" + (f" — {detail}" if detail else ""))
+                detail = str(item.get("detail", ""))
+                if "\n" in detail:
+                    lines.append(f"- `{tool}`: {status}")
+                    lines.append("")
+                    lines.append("```")
+                    lines.append(detail.strip())
+                    lines.append("```")
+                else:
+                    lines.append(f"- `{tool}`: {status}" + (f" — {detail}" if detail else ""))
             lines.append("")
         if self.notes.strip():
             lines.append("## Notes")

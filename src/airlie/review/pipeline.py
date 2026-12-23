@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 from airlie.review.findings import (
@@ -15,8 +14,6 @@ from airlie.review.findings import (
 from airlie.review.roster import Dimension, build_agent_prompt, roster_for
 from airlie.topology.studio_plan import extract_json
 
-_FINDING_KEY = re.compile(r'"findings"\s*:')
-
 
 def plan_pipeline(
     *,
@@ -25,13 +22,17 @@ def plan_pipeline(
     paths: list[str],
     rules: str,
     is_pr: bool,
+    tree: str = ".",
+    diff_path: str = ".airlie-review/diff.patch",
 ) -> dict[str, Any]:
     """What the Chat `/review` skill should run for this effort."""
     dims = roster_for(effort, is_pr=is_pr)  # type: ignore[arg-type]
     agents = [
         {
             **dim.to_dict(),
-            "task_prompt": build_agent_prompt(dim, diff=diff, rules=rules, paths=paths),
+            "task_prompt": build_agent_prompt(
+                dim, diff=diff, rules=rules, paths=paths, tree=tree, diff_path=diff_path
+            ),
         }
         for dim in dims
     ]
@@ -52,32 +53,50 @@ def plan_pipeline(
     }
 
 
+def _findings_object(text: str) -> dict[str, Any] | None:
+    """The first JSON object that actually carries a findings list."""
+    decoder = json.JSONDecoder()
+    pos = text.find("{")
+    while pos >= 0:
+        try:
+            obj, _end = decoder.raw_decode(text[pos:])
+        except json.JSONDecodeError:
+            obj = extract_json(text[pos:])
+        if isinstance(obj, dict) and "findings" in obj:
+            return obj
+        pos = text.find("{", pos + 1)
+    return None
+
+
 def parse_findings_blob(text: str, *, prefix: str = "") -> list[Finding]:
     """Read findings JSON from a specialist reply (tolerant of prose around the object)."""
-    obj = extract_json(text) if text.strip().startswith("{") else None
-    if obj is None:
-        pos = text.rfind("{")
-        while pos >= 0:
-            if _FINDING_KEY.search(text[pos : pos + 200]):
-                obj = extract_json(text[pos:])
-                if obj is not None and "findings" in obj:
-                    break
-            pos = text.rfind("{", 0, pos)
-        else:
-            obj = None
-    if not isinstance(obj, dict):
-        return []
+    findings, _ok = parse_specialist(text, prefix=prefix)
+    return findings
+
+
+def parse_specialist(text: str, *, prefix: str = "") -> tuple[list[Finding], bool]:
+    """Findings from one specialist reply, and whether the reply parsed as a findings object."""
+    obj = _findings_object(text)
+    if not isinstance(obj, dict) or "findings" not in obj:
+        return [], False
+    raw_findings = obj.get("findings")
+    if not isinstance(raw_findings, list):
+        return [], False
     out: list[Finding] = []
-    for i, raw in enumerate(obj.get("findings") or [], 1):
+    dropped = 0
+    for i, raw in enumerate(raw_findings, 1):
         if not isinstance(raw, dict):
+            dropped += 1
             continue
         try:
             if prefix and not raw.get("id"):
                 raw = {**raw, "id": f"{prefix}{i}"}
             out.append(Finding.from_dict(raw))
         except ValueError:
-            continue
-    return out
+            dropped += 1
+    if raw_findings and not out:
+        return [], False
+    return out, dropped == 0
 
 
 def dedupe_findings(findings: list[Finding]) -> list[Finding]:
@@ -87,8 +106,11 @@ def dedupe_findings(findings: list[Finding]) -> list[Finding]:
     best: dict[str, Finding] = {}
     order: list[str] = []
     for finding in findings:
-        path = finding.locations[0].path if finding.locations else ""
-        key = f"{finding.summary.strip().lower()}|{path}"
+        loc = finding.locations[0] if finding.locations else None
+        path = loc.path if loc else ""
+        line = loc.start_line if loc and loc.start_line is not None else ""
+        scenario = finding.failure_scenario.strip().lower()
+        key = f"{finding.summary.strip().lower()}|{path}|{line}|{scenario}"
         prev = best.get(key)
         if prev is None:
             best[key] = finding
@@ -126,17 +148,36 @@ def assemble_report(
     live_evidence: list[dict[str, Any]] | None = None,
 ) -> ReviewReport:
     findings: list[Finding] = []
+    parse_failures = 0
     for prefix, text in specialist_texts:
-        findings.extend(parse_findings_blob(text, prefix=f"{prefix}-"))
+        parsed, ok = parse_specialist(text, prefix=f"{prefix}-")
+        findings.extend(parsed)
+        if not ok:
+            parse_failures += 1
     findings = dedupe_findings(findings)
+    rank_sev = {"critical": 0, "suggestion": 1, "nice_to_have": 2}
+    rank_conf = {"high": 0, "medium": 1, "low": 2}
+    findings = sorted(
+        findings,
+        key=lambda f: (rank_sev.get(f.severity, 9), rank_conf.get(f.confidence, 9)),
+    )
     if effort == "low":
         findings = findings[:10]
+    verdict = suggest_verdict(findings, effort=effort)
+    note_bits = [notes.strip()] if notes.strip() else []
+    if parse_failures:
+        note_bits.append(
+            f"{parse_failures} specialist reply(ies) did not parse as findings JSON; "
+            "an empty finding list is not an approval."
+        )
+        if not findings and verdict == "approve":
+            verdict = "comment" if effort != "low" else "none"
     report = ReviewReport(
         target=target,
         effort=effort,
-        verdict=suggest_verdict(findings, effort=effort),
+        verdict=verdict,
         findings=findings,
-        notes=notes,
+        notes="\n".join(note_bits),
         live_evidence=list(live_evidence or []),
     )
     report.assign_ids()

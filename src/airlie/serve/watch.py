@@ -104,7 +104,11 @@ def _digest(path: Path) -> bytes | None:
     """SHA-256 of `path`, or None when it cannot be read. Story `state.json` is small; hashing it on each
     poll catches a same-size rewrite whose mtime did not move."""
     try:
-        return hashlib.sha256(path.read_bytes()).digest()
+        digest = hashlib.sha256()
+        with path.open("rb") as fh:
+            while chunk := fh.read(64 * 1024):
+                digest.update(chunk)
+        return digest.digest()
     except OSError:
         return None
 
@@ -253,6 +257,12 @@ class Watcher:
             state_path = root / key / "state.json"
             state = _stat(state_path)
             digest = None if state is None else _digest(state_path)
+            if state is not None and digest is None:
+                log.warning("could not read story state %s", state_path)
+                prev = None if self._seen is None else self._seen.stories.get(key)
+                if prev is not None:
+                    stories[key] = prev
+                    continue
             stories[key] = (
                 None if events is None else events.st_size,
                 None if state is None or digest is None else (state.st_mtime_ns, state.st_size, digest),

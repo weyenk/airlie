@@ -178,7 +178,7 @@ async def test_a_context_without_a_vm_is_an_error_result(cfg: AirlieConfig) -> N
 
 def test_the_schema_offers_the_configured_roles_and_requires_the_prompt(cfg: AirlieConfig) -> None:
     t = task(cfg, FakeEngine({}))
-    assert t.parameters["properties"]["role"]["enum"] == ["architect", "reviewer", "product"]
+    assert t.parameters["properties"]["role"]["enum"] == ["architect", "reviewer", "product", "security"]
     assert t.parameters["required"] == ["prompt"]
 
 
@@ -283,7 +283,7 @@ def test_a_task_whose_default_role_is_not_offered_is_not_usable(cfg: AirlieConfi
 
 def test_the_engines_of_its_roles_are_listed_for_the_status_relay(cfg: AirlieConfig) -> None:
     assert task(cfg, FakeEngine({})).engines == sorted(
-        {cfg.engine_for_role(r) for r in ["architect", "reviewer", "product"]}
+        {cfg.engine_for_role(r) for r in ["architect", "reviewer", "product", "security"]}
     )
 
 
@@ -307,7 +307,7 @@ def test_the_description_names_the_roles_and_the_default(cfg: AirlieConfig) -> N
         "Run a subagent with a fresh context on a role, in this VM, and get its final answer back. It sees "
         "only the prompt you give it (write it so it stands alone: what to do, which files, what to "
         "return), has the file, shell and git tools but cannot push, open a pull request or start another "
-        "task. Roles: architect, reviewer, product; none means architect."
+        "task. Roles: architect, reviewer, product, security; none means architect."
     )
 
 
@@ -319,7 +319,7 @@ def test_the_parameters_are_an_object_of_a_role_and_a_prompt(cfg: AirlieConfig) 
         "properties": {
             "role": {
                 "type": "string",
-                "enum": ["architect", "reviewer", "product"],
+                "enum": ["architect", "reviewer", "product", "security"],
                 "description": "the role to run the task as",
             },
             "prompt": {"type": "string", "description": "the task, complete in itself"},

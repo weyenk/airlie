@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,12 +31,41 @@ def load_rules(worktree: Path, *, base_ref: str | None = None) -> ProjectRules:
     review cannot rewrite them).
     """
     worktree = worktree.resolve()
+    return _from_reads(lambda rel: _read(worktree, rel, base_ref), base_ref)
+
+
+async def load_rules_async(
+    read: Callable[[str], Awaitable[str | None]], *, base_ref: str | None = None
+) -> ProjectRules:
+    """Same preference order as `load_rules`, with a boxed or host reader."""
+
+    async def _one(rel: str) -> str | None:
+        return await read(rel)
+
     for rel in ("review-rules.md", ".airlie/review-rules.md", ".qwen/review-rules.md"):
-        text = _read(worktree, rel, base_ref)
+        text = await _one(rel)
         if text is not None and text.strip():
             return ProjectRules(source=rel if base_ref is None else f"{rel}@{base_ref}", text=text.strip())
     for rel in ("AGENTS.md", "QWEN.md", "CLAUDE.md"):
-        body = _read(worktree, rel, base_ref)
+        body = await _one(rel)
+        if body is None:
+            continue
+        section = _code_review_section(body)
+        if section.strip():
+            return ProjectRules(
+                source=f"{rel}##Code Review" if base_ref is None else f"{rel}@{base_ref}##Code Review",
+                text=section.strip(),
+            )
+    return ProjectRules(source="", text="")
+
+
+def _from_reads(read: Any, base_ref: str | None) -> ProjectRules:
+    for rel in ("review-rules.md", ".airlie/review-rules.md", ".qwen/review-rules.md"):
+        text = read(rel)
+        if text is not None and text.strip():
+            return ProjectRules(source=rel if base_ref is None else f"{rel}@{base_ref}", text=text.strip())
+    for rel in ("AGENTS.md", "QWEN.md", "CLAUDE.md"):
+        body = read(rel)
         if body is None:
             continue
         section = _code_review_section(body)
@@ -52,8 +82,17 @@ def _code_review_section(text: str) -> str:
     if not m:
         return ""
     start = m.end()
-    nxt = _NEXT_H2.search(text, start)
-    end = nxt.start() if nxt else len(text)
+    end = len(text)
+    in_fence = False
+    offset = start
+    for line in text[start:].splitlines(keepends=True):
+        stripped = line.lstrip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+        elif not in_fence and _NEXT_H2.match(line):
+            end = offset
+            break
+        offset += len(line)
     return text[start:end].strip()
 
 

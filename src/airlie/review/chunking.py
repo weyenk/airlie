@@ -32,10 +32,18 @@ def chunk_diff(diff: str, *, max_lines: int = CHUNK_LINES) -> list[DiffChunk]:
     if len(files) > 1:
         chunks: list[DiffChunk] = []
         line_cursor = 1
-        for i, text in enumerate(files):
-            n = max(1, len(text.splitlines()))
-            chunks.append(DiffChunk(i, text, line_cursor, line_cursor + n - 1))
-            line_cursor += n
+        for text in files:
+            lines = text.splitlines(keepends=True)
+            if len(lines) <= max_lines:
+                n = max(1, len(lines))
+                chunks.append(DiffChunk(len(chunks), text, line_cursor, line_cursor + n - 1))
+                line_cursor += n
+                continue
+            for i in range(0, len(lines), max_lines):
+                piece = "".join(lines[i : i + max_lines])
+                n = max(1, len(lines[i : i + max_lines]))
+                chunks.append(DiffChunk(len(chunks), piece, line_cursor, line_cursor + n - 1))
+                line_cursor += n
         return chunks
     lines = diff.splitlines(keepends=True)
     chunks = []

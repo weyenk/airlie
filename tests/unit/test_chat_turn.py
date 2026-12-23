@@ -184,11 +184,13 @@ class Rig:
             return []
         return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
 
-    def turn(self, user_text: str = "hello", handle: TurnHandle | None = None) -> AsyncIterator[str]:
+    def turn(
+        self, user_text: str = "hello", handle: TurnHandle | None = None, *, skill: str = ""
+    ) -> AsyncIterator[str]:
         user = StoredMessage("u-1", "user", [{"type": "text", "text": user_text}], 1.0)
         ctx = TurnContext("t1", "u1", "plain", USER, system_prompt="SYSTEM")
         return run_turn(
-            TurnRequest(self.thread, user, ctx),
+            TurnRequest(self.thread, user, ctx, skill=skill),
             engine=self.engine,
             engine_name="chat-engine",
             holder=self.holder,
@@ -421,6 +423,36 @@ async def test_steps_are_bounded_then_one_last_call_without_tools(tmp_path: Path
     assert chunks[-1]["type"] == "finish"
     assert [m.role for m in rig.saved()] == ["user", "assistant"]
     assert rig.saved()[1].parts[-1] == {"type": "text", "text": "wrapped up"}
+
+
+async def test_a_review_turn_refuses_an_identical_repeat_call(tmp_path: Path, role: RoleSpec) -> None:
+    steps = [
+        Step(reply(calls=[call("echo", {"word": "same"}, "c1")])),
+        Step(reply(calls=[call("echo", {"word": "same"}, "c2")])),
+        Step(reply("done"), words("done")),
+    ]
+    rig = Rig(tmp_path, role, steps, max_steps=4)
+
+    chunks = parse(await collect(rig.turn(skill="review")))
+
+    assert rig.echo.ran == [{"word": "same"}]
+    errors = [c for c in chunks if c["type"] == "tool-output-error"]
+    assert errors and "already ran" in errors[0]["errorText"]
+
+
+async def test_an_empty_review_reply_is_nudged_to_finish(tmp_path: Path, role: RoleSpec) -> None:
+    steps = [
+        Step(reply(calls=[call("echo", {"word": "live"}, "c1")])),
+        Step(reply("")),
+        Step(reply("Review complete."), words("Review complete.")),
+    ]
+    rig = Rig(tmp_path, role, steps, max_steps=5)
+
+    await collect(rig.turn(skill="review"))
+
+    assert len(rig.engine.requests) == 3
+    assert "save_report" in rig.engine.requests[2].messages[-1].content
+    assert rig.saved()[1].parts[-1] == {"type": "text", "text": "Review complete."}
 
 
 async def test_only_the_first_tool_call_of_a_reply_runs(tmp_path: Path, role: RoleSpec) -> None:

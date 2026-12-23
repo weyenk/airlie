@@ -128,6 +128,8 @@ class TurnRequest:
     action: str = ""
     """The action of the slash skill this turn runs (its file's `action:`). For `story` the reply that
     finishes well ends with a `data-story` part: the client's story card, which starts it on the board."""
+    skill: str = ""
+    """Slash skill this turn is running, if any. `/review` refuses one-line reads and repeats."""
 
 
 def answered_calls(thread: Thread, answers: Mapping[str, bool]) -> dict[str, ToolCall]:
@@ -297,6 +299,8 @@ class _Run:
     usage: dict[str, Any] | None = None
     completion_tokens: int = 0
     _compacted: bool = False  # the history was compacted after an overflow: the retry reuses it, not rebuilds
+    _last_review_call: tuple[str, str] | None = None
+    _review_nudges: int = 0
     handle: TurnHandle | None = None
     around: Callable[[], AbstractAsyncContextManager[Any]] | None = None
     """Entered before the engine hold and left after the turn is saved: a repository chat's VM."""
@@ -500,6 +504,8 @@ class _Run:
                 verdict = await self.hooks.gate(self.req.ctx, call)
             if verdict is not None:  # refused before it runs: a request for the person's yes, or a no
                 result = ToolResult(False, verdict.message)
+            elif parsed and (blocked := self._review_guard(call)) is not None:
+                result = blocked
             else:
                 result = await self.run_registry_call(call)  # never runs a call whose arguments do not parse
         except asyncio.CancelledError:  # stopped mid-call: history keeps the call the client saw
@@ -525,6 +531,8 @@ class _Run:
         self.parts.append(part)
         if asked is not None:
             self.parts.append(asked)
+        if parsed:
+            self._last_review_call = (call.name, history_arguments(call.arguments))
         await self.hooks.run(
             "after_tool",
             self.req.ctx,
@@ -538,6 +546,36 @@ class _Run:
         self.messages.append(
             Message(role="tool", content=result.output, tool_call_id=call.id, name=call.name)
         )
+
+    def _review_guard(self, call: ToolCall) -> ToolResult | None:
+        """Keep a `/review` turn from burning its step budget on one-line reads and identical repeats."""
+        if self.req.skill != "review":
+            return None
+        sig = (call.name, history_arguments(call.arguments))
+        if self._last_review_call == sig:
+            return ToolResult(
+                False,
+                "error: this exact call already ran; continue the /review skill from the next unfinished "
+                "step (live_check, live_hint, assemble, save_report). Do not repeat commands.",
+            )
+        if call.name == "read_file":
+            try:
+                args = parse_tool_args(call.arguments)
+            except ValueError:
+                return None
+            limit = args.get("limit")
+            if limit is not None and str(limit).strip() != "":
+                try:
+                    n = int(str(limit).strip())
+                except ValueError:
+                    return None
+                if n < 40:
+                    return ToolResult(
+                        False,
+                        "error: /review read_file needs the whole file or a window of at least 40 lines; "
+                        "do not walk a file one line at a time",
+                    )
+        return None
 
     # --- the loop -------------------------------------------------------------------------------------------
 
@@ -594,6 +632,25 @@ class _Run:
             res = await self.generate(gen_req)
             self.note_result(res)
             if not res.tool_calls or schemas is None:
+                if (
+                    self.req.skill == "review"
+                    and schemas is not None
+                    and not (res.text or "").strip()
+                    and self._review_nudges < 2
+                ):
+                    # A reasoning-only reply used to end the turn before assemble/save/present.
+                    self._review_nudges += 1
+                    self.messages.append(
+                        Message(
+                            role="user",
+                            content=(
+                                "Continue the /review skill. Finish any unfinished live-evidence step, then "
+                                "review op=assemble, review op=save_report, and present the findings and the "
+                                "live-evidence snapshots in Chat. End with the line: Review complete."
+                            ),
+                        )
+                    )
+                    continue
                 return
             call = res.tool_calls[0]  # one action per reply, as the team loop does
             replay = replace(call, arguments=history_arguments(call.arguments))

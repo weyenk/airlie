@@ -267,6 +267,9 @@ class BoxGrep:
             cwd=str(ctx.worktree),
             timeout_s=ctx.shell_timeout_s,
         )
+        # macOS BSD grep has no -P. Fall back to a Python walk so LocalBox reviews can still search.
+        if found.rc not in (0, 1, None) and "invalid option" in found.output.lower():
+            found = await _python_grep(ctx, pattern, root)
         if found.rc is None or found.rc > 1:
             return ToolResult(False, f"error: {found.output.strip() or 'grep failed'}")
         base = posixpath.normpath(str(ctx.worktree))
@@ -281,3 +284,43 @@ class BoxGrep:
             last = m.group(1)
             out.append(f"{posixpath.relpath(m.group(1), base)}:{m.group(2)}: {m.group(3).strip()}")
         return ToolResult(True, cap("\n".join(out) or "(no matches)", ctx.output_cap_chars))
+
+
+_PYTHON_GREP = r"""
+import os, re, sys
+pattern, root = sys.argv[1], sys.argv[2]
+skip = set(sys.argv[3].split(",")) if len(sys.argv) > 3 and sys.argv[3] else set()
+rx = re.compile(pattern)
+def secret(name):
+    n = name.lower()
+    return n.startswith((".env", "id_rsa", "id_ed25519", "id_ecdsa")) or n.endswith((".pem", ".key", ".p12"))
+paths = [root] if os.path.isfile(root) else []
+if not paths:
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in skip]
+        for name in filenames:
+            paths.append(os.path.join(dirpath, name))
+for path in paths:
+    if secret(os.path.basename(path)):
+        continue
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for i, line in enumerate(fh, 1):
+                if rx.search(line):
+                    sys.stdout.write(f"{path}:{i}:{line}")
+    except OSError:
+        continue
+"""
+
+
+async def _python_grep(ctx: ToolContext, pattern: str, root: str) -> Any:
+    from airlie.boxes.protocol import ExecResult
+
+    skip = ",".join(sorted(fs.SKIP_DIRS))
+    result = await _box(ctx).exec(
+        ["python3", "-c", _PYTHON_GREP, pattern, root, skip],
+        env=box_env(ctx.box_env),
+        cwd=str(ctx.worktree),
+        timeout_s=ctx.shell_timeout_s,
+    )
+    return ExecResult(result.rc, result.output)

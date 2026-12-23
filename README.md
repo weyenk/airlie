@@ -67,8 +67,9 @@ id (sqlite, on by default; admins only). A model that is allowed shows up in Cha
 and in the `task serve` model catalog; one that is not is hidden from all three and refused with a 400 even if
 the upstream still serves it.
 
-Only the `plain` kind exists (`repository` answers 400 until plan 4). A plain chat has no repository: its tools are
-`web_search` and `web_fetch` (when the web tools are configured), `skill` and `todo`; there is no file or shell
+A plain chat has no repository: its tools are
+`web_search` and `web_fetch` (when the web tools are configured), `skill`, `todo`, and `review`; there is no file or shell.
+`/review` of local changes or a file needs a repository chat; a GitHub pull-request URL may be reviewed from a plain chat when GitHub is reachable
 tool. `chat.kinds.<kind>.tools` names them (`ask_first` marks tools to confirm), and `chat.max_steps` caps the
 tool rounds in a turn. The composer's model dropdown and the `@` agent menu come from `GET /v1/airlie/chat/options`:
 every model an engine serves, and the roles in `chat.agents`; a turn's `model` picks the model, and an `@name` in

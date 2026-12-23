@@ -726,6 +726,7 @@ def chat_router(
                         answers=answers,
                         on_answers=use_answers,
                         action=skill.action if skill is not None else "",
+                        skill=body.skill or "",
                     ),
                     engine=engine,
                     engine_name=engine_name,
@@ -736,7 +737,7 @@ def chat_router(
                     hooks=hooks,
                     role=cfg.roles["chat"],  # sampling, thinking, vision: the chat role's; tools: the kind's
                     role_name="chat",
-                    max_steps=cfg.chat.max_steps,
+                    max_steps=max(cfg.chat.max_steps, 160) if body.skill == "review" else cfg.chat.max_steps,
                     clock=clock,
                     status=manager.status,
                     handle=turn.handle,

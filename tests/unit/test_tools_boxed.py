@@ -349,6 +349,15 @@ async def test_grep_in_a_box_uses_perl_regular_expressions_as_the_pattern_is_che
     assert box.calls[0].argv[1].startswith("-") and "P" in box.calls[0].argv[1]
 
 
+async def test_grep_in_a_box_falls_back_when_grep_has_no_perl_mode() -> None:
+    box = running()
+    box.handlers["grep"] = reply(2, "grep: invalid option -- P\n")
+    box.handlers["python3"] = reply(0, f"{ROOT}/src/a.py:3:    foo = 1\n")
+    result = await call(box, "grep", {"pattern": "foo"})
+    assert result.ok and result.output == "src/a.py:3: foo = 1"
+    assert box.calls[-1].argv[0] == "python3"
+
+
 def test_the_host_registry_refuses_a_context_that_has_a_box() -> None:
     with pytest.raises(ValueError, match="boxed"):
         ToolRegistry.builtin(["read_file"], boxed(running()))

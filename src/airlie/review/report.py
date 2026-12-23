@@ -16,7 +16,13 @@ def reports_dir(state_dir: Path, *, repo_slug: str | None = None) -> Path:
     """`state_dir/reviews` or `state_dir/reviews/<repo_slug>` for same-repo reports."""
     root = state_dir.expanduser().resolve() / "reviews"
     if repo_slug:
-        return root / _SAFE.sub("-", repo_slug).strip("-")[:80]
+        safe = _SAFE.sub("-", repo_slug).strip("-.")[:80]
+        if not safe or safe in {".", ".."}:
+            safe = "repo"
+        dest = (root / safe).resolve()
+        if dest != root and root not in dest.parents:
+            dest = root / "repo"
+        return dest
     return root
 
 
@@ -33,9 +39,9 @@ def save_report(
     safe_target = _SAFE.sub("-", report.target).strip("-")[:80] or "review"
     directory = reports_dir(state_dir, repo_slug=repo_slug)
     directory.mkdir(parents=True, exist_ok=True)
-    base = directory / f"{stamp}-{safe_target}"
-    md_path = base.with_suffix(".md")
-    json_path = base.with_suffix(".json")
+    stem = f"{stamp}-{safe_target}"
+    md_path = directory / f"{stem}.md"
+    json_path = directory / f"{stem}.json"
     md_path.write_text(report.to_markdown(), encoding="utf-8")
     json_path.write_text(json.dumps(report.to_dict(), indent=2) + "\n", encoding="utf-8")
     return md_path, json_path

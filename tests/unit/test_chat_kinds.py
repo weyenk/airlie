@@ -159,6 +159,10 @@ def test_a_repository_registry_without_an_engine_for_it_has_no_task(
     assert "task" not in _repository(cfg, library)
 
 
+def test_a_repository_registry_offers_review(cfg: AirlieConfig, library: SuperpowersLibrary) -> None:
+    assert "review" in _repository(cfg, library)
+
+
 def test_a_repository_registry_has_no_task_when_the_kind_does_not_list_it(
     cfg: AirlieConfig, library: SuperpowersLibrary
 ) -> None:

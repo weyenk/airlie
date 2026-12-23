@@ -75,6 +75,34 @@ def test_exec_still_passes_the_callers_environment_over_the_safe_one(box: LocalB
     assert "MY_VAR=my-value" in result.output
 
 
+def test_exec_rewrites_guest_home_and_path_onto_the_host(
+    box: LocalBox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "/opt/live/bin:/usr/bin:/bin")
+    host_home = box._workdir.parent / "host-home"
+    host_home.mkdir()
+    monkeypatch.setenv("HOME", str(host_home))
+    result = run(
+        box.exec(
+            ["sh", "-c", 'printf "HOME=%s\\nPATH=%s\\n" "$HOME" "$PATH"'],
+            env={"HOME": "/home/admin", "PATH": "/usr/local/bin:/usr/bin:/bin"},
+        )
+    )
+    assert result.rc == 0
+    assert "HOME=/home/admin" not in result.output
+    assert "PATH=/usr/local/bin:/usr/bin:/bin" not in result.output
+    assert "PATH=/opt/live/bin:/usr/bin:/bin" in result.output
+    home_line = next(line for line in result.output.splitlines() if line.startswith("HOME="))
+    home = Path(home_line.split("=", 1)[1])
+    assert home.is_dir()
+    expected = host_home if len(str(host_home)) < 60 else None
+    if expected is not None:
+        assert home == expected
+    else:
+        assert home.as_posix().startswith("/tmp/alh-")
+        assert len(str(home)) < 40
+
+
 # --- the output cap (review item 2: a command cannot fill the host's memory) -----------------------------
 
 
@@ -180,6 +208,21 @@ def test_rename_is_refused_while_a_command_runs(box: LocalBox) -> None:
 
 
 # --- delete -----------------------------------------------------------------------------------------------
+
+
+def test_not_running_until_the_workspace_exists(tmp_path: Path) -> None:
+    box = LocalBox("airlie-chat-unstarted", workdir=tmp_path / "later")
+    assert run(box.running()) is False
+    run(box.create("img", cpus=1, memory_gb=1.0, disk_gb=1))
+    assert run(box.running()) is True
+    seen = run(box.exec(["pwd"]))
+    assert seen.rc == 0 and str(tmp_path / "later") in seen.output
+    mapped = run(box.exec(["pwd"], cwd="/home/admin/work"))
+    assert mapped.rc == 0 and str(tmp_path / "later") in mapped.output
+    moved = run(box.exec(["mv", "-T", str(tmp_path / "later"), str(tmp_path / "later")]))
+    # empty workspace is cleared so seed can mv the clone into place; a no-op mv of a missing
+    # source then fails as mv, not as a missing cwd.
+    assert moved.rc != 0
 
 
 def test_delete_removes_the_workspace(box: LocalBox) -> None:

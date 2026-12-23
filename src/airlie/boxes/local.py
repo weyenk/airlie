@@ -24,7 +24,14 @@ from typing import Any
 
 from airlie.boxes.protocol import OUTPUT_MAX, SAFE_ENV, BackendMissing, ExecResult, Network
 from airlie.boxes.tart import _feed  # the same stdin mechanics, not a fork of them
+from airlie.boxes.transit import BUNDLE_IN_VM
 from airlie.subproc import DRAIN_S, kill_group, started
+
+# Recipe paths are written for the Tart/Docker guest. LocalBox runs on the host, so those
+# paths are rewritten onto this box's workspace (and `mv -T` onto a portable mv).
+_GUEST_WORK = "/home/admin/work"
+_GUEST_HOME = "/home/admin"
+_GUEST_PATH = "/usr/local/bin:/usr/bin:/bin"
 
 
 def safe_env() -> dict[str, str]:
@@ -43,12 +50,63 @@ class LocalBox:
         self._inflight = 0
         """Commands running right now: `rename` refuses while it is over zero."""
 
+    def _map(self, value: str) -> str:
+        """Rewrite guest recipe paths onto this workspace. Other strings are unchanged."""
+        host = str(self._workdir)
+        home = str(self._guest_home())
+        if value == _GUEST_WORK or value.startswith(_GUEST_WORK + "/") or value.startswith(_GUEST_WORK + "."):
+            return host + value[len(_GUEST_WORK) :]
+        if _GUEST_WORK in value:
+            value = value.replace(_GUEST_WORK, host)
+        if value == _GUEST_HOME or value.startswith(_GUEST_HOME + "/"):
+            return home + value[len(_GUEST_HOME) :]
+        if _GUEST_HOME in value:
+            value = value.replace(_GUEST_HOME, home)
+        if BUNDLE_IN_VM in value:
+            bundle = str(self._workdir.parent / f"{self._workdir.name}-in.bundle")
+            value = value.replace(BUNDLE_IN_VM, bundle)
+        return value
+
+    def _guest_home(self) -> Path:
+        # LocalBox is the host. The host HOME keeps live-evidence CLIs on the runner cache and
+        # developer accounts they already have; a fresh HOME makes xcodebuild fail to build the
+        # agent-device runner. Fall back to a short /tmp home when the host has none.
+        host_home = safe_env().get("HOME") or ""
+        if host_home and Path(host_home).is_dir() and len(host_home) < 60:
+            return Path(host_home)
+        tag = "".join(ch for ch in self.name if ch.isalnum())[-12:] or "box"
+        home = Path("/tmp") / f"alh-{tag}"
+        home.mkdir(parents=True, exist_ok=True)
+        return home
+
+    def _env(self, env: Mapping[str, str]) -> dict[str, str]:
+        """Guest HOME/PATH from box_env point at the Tart image. LocalBox is the host, so rewrite them."""
+        merged = {**safe_env(), **dict(env)}
+        if merged.get("HOME") in (_GUEST_HOME, _GUEST_HOME + "/"):
+            merged["HOME"] = str(self._guest_home())
+        if merged.get("PATH") == _GUEST_PATH:
+            merged["PATH"] = safe_env().get("PATH") or merged["PATH"]
+        return merged
+
+    def _prepare(self, argv: Sequence[str], cwd: str | None) -> tuple[list[str], str | None]:
+        mapped = [self._map(a) for a in argv]
+        mapped_cwd = None if cwd is None else self._map(cwd)
+        if len(mapped) >= 4 and mapped[0] == "mv" and mapped[1] == "-T":
+            src, dst = mapped[2], mapped[3]
+            dest = Path(dst)
+            # LocalBox.create leaves an empty workspace; seed's final mv needs that path free.
+            if dest.is_dir() and not any(dest.iterdir()):
+                dest.rmdir()
+            mapped = ["mv", src, dst]
+        return mapped, mapped_cwd
+
     async def exists(self) -> bool:
         return self._workdir.exists()
 
     async def running(self) -> bool:
-        # LocalBox is always "running" (no VM lifecycle)
-        return True
+        # The manager skips start() when this is true. A missing workspace means create() has not
+        # run yet, so report not running until the directory exists.
+        return self._workdir.exists()
 
     async def create(self, image: str, *, cpus: int, memory_gb: float, disk_gb: int) -> None:
         """Create the workspace directory. There is no image to clone here: the session's `seed`
@@ -73,15 +131,20 @@ class LocalBox:
     ) -> asyncio.subprocess.Process:
         """The process argv starts, or BackendMissing when its program is not there. Another spawn
         failure (a bad cwd, a refused fork) is raised: the caller answers it, as a tool call's."""
+        argv, cwd = self._prepare(argv, cwd)
+        run_cwd = Path(cwd or self._workdir)
+        if not run_cwd.exists():
+            # seed's final mv removes an empty workspace first; the parent still exists.
+            run_cwd = run_cwd.parent if run_cwd.parent.exists() else Path(tempfile.gettempdir())
         try:
             return await started(
                 asyncio.create_subprocess_exec(
                     *argv,
-                    cwd=cwd or str(self._workdir),
+                    cwd=str(run_cwd),
                     stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT if merged else asyncio.subprocess.PIPE,
-                    env={**safe_env(), **dict(env)},
+                    env=self._env(env),
                     start_new_session=True,  # its own process group: killpg reaches what it starts
                 )
             )
