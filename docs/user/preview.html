@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Airlie Documentation Preview</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 40px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #2c3e50;
+            border-bottom: 3px solid #3498db;
+            padding-bottom: 10px;
+        }
+        h2 {
+            color: #2980b9;
+            margin-top: 30px;
+        }
+        h3 {
+            color: #16a085;
+        }
+        code {
+            background: #f4f4f4;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: 'Monaco', 'Menlo', monospace;
+            font-size: 0.9em;
+        }
+        pre {
+            background: #2c3e50;
+            color: #ecf0f1;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+        }
+        pre code {
+            background: none;
+            color: inherit;
+            padding: 0;
+        }
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 20px 0;
+        }
+        th, td {
+            border: 1px solid #ddd;
+            padding: 12px;
+            text-align: left;
+        }
+        th {
+            background: #3498db;
+            color: white;
+        }
+        .badge {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 3px;
+            font-size: 0.85em;
+            font-weight: bold;
+            margin-right: 8px;
+        }
+        .badge-success { background: #2ecc71; color: white; }
+        .badge-info { background: #3498db; color: white; }
+        .toc {
+            background: #ecf0f1;
+            padding: 20px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+        .toc ul {
+            list-style: none;
+            padding: 0;
+        }
+        .toc li {
+            padding: 5px 0;
+        }
+        .toc a {
+            color: #2980b9;
+            text-decoration: none;
+        }
+        .toc a:hover {
+            text-decoration: underline;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚀 Airlie User Documentation</h1>
+        
+        <div class="toc">
+            <h2>📚 Documentation Structure</h2>
+            <ul>
+                <li><span class="badge badge-success">✓</span> <strong>README.md</strong> — Main index and overview</li>
+                <li><span class="badge badge-success">✓</span> <strong>getting-started.md</strong> — First 15 minutes guide</li>
+                <li><span class="badge badge-success">✓</span> <strong>concepts.md</strong> — Core concepts reference</li>
+                <li><span class="badge badge-success">✓</span> <strong>studio.md</strong> — Studio interface guide</li>
+            </ul>
+        </div>
+
+        <h2>What is Airlie?</h2>
+        <p>Airlie is an agentic workflow platform that orchestrates AI agents to complete development work end-to-end. It provides a web-based Studio for chat, board management, workflow execution, and agent coordination — all running on top of your own inference engine.</p>
+
+        <h3>Key Features</h3>
+        <table>
+            <tr>
+                <th>Feature</th>
+                <th>Description</th>
+            </tr>
+            <tr>
+                <td><strong>Chat</strong></td>
+                <td>Conversational interface with @agent addressing and /commands</td>
+            </tr>
+            <tr>
+                <td><strong>Board</strong></td>
+                <td>Kanban-style task tracker: initiative → epic → story → subtask</td>
+            </tr>
+            <tr>
+                <td><strong>Workflows</strong></td>
+                <td>Directed graphs of steps for automated work</td>
+            </tr>
+            <tr>
+                <td><strong>Roles</strong></td>
+                <td>Named prompts defining what each agent does</td>
+            </tr>
+            <tr>
+                <td><strong>Topologies</strong></td>
+                <td>Orchestration patterns: studio, single, teams, fork</td>
+            </tr>
+        </table>
+
+        <h2>Installation</h2>
+        <h3>Prerequisites</h3>
+        <ul>
+            <li>macOS or Linux</li>
+            <li>Three tools: <code>go-task</code>, <code>uv</code>, and <code>node@26</code></li>
+        </ul>
+
+        <h3>Quick Start</h3>
+        <pre><code># Install tools
+brew install go-task uv node@26
+
+# Clone and setup
+git clone &lt;your-airlie-repo&gt;
+cd airlie
+task setup
+
+# Configure your engine
+export AIRLIE_WORKFLOW_BASE_URL=https://your-engine.example.com/v1
+export AIRLIE_WORKFLOW_API_KEY=your-key-here
+
+# Verify
+task doctor
+
+# Start the Studio
+task serve</code></pre>
+
+        <h2>Documentation Files</h2>
+
+        <h3>1. README.md (Main Index)</h3>
+        <p><strong>Purpose:</strong> Overview of what Airlie is, what it does, and links to all documentation.</p>
+        <p><strong>Contents:</strong></p>
+        <ul>
+            <li>What is Airlie?</li>
+            <li>What this covers</li>
+            <li>Installation and setup (quick reference)</li>
+            <li>Core concepts (summary)</li>
+            <li>Using the Studio (overview)</li>
+            <li>Running workflows</li>
+            <li>Configuration</li>
+            <li>Integrations</li>
+            <li>Troubleshooting</li>
+        </ul>
+
+        <h3>2. getting-started.md (First 15 Minutes)</h3>
+        <p><strong>Purpose:</strong> Step-by-step guide for new users.</p>
+        <p><strong>Contents:</strong></p>
+        <ul>
+            <li>What you'll need</li>
+            <li>Step 1: Install the tools (2 minutes)</li>
+            <li>Step 2: Clone and setup (3 minutes)</li>
+            <li>Step 3: Configure your engine (2 minutes)</li>
+            <li>Step 4: Verify (1 minute)</li>
+            <li>Step 5: Start the Studio (1 minute)</li>
+            <li>Step 6: Sign in</li>
+            <li>Step 7: Try it out</li>
+            <li>Tips for background running, phone app, notifications</li>
+            <li>Troubleshooting</li>
+        </ul>
+
+        <h3>3. concepts.md (Core Concepts)</h3>
+        <p><strong>Purpose:</strong> Detailed reference for key ideas.</p>
+        <p><strong>Contents:</strong></p>
+        <ul>
+            <li><strong>Roles</strong> — What they are, how they're defined, addressing in chat</li>
+            <li><strong>Workflows</strong> — The story workflow, defining your own, running them</li>
+            <li><strong>Topologies</strong> — studio, single, teams, fork</li>
+            <li><strong>The Board</strong> — Hierarchy, columns, running work</li>
+            <li><strong>Chat</strong> — Plain vs repository chat, superpowers, agents</li>
+            <li><strong>Engines</strong> — Configuration and model catalog</li>
+            <li><strong>Configuration</strong> — Files, merge order, key settings</li>
+        </ul>
+
+        <h3>4. studio.md (Studio Interface)</h3>
+        <p><strong>Purpose:</strong> Detailed walkthrough of the web interface.</p>
+        <p><strong>Contents:</strong></p>
+        <ul>
+            <li>Signing in (passkeys, email, OIDC)</li>
+            <li><strong>Chat tab</strong> — Commands, @agents, model dropdown, superpowers</li>
+            <li><strong>Board tab</strong> — Columns, creating cards, running workflows</li>
+            <li><strong>Workflows tab</strong> — Progress, drilling into workflows</li>
+            <li><strong>Agents tab</strong> — Squads, how runs work, API routes</li>
+            <li><strong>Metrics tab</strong> — Generation speed, stories in flight</li>
+            <li><strong>Admin tab</strong> — People, roles, engines, models</li>
+            <li>Keyboard shortcuts</li>
+            <li>Phone app (PWA)</li>
+            <li>Notifications</li>
+        </ul>
+
+        <h2>Integration with Main README</h2>
+        <p>The main <code>README.md</code> now includes a <strong>Documentation</strong> section that links to all user docs:</p>
+        <pre><code>## Documentation
+
+- **[User documentation](docs/user/)** — Official docs for users
+- **[Getting started guide](docs/user/getting-started.md)**
+- **[Core concepts](docs/user/concepts.md)**
+- **[Using the Studio](docs/user/studio.md)</code></pre>
+
+        <h2>File Structure</h2>
+        <pre><code>docs/
+└── user/
+    ├── README.md           # Main index
+    ├── getting-started.md  # First 15 minutes
+    ├── concepts.md         # Core concepts
+    └── studio.md           # Studio interface</code></pre>
+
+        <h2>Verification Status</h2>
+        <table>
+            <tr>
+                <th>File</th>
+                <th>Status</th>
+                <th>Lines</th>
+                <th>Purpose</th>
+            </tr>
+            <tr>
+                <td><code>docs/user/README.md</code></td>
+                <td><span class="badge badge-success">✓ Created</span></td>
+                <td>~220</td>
+                <td>Main index and overview</td>
+            </tr>
+            <tr>
+                <td><code>docs/user/getting-started.md</code></td>
+                <td><span class="badge badge-success">✓ Created</span></td>
+                <td>~180</td>
+                <td>Step-by-step guide</td>
+            </tr>
+            <tr>
+                <td><code>docs/user/concepts.md</code></td>
+                <td><span class="badge badge-success">✓ Created</span></td>
+                <td>~280</td>
+                <td>Core concepts reference</td>
+            </tr>
+            <tr>
+                <td><code>docs/user/studio.md</code></td>
+                <td><span class="badge badge-success">✓ Created</span></td>
+                <td>~320</td>
+                <td>Studio interface guide</td>
+            </tr>
+            <tr>
+                <td><code>README.md</code> (updated)</td>
+                <td><span class="badge badge-success">✓ Updated</span></td>
+                <td>+15 lines</td>
+                <td>Added Documentation section</td>
+            </tr>
+        </table>
+
+        <h2>Target Audience</h2>
+        <ul>
+            <li><span class="badge badge-info">Users</span> → <code>docs/user/</code> (these new files)</li>
+            <li><span class="badge badge-info">Agents</span> → <code>AGENTS.md</code> (already exists)</li>
+            <li><span class="badge badge-info">Deep reference</span> → <code>README.dev.md</code> (mentioned but not yet created)</li>
+        </ul>
+
+        <h2>Next Steps</h2>
+        <ol>
+            <li>Review the documentation structure</li>
+            <li>Test the documentation by following the getting-started guide</li>
+            <li>Gather feedback from new users</li>
+            <li>Iterate and improve based on feedback</li>
+            <li>Create <code>README.dev.md</code> for deep technical reference (if needed)</li>
+        </ol>
+
+        <hr>
+        <p><strong>Note:</strong> This is a preview of the documentation structure. The actual documentation is in Markdown files in <code>docs/user/</code> and can be viewed on GitHub or any Markdown renderer.</p>
+    </div>
+</body>
+</html>

@@ -578,6 +578,15 @@ task gpu:limit
 
 `task doctor` tells you if it is missing.
 
+## Documentation
+
+- **[User documentation](docs/user/)** — Official docs for users: installation, core concepts, using the Studio, running workflows, configuration, integrations, troubleshooting
+- **[Getting started guide](docs/user/getting-started.md)** — Your first 15 minutes with Airlie
+- **[Core concepts](docs/user/concepts.md)** — Roles, workflows, topologies, the board, chat, engines
+- **[Using the Studio](docs/user/studio.md)** — Detailed guide to the web interface
+
+For agent-facing documentation (how AI agents should interact with the codebase), see [`AGENTS.md`](AGENTS.md).
+
 ## License
 
 airlie is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, change and
