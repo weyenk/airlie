@@ -117,17 +117,30 @@ with **Approve** / **Deny** buttons; answering resumes the turn with the person'
 
 ## Voice notes
 
-A voice note is downloaded, transcribed, and sent to the model as text like any typed message. Nothing
-is transcribed unless you name an engine:
+A voice note is downloaded, transcribed, and sent to the model as text like any typed message. Nothing is
+transcribed unless you name an engine **and** its endpoint:
 
 ```yaml
 telegram:
   audio:
-    provider: "openai_transcription"   # a name from airlie.media.providers
-    model: "whisper-1"
+    provider: "openai_transcription"             # the OpenAI-compatible transcription adapter
+    base_url: "http://192.168.4.34:8000/v1"      # your engine; the /v1 is added when you leave it off
+    model: "parakeet-tdt-0.6b-v3"                # sent only when set, so an engine's own default can stand
+    api_key_env: "AIRLIE_TELEGRAM_AUDIO_API_KEY" # leave unset when the endpoint needs no key
 ```
 
-With `provider` empty the bot says voice notes are not configured rather than failing mid-turn.
+`base_url` has no default on purpose. `openai_transcription` names the wire shape, not a vendor: anything
+that answers `POST /v1/audio/transcriptions` works — omlx on the Mac Studio
+([local-gen.md](local-gen.md)), vLLM, or OpenAI itself if you point it there deliberately. Since the
+recording leaves the phone either way, nothing is guessed for you: `provider` empty means the bot says
+voice notes are not configured, and `provider` set with `base_url` empty names the missing knob instead of
+shipping audio to somebody else's API. The key is read from `api_key_env` when a note arrives, so a
+container supplies it through its environment like every other secret here.
+
+When it goes wrong the sender gets the reason rather than a silence or a stack trace: the engine's status
+plus the head of its answer for a refused call (a `400` is usually a `model` the engine does not serve),
+`could not be reached` when the endpoint is down, and `returned nothing` when it answers empty — an empty
+transcript is never passed to the model as though the person had said nothing.
 
 ## Revoking access
 

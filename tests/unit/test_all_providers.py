@@ -131,6 +131,12 @@ def test_media_engine_protocol():
 
 def test_provider_count():
     """Verify we have the expected total provider count."""
+    # Both registries fill lazily, on the first lookup, and `available_*` reports only what is already
+    # loaded. Without these two calls the test passes only when an earlier test in the same process
+    # happened to trigger a load — which is why it failed run alone, and under one xdist split but not
+    # another.
+    get_adapter("alibaba")
+    get_media_engine("openai_transcription")
     chat_providers = available_providers()
     media_providers = available_media_providers()
 

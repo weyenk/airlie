@@ -176,7 +176,10 @@ All implementations are **structural placeholders** ready for real HTTP calls:
 ### Media Providers
 - ✅ Protocol methods exist
 - ✅ Capabilities defined
-- ⚠️ Actual HTTP calls not implemented (returns mock data)
+- ✅ `openai_transcription` posts `/v1/audio/transcriptions` for real — Telegram voice notes run on it,
+  and a fabricated transcript would reach the model as the sender's message. Its `health()` answers
+  False rather than True: reachability belongs to the endpoint, which arrives per request.
+- ⚠️ Every other media adapter is still a placeholder (returns mock data)
 
 **This is intentional** - the architecture is complete and ready for HTTP implementation.
 

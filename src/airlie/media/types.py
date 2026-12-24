@@ -126,6 +126,19 @@ class TranscriptionRequest:
     """Optional prompt to guide the transcription."""
 
     response_format: Literal["json", "text", "srt", "verbose_json", "vtt"] = "json"
+
+    base_url: str = ""
+    """The engine's OpenAI-compatible root, e.g. ``http://192.168.4.34:8000/v1``. It travels on the
+    request because ``airlie.media.providers`` registers one adapter per provider name at import time,
+    so an instance cannot carry a per-deployment endpoint."""
+
+    api_key: str = ""
+    """Bearer credential for ``base_url``; empty sends no Authorization header."""
+
+    filename: str = "voice.ogg"
+    """The name the audio rides up as in the multipart body. Format-sniffing servers read the
+    extension, so it must match the bytes in ``audio``."""
+
     request_id: str = field(default_factory=lambda: "")
 
 

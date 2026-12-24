@@ -326,6 +326,89 @@ class TestWebhookApp:
         assert any("telegram.audio.provider" in text for _, text in bot.sent)
         state.close()
 
+    def test_a_configured_voice_note_goes_to_the_configured_engine_and_comes_back_as_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The voice path end to end inside the adapter: Telegram's OGG bytes reach the transcription
+        endpoint `telegram.audio` names, and the transcript — never the audio — is what the person's turn
+        asks serve for. The adapter here is the real one, so a wire it cannot answer on fails this."""
+        import asyncio
+        import json
+
+        import httpx
+
+        from airlie.media.providers.openai_transcription import OpenAITranscriptionEngine
+        from airlie.serve.telegram import audio as audio_module
+        from airlie.serve.telegram.audio import VoiceNotes
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        stt: list[httpx.Request] = []
+
+        def engine(request: httpx.Request) -> httpx.Response:
+            stt.append(request)
+            return httpx.Response(200, json={"text": "did the trade go through"})
+
+        monkeypatch.setattr(
+            audio_module,
+            "get_engine",
+            lambda name: OpenAITranscriptionEngine(transport=httpx.MockTransport(engine)),
+        )
+        monkeypatch.setenv("AIRLIE_TELEGRAM_AUDIO_API_KEY", "stt-key")
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[tuple[str, str]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None):
+                self.sent.append((str(chat_id), text))
+
+            async def get_file(self, file_id):
+                return {"file_path": "voice/1.ogg"}
+
+            async def download_file(self, path):
+                return b"OggS\x00\x02opus-bytes"
+
+            async def send_chat_action(self, chat_id, action="typing"):
+                return None
+
+        class FakeAirlie:
+            def __init__(self) -> None:
+                self.turns: list[Any] = []
+
+            async def request(self, method, path, token, body=None):
+                return {}
+
+            async def stream(self, path, token, body):
+                self.turns.append(body)
+                return
+                yield {}
+
+        bot, airlie = FakeBot(), FakeAirlie()
+        voice = VoiceNotes(
+            TelegramAudioSpec(
+                provider="openai_transcription",
+                model="parakeet-tdt-0.6b-v3",
+                base_url="http://192.168.4.34:8000/v1",
+            )
+        )
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(bot=bot, airlie=airlie, store=state, voice=voice, provisioned={"111": "u-1"})
+
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", voice_file_id="v1")))
+
+        assert len(stt) == 1
+        assert stt[0].url.path == "/v1/audio/transcriptions"
+        assert b"OggS" in stt[0].content
+        assert b"parakeet-tdt-0.6b-v3" in stt[0].content
+        assert stt[0].headers["authorization"] == "Bearer stt-key"
+
+        assert airlie.turns, "the voice note never became a turn on serve"
+        assert any("did the trade go through" in json.dumps(turn) for turn in airlie.turns)
+        assert any("did the trade go through" in text for _, text in bot.sent)
+        state.close()
+
     def test_a_turn_sends_the_stream_text_back(self, tmp_path: Path) -> None:
         """The stream's deltas carry `delta`, not `text` (chat/stream.py `_delta`). Reading the wrong
         key made every reply empty: the bot showed typing and then said nothing."""
