@@ -1,0 +1,120 @@
+"""The two HTTP seams the adapter talks through: the Telegram Bot API, and loopback airlie serve.
+
+Both are plain `httpx.AsyncClient`s with an injected transport so tests drive them without a network.
+Nothing here holds business logic: it parses a boundary's reply into a domain result, or raises
+`AirlieHTTP` / `TelegramAPI` with what a person needs to see. The token never appears in an error.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+
+API_BASE = "https://api.telegram.org"
+
+
+class TelegramAPI(RuntimeError):
+    """The Bot API answered with ok: false, or the call could not be made."""
+
+
+class AirlieHTTP(RuntimeError):
+    """airlie serve answered with a non-2xx. `status` and `body` are what the caller branches on."""
+
+    def __init__(self, status: int, body: str) -> None:
+        super().__init__(f"airlie serve answered {status}: {body[:200]}")
+        self.status = status
+        self.body = body
+
+
+class TelegramBot:
+    """Outbound calls to api.telegram.org for one bot token."""
+
+    def __init__(self, token: str, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._token = token
+        self._client = httpx.AsyncClient(base_url=f"{API_BASE}/bot{token}", transport=transport, timeout=30.0)
+
+    async def call(self, method: str, **payload: Any) -> Any:
+        """One Bot API method. `ok: false` or a transport failure raises TelegramAPI naming the method
+        and its description, never the token (it lives in the URL, which no error text carries)."""
+        try:
+            response = await self._client.post(f"/{method}", json=payload)
+        except httpx.HTTPError as e:
+            raise TelegramAPI(f"telegram {method} failed: {type(e).__name__}") from e
+        try:
+            data = response.json()
+        except ValueError as e:
+            raise TelegramAPI(f"telegram {method} answered non-JSON ({response.status_code})") from e
+        if response.status_code != 200 or not data.get("ok"):
+            raise TelegramAPI(f"telegram {method} failed: {data.get('description', response.status_code)}")
+        return data.get("result")
+
+    async def send_message(
+        self, chat_id: int | str, text: str, reply_markup: dict[str, Any] | None = None
+    ) -> Any:
+        payload: dict[str, Any] = {"chat_id": chat_id, "text": text[:4096]}
+        if reply_markup is not None:
+            payload["reply_markup"] = json.dumps(reply_markup)
+        return await self.call("sendMessage", **payload)
+
+    async def send_chat_action(self, chat_id: int | str, action: str = "typing") -> None:
+        await self.call("sendChatAction", chat_id=chat_id, action=action)
+
+    async def answer_callback(self, callback_query_id: str, text: str | None = None) -> None:
+        payload: dict[str, Any] = {"callback_query_id": callback_query_id}
+        if text is not None:
+            payload["text"] = text[:200]
+        await self.call("answerCallbackQuery", **payload)
+
+    async def get_file(self, file_id: str) -> dict[str, Any]:
+        result = await self.call("getFile", file_id=file_id)
+        assert isinstance(result, dict)
+        return result
+
+    async def download_file(self, file_path: str) -> bytes:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.get(f"{API_BASE}/file/bot{self._token}/{file_path}")
+            if response.status_code != 200:
+                raise TelegramAPI(f"telegram file download failed ({response.status_code})")
+            return response.read()
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+
+class AirlieClient:
+    """Loopback calls to `task serve` as one linked person: the Bearer token is their per-user credential."""
+
+    def __init__(self, base_url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), transport=transport, timeout=600.0)
+
+    async def request(self, method: str, path: str, token: str, body: Any = None) -> Any:
+        headers = {"Authorization": f"Bearer {token}"}
+        try:
+            response = await self._client.request(method, path, json=body, headers=headers)
+        except httpx.HTTPError as e:
+            raise AirlieHTTP(0, f"{type(e).__name__}: could not reach airlie serve") from e
+        if response.status_code >= 400:
+            raise AirlieHTTP(response.status_code, response.text)
+        return response.json() if response.content else None
+
+    async def stream(self, path: str, token: str, body: Any) -> AsyncIterator[dict[str, Any]]:
+        """POST that answers as an SSE stream: each `data:` line is one JSON event. The stream ends at
+        `[DONE]`; a connection cut mid-stream ends it without one (the caller treats that as a cut)."""
+        headers = {"Authorization": f"Bearer {token}", "Accept": "text/event-stream"}
+        async with self._client.stream("POST", path, json=body, headers=headers) as response:
+            if response.status_code >= 400:
+                text = (await response.aread()).decode("utf-8", errors="replace")
+                raise AirlieHTTP(response.status_code, text)
+            async for line in response.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    return
+                yield json.loads(payload)
+
+    async def close(self) -> None:
+        await self._client.aclose()

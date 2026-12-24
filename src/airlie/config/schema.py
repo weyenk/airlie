@@ -558,6 +558,49 @@ class BoxesSpec(Strict):
         return self
 
 
+class TelegramUserSpec(Strict):
+    """One operator-provisioned Telegram account and the airlie person it may act as."""
+
+    telegram_user_id: str = Field(min_length=1, max_length=64)
+    airlie_user_id: str = Field(min_length=1, max_length=128)
+
+
+class TelegramAudioSpec(Strict):
+    """Voice notes a Telegram sender's microphone captures: transcribed by the adapter's own engine seam
+    before the turn runs, so the model receives text like any typed message."""
+
+    provider: str = Field(
+        default="",
+        description="media provider name from airlie.media.providers (an OpenAI-compatible transcription "
+        "engine); empty (default) refuses voice notes with a message instead of failing mid-turn",
+    )
+    model: str = Field(default="", description="the engine's transcription model name")
+    base_url: str = Field(default="", description="override the engine's endpoint for this provider")
+    api_key_env: str = Field(default="AIRLIE_TELEGRAM_AUDIO_API_KEY", description="env var holding the key")
+
+
+class TelegramSpec(Strict):
+    """Inbound Telegram webhook (`task telegram`), independent of the outbound Job Bus bridge."""
+
+    enabled: bool = False
+    # The environment wins over a SecretStr in airlie.local.yaml. Neither value is printed by config show.
+    bot_token: SecretStr | None = None
+    bot_token_env: str = "AIRLIE_TELEGRAM_BOT_TOKEN"
+    webhook_secret: SecretStr | None = None
+    webhook_secret_env: str = "AIRLIE_TELEGRAM_WEBHOOK_SECRET"
+    public_url: str | None = Field(
+        default=None, description="public HTTPS origin for the webhook, e.g. https://bot.example.com"
+    )
+    serve_url: str = Field(default="http://127.0.0.1:8090", description="local airlie serve base URL")
+    host: str = "127.0.0.1"
+    port: int = Field(default=8091, ge=1, le=65535)
+    state_file: Path | None = Field(
+        default=None, description="adapter SQLite path (default: observability.state_dir/telegram.sqlite)"
+    )
+    users: list[TelegramUserSpec] = Field(default_factory=list)
+    audio: TelegramAudioSpec = Field(default_factory=TelegramAudioSpec)
+
+
 class BridgeSpec(Strict):
     """Job Bus worker (`task bridge`): outbound HTTPS to the hub, loopback to `task serve`."""
 
@@ -1477,6 +1520,7 @@ class AirlieConfig(Strict):
     chat: ChatSpec = Field(default_factory=ChatSpec)
     lhr: LhrSpec = Field(default_factory=LhrSpec)
     bridge: BridgeSpec = Field(default_factory=BridgeSpec)
+    telegram: TelegramSpec = Field(default_factory=TelegramSpec)
     manager: ManagerSpec = Field(default_factory=ManagerSpec)
     boxes: BoxesSpec = Field(default_factory=BoxesSpec)
     source_path: Path | None = Field(default=None, exclude=True, description="set by load_config")
@@ -1485,6 +1529,15 @@ class AirlieConfig(Strict):
     def validate_references(self) -> list[str]:
         """Return human-readable problems; empty means consistent."""
         problems: list[str] = []
+        if self.telegram.enabled and not self.telegram.public_url:
+            problems.append("telegram.enabled needs telegram.public_url")
+        for field_name in ("telegram_user_id", "airlie_user_id"):
+            values = [getattr(user, field_name) for user in self.telegram.users]
+            problems += [
+                f"telegram.users has duplicate {field_name} {value!r}"
+                for value in dict.fromkeys(values)
+                if values.count(value) > 1
+            ]
         for name, w in self.workflows.items():
             problems.extend(f"{name}: {p}" for p in validate_workflow(w.model_dump()))
         if self.story.composer:  # fail at load, not when the first story reaches the composer

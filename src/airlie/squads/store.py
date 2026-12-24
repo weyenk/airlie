@@ -231,6 +231,24 @@ class SquadStore:
             for r in self.conn.execute("select name from squads where owner = ? order by created", (owner,))
         ]
 
+    def update(
+        self, owner: str, name: str, *, leader: str | None = None, description: str | None = None
+    ) -> Squad:
+        row = self._row(owner, name)
+        if row is None:
+            raise SquadNotFound(name)
+        self.conn.execute(
+            "update squads set leader = ?, description = ?, updated = ? where owner = ? and name = ?",
+            (
+                row[3] if leader is None else leader,
+                row[4] if description is None else description,
+                self._now(),
+                owner,
+                name,
+            ),
+        )
+        return self.get(owner, name)
+
     def delete(self, owner: str, name: str) -> None:
         self.conn.execute("delete from squads where owner = ? and name = ?", (owner, name))
 
@@ -245,6 +263,11 @@ class SquadStore:
         self.conn.execute(
             "insert or ignore into squad_members (squad_id, name) values (?, ?)", (squad_id, member)
         )
+
+    def remove_member(self, owner: str, name: str, member: str) -> None:
+        squad_id = self._squad_id(owner, name)
+        self.conn.execute("delete from squad_members where squad_id = ? and name = ?", (squad_id, member))
+        self._touch(owner, name)
 
     def _touch(self, owner: str, name: str) -> None:
         self.conn.execute(
@@ -266,6 +289,13 @@ class SquadStore:
         )
         self._touch(owner, name)
         return Task(task_id, subject, description, active_form, TaskStatus("pending"), None, (), seq)
+
+    def delete_task(self, owner: str, name: str, task_id: str) -> None:
+        squad_id = self._squad_id(owner, name)
+        cur = self.conn.execute("delete from tasks where id = ? and squad_id = ?", (task_id, squad_id))
+        if cur.rowcount == 0:
+            raise TaskNotFound(task_id)
+        self._touch(owner, name)
 
     def update_task(
         self,

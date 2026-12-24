@@ -46,7 +46,7 @@ class Principal:
     user_id: str
     name: str
     role: str
-    via: Literal["tailscale", "session", "api-key"]
+    via: Literal["tailscale", "session", "api-key", "telegram"]
 
 
 API_KEY_PRINCIPAL = Principal("api-key", "api-key", "admin", "api-key")
@@ -203,6 +203,13 @@ class Resolver:
             bearer = auth.removeprefix("Bearer ")
             if any(_bearer_matches_api_key(bearer, key) for key in self._accepted_api_keys):
                 return API_KEY_PRINCIPAL
+        # Channel adapters use a per-user bearer credential, not the shared admin API key. Check it
+        # independently of the API-key branch: a wrong admin key still must not hide a valid session or
+        # a valid Telegram credential (the SPA's stale-key case above).
+        if auth.startswith("Bearer "):
+            user = self.store.telegram_user_by_token(auth.removeprefix("Bearer "))
+            if user is not None:
+                return Principal(user.id, user.name, user.role, "telegram")
         login = request.headers.get(TAILSCALE_HEADER)
         unknown_login: str | None = None
         if login and self.cfg.tailscale and tailnet_peer(request, self.cfg):

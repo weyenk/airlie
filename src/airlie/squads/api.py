@@ -25,6 +25,12 @@ class CreateSquad(BaseModel):
     description: str = ""
 
 
+class ChangeSquad(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    leader: str | None = Field(default=None, min_length=1, max_length=64)
+    description: str | None = None
+
+
 class AddMember(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=64)
@@ -88,6 +94,14 @@ def squads_router(cfg: AirlieConfig, store: SquadStore, engine_for: Callable[[st
     async def get_squad(name: str, request: Request) -> Any:
         return squad(request, name)
 
+    @router.patch("/{name}")
+    async def change_squad(name: str, body: ChangeSquad, request: Request) -> Any:
+        owner = owner_of(request)
+        try:
+            return store.update(owner, name, leader=body.leader, description=body.description).to_dict()
+        except SquadNotFound as e:
+            raise HTTPException(404, "no such squad") from e
+
     @router.delete("/{name}", status_code=204)
     async def delete_squad(name: str, request: Request) -> None:
         store.delete(owner_of(request), name)
@@ -101,6 +115,14 @@ def squads_router(cfg: AirlieConfig, store: SquadStore, engine_for: Callable[[st
         except SquadNotFound as e:
             raise HTTPException(404, "no such squad") from e
         return store.get(owner, name).to_dict()
+
+    @router.delete("/{name}/members/{member}", status_code=204)
+    async def remove_member(name: str, member: str, request: Request) -> None:
+        try:
+            store.remove_member(owner_of(request), name, member)
+        except SquadNotFound as e:
+            raise HTTPException(404, "no such squad") from e
+        return None
 
     @router.post("/{name}/tasks", status_code=201)
     async def add_task(name: str, body: AddTask, request: Request) -> Any:
@@ -131,6 +153,14 @@ def squads_router(cfg: AirlieConfig, store: SquadStore, engine_for: Callable[[st
         except (SquadNotFound, TaskNotFound) as e:
             raise HTTPException(404, "no such squad or task") from e
         return task.to_dict()
+
+    @router.delete("/{name}/tasks/{task_id}", status_code=204)
+    async def delete_task(name: str, task_id: str, request: Request) -> None:
+        try:
+            store.delete_task(owner_of(request), name, task_id)
+        except (SquadNotFound, TaskNotFound) as e:
+            raise HTTPException(404, "no such squad or task") from e
+        return None
 
     @router.post("/{name}/run")
     async def run_squad(name: str, body: RunSquad, request: Request) -> Any:

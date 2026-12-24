@@ -40,7 +40,14 @@ from airlie.auth.password import (
     verify_password,
 )
 from airlie.auth.principal import SESSION_COOKIE, Principal, Resolver, speaks_for_clients
-from airlie.auth.store import VIA_OIDC, AuthStore, Credential, OIDCBinding, User
+from airlie.auth.store import (
+    VIA_OIDC,
+    AuthStore,
+    Credential,
+    OIDCBinding,
+    TelegramLinkConflict,
+    User,
+)
 from airlie.config.schema import AuthSpec
 
 log = logging.getLogger("airlie.auth")
@@ -63,6 +70,9 @@ PUBLIC_PATHS = frozenset(
         "oidc/callback",
         "signin/options",
         "operator",
+        # A pairing code is the credential for this one exchange. The response is a per-user bearer
+        # token for the adapter, never an admin key and never a browser session cookie.
+        "telegram/link",
     )
 )
 """The routes a person reaches before they are anyone; serve's middleware lets them through. The two OIDC
@@ -87,6 +97,16 @@ class InviteRequest(BaseModel):
     name: str = Field(min_length=1)
     role: Literal["admin", "member"] = "member"
     login: str | None = None
+
+
+class TelegramLinkCreate(BaseModel):
+    user_id: str = Field(min_length=1)
+
+
+class TelegramLinkConsume(BaseModel):
+    code: str = Field(min_length=1, max_length=256)
+    telegram_user_id: str = Field(min_length=1, max_length=64)
+    airlie_user_id: str = Field(min_length=1, max_length=128)
 
 
 class RegisterOptions(BaseModel):
@@ -564,6 +584,48 @@ def auth_router(
             "via": p.via,
             "update_panel": update_panel,
         }
+
+    @router.post("/telegram/links", status_code=201)
+    async def create_telegram_link(request: Request, req: TelegramLinkCreate) -> dict[str, Any]:
+        _admin(request)
+        user = store.user(req.user_id)
+        if user is None:
+            raise HTTPException(404, "no such user")
+        code = store.make_telegram_link(user.id)
+        return {"code": code, "expires_in_hours": 24, "user": _user_dict(user)}
+
+    @router.post("/telegram/link", status_code=201)
+    async def consume_telegram_link(req: TelegramLinkConsume) -> Any:
+        """Exchange the operator's one-time code for the adapter's per-user credential."""
+        try:
+            found = store.take_telegram_link(
+                req.code, req.telegram_user_id, expected_user_id=req.airlie_user_id
+            )
+        except TelegramLinkConflict as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
+        if found is None:
+            return JSONResponse(
+                {"error": "link expired, already used, or for another person"}, status_code=410
+            )
+        user, token = found
+        return {"user": _user_dict(user), "token": token}
+
+    @router.post("/telegram/unlink", status_code=204)
+    async def unlink_telegram(request: Request) -> Response:
+        p = _principal(request)
+        if p.via != "telegram":
+            raise HTTPException(403, "only the linked Telegram adapter can unlink itself")
+        if not store.unlink_telegram_user(p.user_id):
+            raise HTTPException(404, "no active Telegram link")
+        return Response(status_code=204)
+
+    @router.delete("/telegram/links/{telegram_user_id}", status_code=204)
+    async def revoke_telegram_link(request: Request, telegram_user_id: str) -> Response:
+        admin = _admin(request)
+        if not store.unlink_telegram(telegram_user_id):
+            raise HTTPException(404, "no active Telegram link")
+        refused("telegram link revoked", telegram_user_id=telegram_user_id, by=admin.user_id)
+        return Response(status_code=204)
 
     @router.post("/invites", status_code=201)
     async def invite(request: Request, req: InviteRequest) -> dict[str, Any]:

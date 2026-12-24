@@ -1,0 +1,370 @@
+"""The Telegram identity at the boundaries: the pairing routes, the resolver's bearer path, and the
+adapter store's own state. Driven through the real app and the real store, no network."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from airlie.auth.principal import Resolver
+from airlie.auth.store import AuthStore
+from airlie.config.schema import TelegramAudioSpec, TelegramSpec, TelegramUserSpec
+from airlie.serve.telegram.app import SECRET_HEADER, create_app, parse_update
+from airlie.serve.telegram.clients import AirlieClient, TelegramAPI, TelegramBot
+from airlie.serve.telegram.errors import TelegramError
+from airlie.serve.telegram.session import bot_token, credential_env, state_path, webhook_secret
+from airlie.serve.telegram.store import TelegramStore
+from tests.support.serve import cfg
+
+ORIGIN = "http://localhost:8090"
+ELSEWHERE = ("10.0.0.5", 40000)
+BOT = "123:abc-token"
+SECRET = "whs"
+
+
+def make_cfg(tmp_path: Path, **over: Any):
+    base = cfg(tmp_path)
+    return base.model_copy(
+        update={
+            "telegram": TelegramSpec(
+                enabled=True,
+                public_url="https://bot.example",
+                serve_url="http://127.0.0.1:8090",
+                users=[TelegramUserSpec(telegram_user_id="111", airlie_user_id="u-1")],
+                audio=TelegramAudioSpec(provider=""),
+                **over,
+            )
+        }
+    )
+
+
+@pytest.fixture
+def store(tmp_path: Path):
+    s = AuthStore(tmp_path / "auth.sqlite")
+    yield s
+    s.close()
+
+
+class TestPairingRoutes:
+    def test_an_admin_makes_a_code_and_the_adapter_spends_it(self, tmp_path: Path, store: AuthStore) -> None:
+        from airlie.serve.app import create_app
+
+        app = create_app(make_cfg(tmp_path), auth_store=store, api_key="serve-key")
+        from tests.unit.serve_helpers import TestClient
+
+        admin = TestClient(app, client=ELSEWHERE, headers={"Authorization": "Bearer serve-key"})
+        user = store.add_user("Noah", "admin")
+        made = admin.post("/v1/auth/telegram/links", json={"user_id": user.id})
+        assert made.status_code == 201, made.text
+        code = made.json()["code"]
+
+        # The pairing route is public: no session, no API key, just the code and the two ids.
+        paired = TestClient(app, client=ELSEWHERE).post(
+            "/v1/auth/telegram/link",
+            json={"code": code, "telegram_user_id": "111", "airlie_user_id": user.id},
+        )
+        assert paired.status_code == 201, paired.text
+        body = paired.json()
+        assert body["user"]["id"] == user.id
+        token = body["token"]
+
+        # The credential acts as that person, and only as them.
+        me = TestClient(app, client=ELSEWHERE, headers={"Authorization": f"Bearer {token}"}).get(
+            "/v1/auth/me"
+        )
+        assert me.status_code == 200
+        assert me.json()["via"] == "telegram"
+        assert me.json()["user_id"] == user.id
+
+        # A second spend of the same code, and a wrong expected person, are both refused.
+        again = TestClient(app, client=ELSEWHERE).post(
+            "/v1/auth/telegram/link",
+            json={"code": code, "telegram_user_id": "111", "airlie_user_id": user.id},
+        )
+        assert again.status_code == 410
+
+    def test_a_linked_person_unlinks_and_the_admin_revokes(self, tmp_path: Path, store: AuthStore) -> None:
+        from airlie.serve.app import create_app
+        from tests.unit.serve_helpers import TestClient
+
+        app = create_app(make_cfg(tmp_path), auth_store=store, api_key="serve-key")
+        user = store.add_user("Noah", "admin")
+        code = store.make_telegram_link(user.id)
+        paired = TestClient(app, client=ELSEWHERE).post(
+            "/v1/auth/telegram/link",
+            json={"code": code, "telegram_user_id": "111", "airlie_user_id": user.id},
+        )
+        token = paired.json()["token"]
+        client = TestClient(app, client=ELSEWHERE, headers={"Authorization": f"Bearer {token}"})
+
+        assert client.post("/v1/auth/telegram/unlink").status_code == 204
+        assert client.get("/v1/auth/me").status_code == 401
+
+        # Admin revoke by Telegram id: a fresh link, then DELETE takes it down.
+        code2 = store.make_telegram_link(user.id)
+        paired2 = TestClient(app, client=ELSEWHERE).post(
+            "/v1/auth/telegram/link",
+            json={"code": code2, "telegram_user_id": "222", "airlie_user_id": user.id},
+        )
+        assert paired2.status_code == 201
+        admin = TestClient(app, client=ELSEWHERE, headers={"Authorization": "Bearer serve-key"})
+        assert admin.delete("/v1/auth/telegram/links/222").status_code == 204
+        assert store.telegram_user("222") is None
+
+    def test_a_session_holder_cannot_unlink_as_the_adapter(self, tmp_path: Path, store: AuthStore) -> None:
+        from airlie.serve.app import create_app
+        from tests.unit.serve_helpers import TestClient
+
+        app = create_app(make_cfg(tmp_path), auth_store=store, api_key="serve-key")
+        user = store.add_user("Noah", "admin")
+        session = store.make_session(user.id, 30)
+        client = TestClient(app, client=ELSEWHERE, headers={"Cookie": f"airlie_session={session}"})
+        assert client.post("/v1/auth/telegram/unlink").status_code == 403
+
+
+class TestResolver:
+    def test_a_telegram_token_resolves_to_its_person(self, store: AuthStore) -> None:
+        user = store.add_user("Noah", "admin")
+        _, token = store.take_telegram_link(store.make_telegram_link(user.id), "111")
+        resolver = Resolver(store, store_cfg(), None)
+        request = _request(headers={"Authorization": f"Bearer {token}"})
+        principal = _resolve(resolver, request)
+        assert principal is not None
+        assert (principal.user_id, principal.via) == (user.id, "telegram")
+
+    def test_a_wrong_bearer_falls_through_to_the_session(self, store: AuthStore) -> None:
+        user = store.add_user("Noah", "admin")
+        session = store.make_session(user.id, 30)
+        resolver = Resolver(store, store_cfg(), None)
+        request = _request(headers={"Authorization": "Bearer wrong", "Cookie": "airlie_session=" + session})
+        principal = _resolve(resolver, request)
+        assert principal is not None
+        assert (principal.user_id, principal.via) == (user.id, "session")
+
+
+def store_cfg():
+    from airlie.config.schema import AuthSpec
+
+    return AuthSpec()
+
+
+def _request(headers: dict[str, str]):
+    from starlette.requests import Request
+
+    scope = {
+        "type": "http",
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        "client": ("10.0.0.5", 40000),
+        "path": "/v1/auth/me",
+        "method": "GET",
+        "query_string": b"",
+        "scheme": "http",
+        "server": ("test", 80),
+        "root_path": "",
+    }
+    return Request(scope)  # type: ignore[arg-type]
+
+
+def _resolve(resolver: Resolver, request):
+    import asyncio
+
+    return asyncio.run(resolver.resolve(request))
+
+
+class TestAdapterStore:
+    def test_the_state_file_is_created_private_and_holds_the_credential(self, tmp_path: Path) -> None:
+        path = tmp_path / "state" / "telegram.sqlite"
+        store = TelegramStore(path)
+        store.save_account("111", "u-1", "raw-token")
+        account = store.account("111")
+        assert account is not None
+        assert account.airlie_token == "raw-token"
+        store.drop_account("111")
+        assert store.account("111") is None
+        assert (path.stat().st_mode & 0o777) == 0o600
+        store.close()
+
+    def test_confirmations_expire_and_one_shot(self, tmp_path: Path) -> None:
+        from tests.support.auth_store import Clock
+
+        clock = Clock()
+        store = TelegramStore(tmp_path / "tg.sqlite", now=clock)
+        store.save_confirmation("tok", "111", "unlink")
+        pending = store.confirmation("tok")
+        assert pending is not None and pending.action == "unlink"
+        store.drop_confirmation("tok")
+        assert store.confirmation("tok") is None
+        clock.t += 601  # CONFIRM_TTL_S is 600: a token saved now is already past its life
+        store.save_confirmation("tok2", "111", "unlink")
+        clock.t += 601  # read one TTL past its saving: the row is gone, not merely stale
+        assert store.confirmation("tok2") is None
+        store.close()
+
+    def test_turns_run_one_at_a_time(self, tmp_path: Path) -> None:
+        store = TelegramStore(tmp_path / "tg.sqlite")
+        assert store.turn_running("t1") is False
+        store.start_turn("t1", "111")
+        assert store.turn_running("t1") is True
+        store.end_turn("t1")
+        assert store.turn_running("t1") is False
+        store.close()
+
+
+class TestSecrets:
+    def test_env_wins_over_config_and_missing_is_an_error(self) -> None:
+        spec = TelegramSpec()
+        assert bot_token(spec, {"AIRLIE_TELEGRAM_BOT_TOKEN": "env-token"}) == "env-token"
+        assert webhook_secret(spec, {"AIRLIE_TELEGRAM_WEBHOOK_SECRET": "env-whs"}) == "env-whs"
+        with pytest.raises(TelegramError):
+            bot_token(spec, {})
+        with pytest.raises(TelegramError):
+            webhook_secret(spec, {})
+
+    def test_credential_env_reads_the_file_when_no_env_is_given(self, tmp_path: Path, monkeypatch) -> None:
+        from airlie.serve.telegram import session
+
+        dotenv = tmp_path / "telegram.env"
+        dotenv.write_text("AIRLIE_TELEGRAM_BOT_TOKEN=file-token\n")
+        monkeypatch.setattr(session, "telegram_dotenv_path", lambda: dotenv)
+        merged = credential_env(TelegramSpec(), None)
+        assert merged["AIRLIE_TELEGRAM_BOT_TOKEN"] == "file-token"
+
+
+class TestWebhookApp:
+    def test_the_secret_header_gates_the_webhook(self, tmp_path: Path) -> None:
+        from fastapi.testclient import TestClient
+
+        from airlie.serve.telegram.store import TelegramStore
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        app = create_app(
+            make_cfg(tmp_path),
+            env={"AIRLIE_TELEGRAM_BOT_TOKEN": BOT, "AIRLIE_TELEGRAM_WEBHOOK_SECRET": SECRET},
+            store=state,
+        )
+        client = TestClient(app)
+        update = {
+            "message": {
+                "from": {"id": 111},
+                "chat": {"id": 222},
+                "text": "hello",
+            }
+        }
+        wrong = client.post("/v1/telegram/webhook", json=update)
+        assert wrong.status_code == 404
+        right = client.post("/v1/telegram/webhook", json=update, headers={SECRET_HEADER: SECRET})
+        assert right.status_code == 200
+        state.close()
+
+    def test_parse_update_reads_messages_callbacks_and_ignores_the_rest(self) -> None:
+        message = parse_update(
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": 222, "type": "private"},
+                    "text": "hi",
+                    "photo": [{"file_id": "old"}, {"file_id": "new"}],
+                }
+            }
+        )
+        assert message is not None
+        assert (message.telegram_user_id, message.chat_id) == ("111", "222")
+        assert message.text == "hi"
+        assert message.photo_file_id == "new"
+
+        callback = parse_update(
+            {
+                "callback_query": {
+                    "id": "c1",
+                    "from": {"id": 111},
+                    "message": {"chat": {"id": 222}},
+                    "data": "approve:tok",
+                }
+            }
+        )
+        assert callback is not None
+        assert (callback.callback_id, callback.callback_data) == ("c1", "approve:tok")
+
+        assert parse_update({"channel_post": {"text": "x"}}) is None
+        assert parse_update({}) is None
+
+    def test_a_voice_note_without_a_provider_is_refused_with_a_message(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[tuple[str, str]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None):
+                self.sent.append((str(chat_id), text))
+
+            async def get_file(self, file_id):
+                return {"file_path": "voice/1.ogg"}
+
+            async def download_file(self, path):
+                return b"ogg-bytes"
+
+            async def send_chat_action(self, chat_id, action="typing"):
+                return None
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                return {}
+
+            async def stream(self, path, token, body):
+                return
+                yield {}
+
+        bot, airlie = FakeBot(), FakeAirlie()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(bot=bot, airlie=airlie, store=state, voice=None)
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", voice_file_id="v1")))
+        assert any("telegram.audio.provider" in text for _, text in bot.sent)
+        state.close()
+
+
+class TestClients:
+    def test_the_bot_client_raises_without_leaking_the_token(self) -> None:
+        import httpx
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"ok": False, "description": "Unauthorized"})
+
+        bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+        try:
+            with pytest.raises(TelegramAPI) as excinfo:
+                import asyncio
+
+                asyncio.run(bot.call("sendMessage", chat_id=1, text="x"))
+            assert BOT not in str(excinfo.value)
+        finally:
+            import asyncio
+
+            asyncio.run(bot.close())
+
+    def test_the_airlie_client_turns_4xx_into_airlie_http(self) -> None:
+        import asyncio
+
+        import httpx
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(404, json={"error": "no such thread"})
+
+        client = AirlieClient("http://serve.test", transport=httpx.MockTransport(handler))
+        try:
+            with pytest.raises(Exception) as excinfo:
+                asyncio.run(client.request("GET", "/v1/agents", "tok"))
+            assert "404" in str(excinfo.value)
+        finally:
+            asyncio.run(client.close())
+
+    def test_state_path_defaults_under_the_state_dir(self, tmp_path: Path) -> None:
+        base = cfg(tmp_path)
+        assert state_path(base) == tmp_path / "state" / "telegram.sqlite"

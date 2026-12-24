@@ -495,6 +495,27 @@ def serve(
     )
 
 
+@app.command()
+def telegram(
+    config: ConfigOpt = None,
+) -> None:
+    """Run the inbound Telegram webhook (`POST /v1/telegram/webhook`) against loopback `task serve`."""
+    from airlie.serve.telegram import run_telegram
+    from airlie.serve.telegram.errors import TelegramError
+
+    cfg = _load(config)
+    console.print(
+        f"airlie telegram on {cfg.telegram.host}:{cfg.telegram.port} "
+        f"(serve: {cfg.telegram.serve_url}; users: {len(cfg.telegram.users)})",
+        markup=False,
+    )
+    try:
+        run_telegram(cfg)
+    except TelegramError as e:
+        err.print(f"[red]{escape(str(e))}[/red]", emoji=False)
+        raise typer.Exit(1) from None
+
+
 @update_app.command("status")
 def update_status(
     config: ConfigOpt = None,
