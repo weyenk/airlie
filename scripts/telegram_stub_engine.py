@@ -110,19 +110,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         for piece in _chunks(reply):
-            self._sse({"delta": {"content": piece}})
-        self._sse({"delta": {}, "finish_reason": "stop"}, done=True)
+            # The wire shape is choices[0].delta.content; wrapping it one more level reads as empty.
+            self._sse({"content": piece})
+        self._sse({}, finish_reason="stop")
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
 
-    def _sse(self, delta: dict[str, Any], *, done: bool = False) -> None:
+    def _sse(self, delta: dict[str, Any], *, finish_reason: str | None = None) -> None:
         chunk = {
             "id": "chatcmpl-stub",
             "object": "chat.completion.chunk",
             "created": int(time.time()),
             "model": MODELS[0],
-            "choices": [{"index": 0, "delta": delta, "finish_reason": delta.get("finish_reason")}],
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
         }
-        line = b"data: [DONE]\n\n" if done else f"data: {json.dumps(chunk)}\n\n".encode()
-        self.wfile.write(line)
+        self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
         self.wfile.flush()
         time.sleep(CHUNK_S)
 
