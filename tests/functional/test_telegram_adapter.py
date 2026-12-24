@@ -1134,3 +1134,166 @@ class TestRichFinalReplies:
         bot = self._run(tmp_path, refuse_rich=True)
         assert bot.rich == []
         assert bot.plain == [("222", "hello")]
+
+
+class TestDispatchedByKind:
+    """The handler routes the AI-agent update kinds to their modules: the seam every feature rides."""
+
+    class _Bot:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, str, dict[str, Any]]] = []
+            self.guests: list[tuple[str, dict[str, Any]]] = []
+            self.inlines: list[tuple[str, list[dict[str, Any]]]] = []
+
+        async def send_message(self, chat_id, text, reply_markup=None, **kw):
+            self.sent.append((str(chat_id), text, kw))
+            return {"message_id": 1}
+
+        async def send_chat_action(self, chat_id, action="typing"):
+            return None
+
+        async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False, **kw):
+            return None
+
+        async def answer_guest_query(self, guest_query_id, result):
+            self.guests.append((guest_query_id, result))
+            return {"inline_message_id": "m1"}
+
+        async def answer_inline_query(self, inline_query_id, results, **kw):
+            self.inlines.append((inline_query_id, results))
+            return True
+
+        async def set_chat_menu_button(self, chat_id=None, menu_button=None):
+            return True
+
+    class _Airlie:
+        async def request(self, method, path, token, body=None):
+            return {}
+
+        async def stream(self, path, token, body):
+            yield {"type": "text-delta", "delta": "hi"}
+
+    def _handler(self, tmp_path: Path, bot: TestDispatchedByKind._Bot, **cfg_over: Any):
+        from airlie.config.schema import TelegramSpec
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(
+            bot=bot,
+            airlie=TestDispatchedByKind._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(**cfg_over),
+        )
+        return handler, state
+
+    def _run(self, tmp_path: Path, bot: TestDispatchedByKind._Bot, update, **cfg_over: Any) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.app import parse_update
+
+        handler, state = self._handler(tmp_path, bot, **cfg_over)
+        parsed = parse_update(update)
+        assert parsed is not None
+        try:
+            asyncio.run(handler.handle(parsed))
+        finally:
+            state.close()
+
+    def test_a_guest_query_is_answered_with_a_generated_article(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "guest_message": {
+                    "guest_query_id": "gq1",
+                    "from": {"id": 111},
+                    "chat": {"id": 222},
+                    "text": "translate this",
+                }
+            },
+        )
+        assert len(bot.guests) == 1
+        assert bot.guests[0][0] == "gq1"
+        assert bot.guests[0][1]["type"] == "article"
+
+    def test_an_inline_query_is_answered_with_one_result(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {"inline_query": {"id": "iq1", "from": {"id": 111}, "query": "hello", "offset": ""}},
+        )
+        assert len(bot.inlines) == 1
+        assert bot.inlines[0][0] == "iq1"
+        assert len(bot.inlines[0][1]) == 1
+
+    def test_web_app_data_reaches_the_miniapp_seam_and_only_its_alist(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": 222},
+                    "web_app_data": {"data": "/me", "button_text": "go"},
+                }
+            },
+        )
+        assert bot.sent and "Acting as" in bot.sent[0][1]
+
+    def test_a_business_message_replies_on_the_connection_when_enabled(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.config.schema import TelegramBusinessSpec, TelegramSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        bot = TestDispatchedByKind._Bot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        state.save_business("c1", "111", {"can_reply": True, "can_read_messages": False}, True)
+        handler = Handler(
+            bot=bot,
+            airlie=TestDispatchedByKind._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(business=TelegramBusinessSpec(enabled=True)),
+        )
+        update = parse_update(
+            {
+                "business_message": {
+                    "message_id": 9,
+                    "from": {"id": 111},
+                    "chat": {"id": 222},
+                    "text": "order status?",
+                    "business_connection_id": "c1",
+                }
+            }
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+        finally:
+            state.close()
+        assert bot.sent and bot.sent[0][2].get("business_connection_id") == "c1"
+
+    def test_a_business_message_is_silent_when_the_feature_is_off(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "business_message": {
+                    "message_id": 9,
+                    "from": {"id": 999},
+                    "chat": {"id": 222},
+                    "text": "order status?",
+                    "business_connection_id": "c1",
+                }
+            },
+        )
+        assert bot.sent == []

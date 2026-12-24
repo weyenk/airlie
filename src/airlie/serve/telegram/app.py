@@ -23,6 +23,7 @@ import uvicorn
 from fastapi import FastAPI, Request, Response
 
 from airlie.config.schema import AirlieConfig
+from airlie.serve.telegram import miniapp
 from airlie.serve.telegram.audio import VoiceNotes
 from airlie.serve.telegram.clients import AirlieClient, TelegramBot
 from airlie.serve.telegram.errors import TelegramError
@@ -213,6 +214,16 @@ def create_app(
         state.close()
 
     app = FastAPI(lifespan=lifespan)
+    if cfg.telegram.miniapp.enabled:
+        # The Mini App backend lives on the webhook app only: it needs the HTTPS origin that hosting
+        # one requires, and polling mode has no server to hang routes on.
+        miniapp.mount(
+            app,
+            bot_token=token,
+            state=state,
+            serve_url=cfg.telegram.serve_url,
+            transport=airlie_transport,
+        )
 
     async def dispatch(body: dict[str, Any]) -> bool:
         """One raw update into the handler, as its own task. False means there was nothing to do."""

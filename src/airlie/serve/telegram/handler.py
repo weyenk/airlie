@@ -19,7 +19,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from airlie.config.schema import TelegramSpec
-from airlie.serve.telegram import rich, topics
+from airlie.serve.telegram import business, miniapp, rich, summon, topics
 from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
 from airlie.serve.telegram.store import ChatRow, TelegramStore, TopicChatRow
 
@@ -140,6 +140,22 @@ class Handler:
             await self._stop_generation(update, account)
         elif update.kind == "message" and await topics.handle_service(update, self.bot, self.store):
             pass  # a forum topic service message: its row now exists, named as Telegram said
+        elif update.kind == "business_connection":
+            await business.handle_connection(update, self.bot, self.store)
+        elif update.kind in ("business_message", "edited_business_message"):
+            await business.handle_message(
+                update, self.bot, self.airlie, self.store, account, self.cfg.business
+            )
+        elif update.kind == "deleted_business_messages":
+            await business.handle_deleted(update)
+        elif update.kind == "guest_message":
+            await summon.handle_guest(update, self.bot, self.airlie, self.store)
+        elif update.kind == "inline_query":
+            await summon.handle_inline(update, self.bot, self.airlie, self.store)
+        elif update.kind == "chosen_inline_result":
+            await summon.handle_chosen(update)
+        elif update.web_app_data:
+            await miniapp.handle_web_app_data(update, self.bot, self.store, account)
         elif update.callback_data:
             await self._callback(update, account)
         elif update.text.startswith("/"):
@@ -178,6 +194,15 @@ class Handler:
                     await self.bot.send_message(
                         update.chat_id, "Unknown /topic subcommand. /help lists them."
                     )
+            elif command == "/business":
+                if not await business.command(update, account, args, self.bot, self.store, self.cfg.business):
+                    await self.bot.send_message(update.chat_id, "Unknown /business subcommand.")
+            elif command == "/miniapp":
+                if self.cfg.miniapp.enabled and self.cfg.miniapp.url and args[:1] == ["menu"]:
+                    await self.bot.set_chat_menu_button(menu_button=miniapp.menu_button(self.cfg.miniapp.url))
+                    await self.bot.send_message(update.chat_id, "Menu button set to the mini app.")
+                else:
+                    await self.bot.send_message(update.chat_id, "Mini app is not configured.")
             elif command == "/chat":
                 await self._chat(update, account)
             else:
