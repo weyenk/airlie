@@ -64,17 +64,24 @@ class TelegramBot:
         return data.get("result")
 
     async def send_message(
-        self, chat_id: int | str, text: str, reply_markup: dict[str, Any] | None = None
+        self,
+        chat_id: int | str,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+        message_thread_id: int = 0,
     ) -> Any:
         """Send as Telegram Markdown. A reply the dialect cannot parse is retried as plain text:
         MarkdownV2 rejects a malformed message whole, and a person should never lose a reply to a
-        formatting slip."""
+        formatting slip. `message_thread_id` routes the reply into a forum topic; 0 (unset) means
+        the chat's default thread."""
         from airlie.serve.telegram.markdown import telegram_markdown
 
         payload: dict[str, Any] = {"chat_id": chat_id, "text": telegram_markdown(text)[:4096]}
         payload["parse_mode"] = "MarkdownV2"
         if reply_markup is not None:
             payload["reply_markup"] = json.dumps(reply_markup)
+        if message_thread_id:
+            payload["message_thread_id"] = message_thread_id
         try:
             return await self.call("sendMessage", **payload)
         except TelegramAPI as e:
@@ -85,6 +92,8 @@ class TelegramBot:
             plain: dict[str, Any] = {"chat_id": chat_id, "text": text[:4096]}
             if reply_markup is not None:
                 plain["reply_markup"] = json.dumps(reply_markup)
+            if message_thread_id:
+                plain["message_thread_id"] = message_thread_id
             return await self.call("sendMessage", **plain)
 
     async def send_message_draft(
@@ -107,8 +116,13 @@ class TelegramBot:
             payload["can_stop"] = True
         await self.call("sendMessageDraft", **payload)
 
-    async def send_chat_action(self, chat_id: int | str, action: str = "typing") -> None:
-        await self.call("sendChatAction", chat_id=chat_id, action=action)
+    async def send_chat_action(
+        self, chat_id: int | str, action: str = "typing", message_thread_id: int = 0
+    ) -> None:
+        payload: dict[str, Any] = {"chat_id": chat_id, "action": action}
+        if message_thread_id:
+            payload["message_thread_id"] = message_thread_id
+        await self.call("sendChatAction", **payload)
 
     async def answer_callback(self, callback_query_id: str, text: str | None = None) -> None:
         payload: dict[str, Any] = {"callback_query_id": callback_query_id}
