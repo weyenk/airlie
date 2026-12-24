@@ -6,6 +6,7 @@ adapter itself needs between webhook calls, and it is the only place the raw per
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 import uuid
@@ -42,6 +43,33 @@ create table if not exists turns (
     thread_id text primary key,
     telegram_user_id text not null,
     started real not null);
+create table if not exists topic_chats (
+    thread_id text primary key,
+    telegram_user_id text not null,
+    chat_id text not null,
+    message_thread_id text not null,
+    kind text not null,
+    selection text not null default '',
+    updated real not null,
+    unique (telegram_user_id, chat_id, message_thread_id));
+create table if not exists bot2bot_seen (
+    message_id integer primary key,
+    seen_at real not null);
+create table if not exists bot2bot_rate (
+    sender_key text primary key,
+    count integer not null,
+    window_start real not null);
+create table if not exists managed_bots (
+    telegram_user_id text primary key,
+    bot_username text not null default '',
+    token text not null default '',
+    created real not null);
+create table if not exists business_connections (
+    connection_id text primary key,
+    telegram_user_id text not null,
+    rights text not null,
+    is_enabled integer not null,
+    updated real not null);
 """
 
 CONFIRM_TTL_S = 600.0
@@ -70,6 +98,38 @@ class Pending:
     telegram_user_id: str
     action: str
     target: str
+
+
+@dataclass(frozen=True)
+class TopicChatRow:
+    """One forum topic's own chat: its thread, its sender, and what the topic acts on next."""
+
+    thread_id: str
+    telegram_user_id: str
+    chat_id: str
+    message_thread_id: str
+    kind: str
+    selection: str
+
+
+@dataclass(frozen=True)
+class ManagedBot:
+    """A bot a person placed under this bot's management. The token is a credential: it lives only in
+    this table (inside the 0600 state file) and is never logged."""
+
+    telegram_user_id: str
+    bot_username: str
+    token: str
+
+
+@dataclass(frozen=True)
+class BusinessConnection:
+    """A connection to a business account, with the rights the bot holds on it."""
+
+    connection_id: str
+    telegram_user_id: str
+    rights: dict[str, bool]
+    is_enabled: bool
 
 
 class TelegramStore:
@@ -198,3 +258,112 @@ class TelegramStore:
 
     def end_turn(self, thread_id: str) -> None:
         self.conn.execute("delete from turns where thread_id = ?", (thread_id,))
+
+    # ---- topic chats (a shared chat runs one thread per forum topic) ----
+    def topic_chat(self, telegram_user_id: str, chat_id: str, message_thread_id: str) -> TopicChatRow | None:
+        row = self.conn.execute(
+            "select thread_id, telegram_user_id, chat_id, message_thread_id, kind, selection "
+            "from topic_chats where telegram_user_id = ? and chat_id = ? and message_thread_id = ?",
+            (telegram_user_id, chat_id, message_thread_id),
+        ).fetchone()
+        return None if row is None else TopicChatRow(row[0], row[1], row[2], row[3], row[4], row[5])
+
+    def save_topic_chat(self, row: TopicChatRow) -> None:
+        self.conn.execute(
+            "insert into topic_chats (thread_id, telegram_user_id, chat_id, message_thread_id, kind, "
+            "selection, updated) values (?, ?, ?, ?, ?, ?, ?) "
+            "on conflict (thread_id) do update set telegram_user_id = excluded.telegram_user_id, "
+            "chat_id = excluded.chat_id, message_thread_id = excluded.message_thread_id, "
+            "kind = excluded.kind, selection = excluded.selection, updated = excluded.updated",
+            (
+                row.thread_id,
+                row.telegram_user_id,
+                row.chat_id,
+                row.message_thread_id,
+                row.kind,
+                row.selection,
+                self._now(),
+            ),
+        )
+
+    def set_topic_selection(self, row: TopicChatRow, selection: str) -> None:
+        """What the topic acts on next: '' for plain chat, 'agent:<name>' or 'squad:<name>'."""
+        self.save_topic_chat(
+            TopicChatRow(
+                row.thread_id, row.telegram_user_id, row.chat_id, row.message_thread_id, row.kind, selection
+            )
+        )
+
+    # ---- bot-to-bot (seen ids keep a replay out; the rate row caps replies per sender per window) ----
+    def seen(self, message_id: int) -> bool:
+        return (
+            self.conn.execute("select 1 from bot2bot_seen where message_id = ?", (message_id,)).fetchone()
+            is not None
+        )
+
+    def mark_seen(self, message_id: int) -> None:
+        self.conn.execute(
+            "insert or replace into bot2bot_seen (message_id, seen_at) values (?, ?)",
+            (message_id, self._now()),
+        )
+
+    def rate_allow(self, sender_key: str, now: float, window_s: float, max_replies: int) -> bool:
+        """True when this sender may reply now — and counts the reply. A window that has expired starts
+        fresh; at the cap the reply is refused without counting, so the next window opens clean."""
+        row = self.conn.execute(
+            "select count, window_start from bot2bot_rate where sender_key = ?", (sender_key,)
+        ).fetchone()
+        if row is None or row[1] + window_s <= now:
+            if max_replies <= 0:
+                return False
+            self.conn.execute(
+                "insert or replace into bot2bot_rate (sender_key, count, window_start) values (?, ?, ?)",
+                (sender_key, 1, now),
+            )
+            return True
+        if row[0] >= max_replies:
+            return False
+        self.conn.execute("update bot2bot_rate set count = count + 1 where sender_key = ?", (sender_key,))
+        return True
+
+    # ---- managed bots (the token lives only here, inside the 0600 state file) ----
+    def save_managed(self, telegram_user_id: str, bot_username: str, token: str) -> None:
+        self.conn.execute(
+            "insert into managed_bots (telegram_user_id, bot_username, token, created) "
+            "values (?, ?, ?, ?) "
+            "on conflict (telegram_user_id) do update set bot_username = excluded.bot_username, "
+            "token = excluded.token, created = excluded.created",
+            (telegram_user_id, bot_username, token, self._now()),
+        )
+
+    def get_managed(self, telegram_user_id: str) -> ManagedBot | None:
+        row = self.conn.execute(
+            "select telegram_user_id, bot_username, token from managed_bots where telegram_user_id = ?",
+            (telegram_user_id,),
+        ).fetchone()
+        return None if row is None else ManagedBot(row[0], row[1], row[2])
+
+    def drop_managed(self, telegram_user_id: str) -> None:
+        self.conn.execute("delete from managed_bots where telegram_user_id = ?", (telegram_user_id,))
+
+    # ---- business connections (rights travel as a JSON string) ----
+    def save_business(
+        self, connection_id: str, telegram_user_id: str, rights: dict[str, bool], is_enabled: bool
+    ) -> None:
+        self.conn.execute(
+            "insert into business_connections (connection_id, telegram_user_id, rights, is_enabled, "
+            "updated) values (?, ?, ?, ?, ?) "
+            "on conflict (connection_id) do update set telegram_user_id = excluded.telegram_user_id, "
+            "rights = excluded.rights, is_enabled = excluded.is_enabled, updated = excluded.updated",
+            (connection_id, telegram_user_id, json.dumps(rights), int(is_enabled), self._now()),
+        )
+
+    def get_business(self, connection_id: str) -> BusinessConnection | None:
+        row = self.conn.execute(
+            "select connection_id, telegram_user_id, rights, is_enabled from business_connections "
+            "where connection_id = ?",
+            (connection_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return BusinessConnection(row[0], row[1], json.loads(row[2]), bool(row[3]))

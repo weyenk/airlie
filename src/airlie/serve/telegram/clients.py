@@ -64,17 +64,28 @@ class TelegramBot:
         return data.get("result")
 
     async def send_message(
-        self, chat_id: int | str, text: str, reply_markup: dict[str, Any] | None = None
+        self,
+        chat_id: int | str,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+        *,
+        message_thread_id: int | None = None,
+        business_connection_id: str | None = None,
     ) -> Any:
         """Send as Telegram Markdown. A reply the dialect cannot parse is retried as plain text:
         MarkdownV2 rejects a malformed message whole, and a person should never lose a reply to a
-        formatting slip."""
+        formatting slip. `message_thread_id` lands the reply in a forum topic; `business_connection_id`
+        sends it on behalf of a business account. Both ride the plain retry too."""
         from airlie.serve.telegram.markdown import telegram_markdown
 
         payload: dict[str, Any] = {"chat_id": chat_id, "text": telegram_markdown(text)[:4096]}
         payload["parse_mode"] = "MarkdownV2"
         if reply_markup is not None:
             payload["reply_markup"] = json.dumps(reply_markup)
+        if message_thread_id is not None:
+            payload["message_thread_id"] = message_thread_id
+        if business_connection_id:
+            payload["business_connection_id"] = business_connection_id
         try:
             return await self.call("sendMessage", **payload)
         except TelegramAPI as e:
@@ -85,6 +96,10 @@ class TelegramBot:
             plain: dict[str, Any] = {"chat_id": chat_id, "text": text[:4096]}
             if reply_markup is not None:
                 plain["reply_markup"] = json.dumps(reply_markup)
+            if message_thread_id is not None:
+                plain["message_thread_id"] = message_thread_id
+            if business_connection_id:
+                plain["business_connection_id"] = business_connection_id
             return await self.call("sendMessage", **plain)
 
     async def send_message_draft(
@@ -116,16 +131,195 @@ class TelegramBot:
             payload["text"] = text[:200]
         await self.call("answerCallbackQuery", **payload)
 
+    # ---- topics: one thread per forum topic ----
+
+    async def create_forum_topic(
+        self,
+        chat_id: int | str,
+        name: str,
+        *,
+        icon_color: int | None = None,
+        icon_custom_emoji_id: str | None = None,
+    ) -> Any:
+        """Open a topic in a forum (or a private chat with topic mode); returns the ForumTopic."""
+        payload: dict[str, Any] = {"chat_id": chat_id, "name": name}
+        if icon_color is not None:
+            payload["icon_color"] = icon_color
+        if icon_custom_emoji_id:
+            payload["icon_custom_emoji_id"] = icon_custom_emoji_id
+        return await self.call("createForumTopic", **payload)
+
+    async def edit_forum_topic(
+        self,
+        chat_id: int | str,
+        message_thread_id: int,
+        *,
+        name: str | None = None,
+        icon_custom_emoji_id: str | None = None,
+    ) -> Any:
+        """Rename or re-icon an existing topic; True on success."""
+        payload: dict[str, Any] = {"chat_id": chat_id, "message_thread_id": message_thread_id}
+        if name:
+            payload["name"] = name
+        if icon_custom_emoji_id:
+            payload["icon_custom_emoji_id"] = icon_custom_emoji_id
+        return await self.call("editForumTopic", **payload)
+
+    # ---- guests: answer a message a guest bot sent on the user's behalf ----
+
+    async def answer_guest_query(self, guest_query_id: str, result: dict[str, Any]) -> Any:
+        """Reply to a guest message; returns a SentGuestMessage."""
+        return await self.call("answerGuestQuery", guest_query_id=guest_query_id, result=result)
+
+    # ---- inline mode ----
+
+    async def answer_inline_query(
+        self,
+        inline_query_id: str,
+        results: list[dict[str, Any]],
+        *,
+        cache_time: int | None = None,
+        next_offset: str | None = None,
+        is_personal: bool | None = None,
+    ) -> Any:
+        """Answer an inline query with up to 50 results; True on success."""
+        payload: dict[str, Any] = {"inline_query_id": inline_query_id, "results": results}
+        if cache_time is not None:
+            payload["cache_time"] = cache_time
+        if next_offset:
+            payload["next_offset"] = next_offset
+        if is_personal is not None:
+            payload["is_personal"] = is_personal
+        return await self.call("answerInlineQuery", **payload)
+
+    async def save_prepared_inline_message(
+        self,
+        user_id: int,
+        result: dict[str, Any],
+        *,
+        allow_user_chats: bool | None = None,
+        allow_bot_chats: bool | None = None,
+        allow_group_chats: bool | None = None,
+        allow_channel_chats: bool | None = None,
+    ) -> Any:
+        """Store a message a Mini App user can send; returns a PreparedInlineMessage."""
+        payload: dict[str, Any] = {"user_id": user_id, "result": result}
+        if allow_user_chats is not None:
+            payload["allow_user_chats"] = allow_user_chats
+        if allow_bot_chats is not None:
+            payload["allow_bot_chats"] = allow_bot_chats
+        if allow_group_chats is not None:
+            payload["allow_group_chats"] = allow_group_chats
+        if allow_channel_chats is not None:
+            payload["allow_channel_chats"] = allow_channel_chats
+        return await self.call("savePreparedInlineMessage", **payload)
+
+    async def save_prepared_keyboard_button(self, user_id: int, button: dict[str, Any]) -> Any:
+        """Store a request button a Mini App can use; returns a PreparedKeyboardButton."""
+        return await self.call("savePreparedKeyboardButton", user_id=user_id, button=button)
+
+    async def answer_web_app_query(self, web_app_query_id: str, result: dict[str, Any]) -> Any:
+        """Set the result of a Mini App query and send it on behalf of the user."""
+        return await self.call("answerWebAppQuery", web_app_query_id=web_app_query_id, result=result)
+
+    # ---- rich messages ----
+
+    async def send_rich_message(
+        self,
+        chat_id: int | str,
+        rich_message: dict[str, Any],
+        *,
+        message_thread_id: int | None = None,
+        business_connection_id: str | None = None,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> Any:
+        """Send a rich message (Telegram's block-based rich text); returns the sent Message."""
+        payload: dict[str, Any] = {"chat_id": chat_id, "rich_message": rich_message}
+        if message_thread_id is not None:
+            payload["message_thread_id"] = message_thread_id
+        if business_connection_id:
+            payload["business_connection_id"] = business_connection_id
+        if reply_markup is not None:
+            payload["reply_markup"] = json.dumps(reply_markup)
+        return await self.call("sendRichMessage", **payload)
+
+    # ---- managed bots: tokens are credentials — stored by the caller, never logged ----
+
+    async def get_managed_bot_token(self, user_id: int) -> Any:
+        """The token of a managed bot, as a String."""
+        return await self.call("getManagedBotToken", user_id=user_id)
+
+    async def replace_managed_bot_token(self, user_id: int) -> Any:
+        """Revoke a managed bot's token and return the new one, as a String."""
+        return await self.call("replaceManagedBotToken", user_id=user_id)
+
+    async def get_managed_bot_access_settings(self, user_id: int) -> Any:
+        """Who may use the managed bot; returns a BotAccessSettings."""
+        return await self.call("getManagedBotAccessSettings", user_id=user_id)
+
+    async def set_managed_bot_access_settings(
+        self, user_id: int, *, is_access_restricted: bool, added_user_ids: list[int] | None = None
+    ) -> Any:
+        """Restrict (or open) who may use the managed bot; True on success."""
+        payload: dict[str, Any] = {"user_id": user_id, "is_access_restricted": is_access_restricted}
+        if added_user_ids is not None:
+            payload["added_user_ids"] = added_user_ids
+        return await self.call("setManagedBotAccessSettings", **payload)
+
+    # ---- business chats: act on behalf of a connected business account ----
+
+    async def read_business_message(self, business_connection_id: str, chat_id: int, message_id: int) -> Any:
+        """Mark an incoming business message read for the account; True on success."""
+        return await self.call(
+            "readBusinessMessage",
+            business_connection_id=business_connection_id,
+            chat_id=chat_id,
+            message_id=message_id,
+        )
+
+    async def delete_business_messages(self, business_connection_id: str, message_ids: list[int]) -> Any:
+        """Delete 1-100 messages on behalf of the account; True on success."""
+        return await self.call(
+            "deleteBusinessMessages", business_connection_id=business_connection_id, message_ids=message_ids
+        )
+
+    # ---- the bot's own menu button ----
+
+    async def set_chat_menu_button(
+        self, *, chat_id: int | None = None, menu_button: dict[str, Any] | None = None
+    ) -> Any:
+        """Set the menu button for one private chat, or the default when chat_id is unset."""
+        payload: dict[str, Any] = {}
+        if chat_id is not None:
+            payload["chat_id"] = chat_id
+        if menu_button is not None:
+            payload["menu_button"] = menu_button
+        return await self.call("setChatMenuButton", **payload)
+
     async def get_updates(self, *, offset: int | None = None, timeout: int = 30) -> list[Any]:
         """One long-poll. `offset` acknowledges everything up to it, so a restart resumes rather than
         replays. The client's own timeout must outlast `timeout` or every idle poll would look failed.
 
         `allowed_updates` is an allowlist, so a type left out is never delivered: the Stop button on a
-        streamed draft arrives as `stopped_message_generation` and would be silently dropped otherwise.
+        streamed draft arrives as `stopped_message_generation` and would be silently dropped otherwise,
+        and so would every AI-agent kind — guests, inline queries, managed bots, business chats.
         """
         payload: dict[str, Any] = {
             "timeout": timeout,
-            "allowed_updates": ["message", "callback_query", "stopped_message_generation"],
+            "allowed_updates": [
+                "message",
+                "edited_message",
+                "callback_query",
+                "stopped_message_generation",
+                "guest_message",
+                "inline_query",
+                "chosen_inline_result",
+                "managed_bot",
+                "business_connection",
+                "business_message",
+                "edited_business_message",
+                "deleted_business_messages",
+            ],
         }
         if offset is not None:
             payload["offset"] = offset

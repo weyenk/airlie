@@ -37,9 +37,56 @@ POLL_TIMEOUT_S = 30
 """Long-poll seconds per `getUpdates` call: Telegram holds the connection this long before answering empty."""
 
 
+def _message_fields(message: dict[str, Any]) -> dict[str, Any]:
+    """The Update fields every Message-shaped update carries: who sent it, what it says, and where it
+    landed — topic, reply, web app data, business connection. The boundary parses; the handler trusts."""
+    user = message.get("from") or {}
+    chat = message.get("chat") or {}
+    text = str(message.get("text") or message.get("caption") or "")
+    photos = message.get("photo") or []
+    voice = message.get("voice")
+    audio = message.get("audio") or {}
+    document = message.get("document")
+    topic = message.get("forum_topic_created") or message.get("forum_topic_edited") or {}
+    web_app = message.get("web_app_data") or {}
+    return {
+        "telegram_user_id": str(user.get("id", "")),
+        "chat_id": str(chat.get("id", "")),
+        "text": text,
+        "photo_file_id": str(photos[-1].get("file_id", "")) if photos else "",
+        "voice_file_id": str((voice or audio).get("file_id", "")),
+        # A recorded voice note is always OGG/Opus and has no name; an audio file is whatever was sent.
+        "voice_name": "voice.ogg" if voice else str(audio.get("file_name", "")),
+        "document_file_id": str((document or {}).get("file_id", "")),
+        "document_name": str((document or {}).get("file_name", "")),
+        "message_thread_id": int(message.get("message_thread_id") or 0),
+        "is_topic_message": bool(message.get("is_topic_message", False)),
+        "topic_name": str(topic.get("name", "")),
+        "web_app_data": str(web_app.get("data", "")),
+        "web_app_button_text": str(web_app.get("button_text", "")),
+        "sender_is_bot": bool(user.get("is_bot", False)),
+        "reply_to_message_id": int((message.get("reply_to_message") or {}).get("message_id", 0) or 0),
+        "business_connection_id": str(message.get("business_connection_id", "")),
+    }
+
+
+def _message_update(message: dict[str, Any], kind: str = "message", **extra: Any) -> Update:
+    """One Message-shaped update into an Update: the who/what/where fields from `_message_fields`, the
+    kind, and whatever the branch adds (a guest query id). The two required ids go in explicitly, so a
+    malformed message fails here rather than becoming an Update with empty ids."""
+    fields = _message_fields(message)
+    fields.update(extra)
+    return Update(
+        kind=kind,
+        telegram_user_id=fields.pop("telegram_user_id"),
+        chat_id=fields.pop("chat_id"),
+        **fields,
+    )
+
+
 def parse_update(body: dict[str, Any]) -> Update | None:
     """One Telegram update into the fields the handler branches on, or None when there is nothing
-    to do (a channel post, an edited message, a reaction). The boundary parses; the handler trusts."""
+    to do (a channel post, a reaction). The boundary parses; the handler trusts."""
     stopped = body.get("stopped_message_generation")
     if stopped is not None:
         # The Stop button under a streamed preview. It carries a chat and a draft id and no message, and
@@ -49,6 +96,62 @@ def parse_update(body: dict[str, Any]) -> Update | None:
             telegram_user_id=chat_id,
             chat_id=chat_id,
             stopped_draft_id=int(stopped.get("draft_id", 0) or 0),
+        )
+    guest = body.get("guest_message")
+    if guest is not None:
+        # A guest message is a Message of its own: the guest_query_id on it is what answerGuestQuery
+        # answers, and the from/chat are the guest's.
+        return _message_update(guest, "guest_message", guest_query_id=str(guest.get("guest_query_id", "")))
+    inline = body.get("inline_query")
+    if inline is not None:
+        # An inline query has no chat: the user asking is the actor, the chat id stays empty.
+        return Update(
+            kind="inline_query",
+            telegram_user_id=str((inline.get("from") or {}).get("id", "")),
+            chat_id="",
+            inline_query_id=str(inline.get("id", "")),
+            inline_query_text=str(inline.get("query", "")),
+            inline_query_offset=str(inline.get("offset", "")),
+        )
+    chosen = body.get("chosen_inline_result")
+    if chosen is not None:
+        return Update(
+            kind="chosen_inline_result",
+            telegram_user_id=str((chosen.get("from") or {}).get("id", "")),
+            chat_id="",
+        )
+    managed = body.get("managed_bot")
+    if managed is not None:
+        # The person who created the managed bot is the account it acts for; no chat until it speaks.
+        return Update(
+            kind="managed_bot",
+            telegram_user_id=str((managed.get("user") or {}).get("id", "")),
+            chat_id="",
+        )
+    connection = body.get("business_connection")
+    if connection is not None:
+        rights = connection.get("rights") or {}
+        return Update(
+            kind="business_connection",
+            telegram_user_id=str((connection.get("user") or {}).get("id", "")),
+            chat_id="",
+            business_connection_id=str(connection.get("id", "")),
+            business_rights={str(name): bool(granted) for name, granted in rights.items()},
+        )
+    business = body.get("business_message")
+    if business is not None:
+        return _message_update(business, "business_message")
+    edited_business = body.get("edited_business_message")
+    if edited_business is not None:
+        return _message_update(edited_business, "edited_business_message")
+    deleted = body.get("deleted_business_messages")
+    if deleted is not None:
+        # Deletions name the chat and the connection, not a person: the user id stays empty.
+        return Update(
+            kind="deleted_business_messages",
+            telegram_user_id="",
+            chat_id=str((deleted.get("chat") or {}).get("id", "")),
+            business_connection_id=str(deleted.get("business_connection_id", "")),
         )
     message = body.get("message") or body.get("edited_message")
     callback = body.get("callback_query")
@@ -63,24 +166,7 @@ def parse_update(body: dict[str, Any]) -> Update | None:
         )
     if message is None:
         return None
-    user = message.get("from") or {}
-    chat = message.get("chat") or {}
-    text = str(message.get("text") or message.get("caption") or "")
-    photos = message.get("photo") or []
-    voice = message.get("voice")
-    audio = message.get("audio") or {}
-    document = message.get("document")
-    return Update(
-        telegram_user_id=str(user.get("id", "")),
-        chat_id=str(chat.get("id", "")),
-        text=text,
-        photo_file_id=str(photos[-1].get("file_id", "")) if photos else "",
-        voice_file_id=str((voice or audio).get("file_id", "")),
-        # A recorded voice note is always OGG/Opus and has no name; an audio file is whatever was sent.
-        voice_name="voice.ogg" if voice else str(audio.get("file_name", "")),
-        document_file_id=str((document or {}).get("file_id", "")),
-        document_name=str((document or {}).get("file_name", "")),
-    )
+    return _message_update(message)
 
 
 def create_app(

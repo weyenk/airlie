@@ -601,6 +601,54 @@ class TelegramAudioSpec(Strict):
     )
 
 
+class TelegramTopicsSpec(Strict):
+    """Forum topics: a shared chat can run one airlie thread per topic of a forum."""
+
+    enabled: bool = True
+
+
+class TelegramRichSpec(Strict):
+    """Rich messages: replies may use Telegram's rich message blocks, not plain text only."""
+
+    enabled: bool = True
+
+
+class TelegramBot2BotSpec(Strict):
+    """Bot-to-bot updates: what the adapter does with messages sent by other bots."""
+
+    enabled: bool = True
+    allowed_bots: list[str] = Field(
+        default_factory=list,
+        description="bot usernames without '@'; empty (the default) means no bot sender is ever acted on",
+    )
+    max_replies_per_hour: int = 60
+    max_depth: int = 4
+
+
+class TelegramManagedSpec(Strict):
+    """Managed bots: bots a person places under this bot's management."""
+
+    enabled: bool = False
+
+
+class TelegramBusinessSpec(Strict):
+    """Business chats: the bot connected to a business account, answering on its behalf."""
+
+    enabled: bool = False
+    mutation_actions: list[str] = Field(
+        default_factory=list,
+        description="business mutation actions the bot may take on the account's behalf; empty (the "
+        "default) allows none",
+    )
+
+
+class TelegramMiniAppSpec(Strict):
+    """Mini apps: web apps attached to the bot, answered through the prepared-message methods."""
+
+    enabled: bool = False
+    url: str = ""
+
+
 class TelegramSpec(Strict):
     """Inbound Telegram adapter (`task telegram`), independent of the outbound Job Bus bridge."""
 
@@ -632,6 +680,12 @@ class TelegramSpec(Strict):
     )
     users: list[TelegramUserSpec] = Field(default_factory=list)
     audio: TelegramAudioSpec = Field(default_factory=TelegramAudioSpec)
+    topics: TelegramTopicsSpec = Field(default_factory=TelegramTopicsSpec)
+    rich: TelegramRichSpec = Field(default_factory=TelegramRichSpec)
+    bot2bot: TelegramBot2BotSpec = Field(default_factory=TelegramBot2BotSpec)
+    managed: TelegramManagedSpec = Field(default_factory=TelegramManagedSpec)
+    business: TelegramBusinessSpec = Field(default_factory=TelegramBusinessSpec)
+    miniapp: TelegramMiniAppSpec = Field(default_factory=TelegramMiniAppSpec)
 
 
 class BridgeSpec(Strict):

@@ -14,7 +14,7 @@ import shlex
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -68,6 +68,28 @@ class Update:
     document_name: str = ""
     stopped_draft_id: int = 0
     """Non-zero when the person pressed Stop on a streamed reply carrying that draft id."""
+    kind: str = "message"
+    """What the update is: 'message' for a plain message, else the Telegram update type — 'guest_message',
+    'inline_query', 'chosen_inline_result', 'managed_bot', 'business_connection', 'business_message',
+    'edited_business_message', 'deleted_business_messages'."""
+    message_thread_id: int = 0
+    """The forum topic the message landed in; 0 when the chat has no topics."""
+    is_topic_message: bool = False
+    topic_name: str = ""
+    """The name from a forum_topic_created / forum_topic_edited service message; '' otherwise."""
+    guest_query_id: str = ""
+    """What answerGuestQuery answers: the guest query a guest_message arrived with."""
+    inline_query_id: str = ""
+    inline_query_text: str = ""
+    inline_query_offset: str = ""
+    business_connection_id: str = ""
+    """The business account a business message belongs to, or the connection an update names."""
+    business_rights: dict[str, bool] = field(default_factory=dict)
+    """BusinessBotRights as given on a business_connection update."""
+    web_app_data: str = ""
+    web_app_button_text: str = ""
+    sender_is_bot: bool = False
+    reply_to_message_id: int = 0
 
 
 @dataclass
