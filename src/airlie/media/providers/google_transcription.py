@@ -54,17 +54,12 @@ class GoogleTranscriptionEngine:
     async def transcribe(self, req: TranscriptionRequest) -> TranscriptionResult:
         """Transcribe audio using Google's Speech-to-Text API.
 
-        This is a placeholder implementation. Full implementation would:
+        Not implemented, and it says so: a made-up transcript would be read as the speaker's words.
+        Full implementation would:
         1. POST to /v1/speech:recognize with audio data
         2. Parse the response (synchronous)
         """
-        # Placeholder: return mock transcription
-        return TranscriptionResult(
-            text="mock_google_transcription",
-            language=req.language or "en",
-            duration_seconds=None,
-            segments=[],
-        )
+        raise NotImplementedError("Google transcription is not implemented yet")
 
     async def embed(self, req: EmbeddingRequest) -> EmbeddingResult:
         """Google does not support embeddings in this adapter."""
