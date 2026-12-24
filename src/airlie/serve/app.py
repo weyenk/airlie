@@ -1259,7 +1259,6 @@ def create_app(
             lambda topic, key: feed.publish(topic, key),
             configured=cfg.chat.sources,
             clock=now,
-            store=store,
         )
     )
 

@@ -41,7 +41,6 @@ class SourceView:
 
 @dataclass(frozen=True)
 class PersonRepos:
-    user_id: str
     sources: tuple[SourceView, ...]
     extras: tuple[str, ...]
     """The person's pins that are extra candidates, in pin order."""
@@ -70,50 +69,14 @@ class RepoAccess:
     # --- the rule --------------------------------------------------------------------------------------
 
     async def view(self, user_id: str, *, refresh: bool = False) -> PersonRepos:
-        """The person's own lists: every source's visible repositories, then their visible extras."""
         return await self._view_of(user_id, refresh, refresh)
 
     async def _view_of(self, user_id: str, refresh_lists: bool, refresh_candidates: bool) -> PersonRepos:
-        found = await self._raw(user_id, refresh_lists, refresh_candidates)
-        hidden = {h.lower() for h in self._store.hidden_repos(user_id)}
-        sources = tuple(
-            dataclasses.replace(
-                view, repositories=tuple(r for r in view.repositories if r.repo.lower() not in hidden)
-            )
-            for view in found.sources
-        )
-        return dataclasses.replace(
-            found,
-            sources=sources,
-            extras=tuple(e for e in found.extras if e.lower() not in hidden),
-            extra_candidates=tuple(c for c in found.extra_candidates if c.lower() not in hidden),
-        )
-
-    async def listed(self, user_id: str, *, refresh: bool = False) -> PersonRepos:
-        """The listing as it is: every repository each source reaches, hidden ones marked. The route answers
-        this so the manage dialog can show a hidden repository while the panel leaves it out."""
-        found = await self._raw(user_id, refresh, refresh)
-        hidden = {h.lower() for h in self._store.hidden_repos(user_id)}
-        sources = tuple(
-            dataclasses.replace(
-                view,
-                repositories=tuple(
-                    dataclasses.replace(r, hidden=r.repo.lower() in hidden) for r in view.repositories
-                ),
-            )
-            for view in found.sources
-        )
-        return dataclasses.replace(found, sources=sources)
-
-    async def _raw(self, user_id: str, refresh_lists: bool, refresh_candidates: bool) -> PersonRepos:
-        """One fetch per source, cached: the raw listing the rule and the route both derive from."""
-        views = []
-        for s in self._sources.values():
-            views.append(await self._source_view(user_id, s, refresh_lists))
+        views = tuple([await self._source_view(user_id, s, refresh_lists) for s in self._sources.values()])
         candidates = await self._extra_candidates(refresh_candidates)
         wanted = {c.lower() for c in candidates}
         extras = tuple(p for p in self._store.pins(user_id) if p.lower() in wanted)
-        return PersonRepos(user_id, tuple(views), extras, candidates)
+        return PersonRepos(views, extras, candidates)
 
     async def access(self, user_id: str, repo: str, *, fresh: bool = False) -> Access | None:
         found = await self._view_of(user_id, fresh, False)
