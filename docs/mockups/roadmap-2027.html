@@ -197,6 +197,13 @@
       <h3>3.6 Voice Mode</h3>
       <p>Optional STT/TTS adapter. <strong>Depends on 3.4.</strong> Media scaffold is not a working voice product yet.</p>
     </div>
+
+    <div class="feature compact">
+      <h3>3.7 Browser Annotation on a Live Preview (Design Mode)</h3>
+      <p>Grok Build's design mode: a browser pane in Studio showing the app the repository chat is building, with an <strong>Annotate</strong> tool — point at an element, region or run of text, write the note there, and the note reaches the agent with its context (DOM slice, screenshot crop, URL and viewport). Notes batch into one turn.</p>
+      <p><strong>Nothing here exists yet:</strong> no iframe or preview pane in <code>web/src</code>; the box protocol (<code>boxes/protocol.py</code>) has no port forward, so a dev server in a VM has no reachable address. Visual checking is already required but lives outside the product — <code>task visual</code> fails a UI change with no agent-browser screenshot. The image path in is ready (<code>serve/uploads.py</code>).</p>
+      <p><strong>Needs:</strong> a preview channel (proxied port, per-chat, under <code>boot(network=…)</code> rules), capture in Studio, and a trust boundary (page output and annotation text are both untrusted; the pane must not reach serve's session cookie). Owner-requested 2026-12-24. <strong>L · after the preview channel.</strong></p>
+    </div>
   </section>
 
   <!-- SEQUENCE -->
@@ -216,9 +223,10 @@
         <tr><td>9</td><td>Document assistant</td><td><span class="badge b3">3</span></td><td>?</td><td>Provider work</td></tr>
         <tr><td>10</td><td>Sharing + privacy</td><td><span class="badge b3">3</span></td><td>?</td><td>Auth work</td></tr>
         <tr><td>11</td><td>Voice mode</td><td><span class="badge b3">3</span></td><td>?</td><td>Depends on #9</td></tr>
+        <tr><td>12</td><td>Browser annotation (design mode)</td><td><span class="badge b3">3</span></td><td>L</td><td>Preview channel (needs its own spec)</td></tr>
       </tbody>
     </table>
-    <p>Compression and memory can run in parallel (different code). MCP client unblocks extensions. Wiki is independent.</p>
+    <p>Compression and memory can run in parallel (different code). MCP client unblocks extensions. Wiki is independent. Browser annotation waits on a preview channel for repository-chat VMs; once that channel exists the annotation UI can start any time.</p>
   </section>
 
   <!-- EXCLUSIONS -->
@@ -241,7 +249,8 @@
       <li><strong>MCP trust model:</strong> Servers run as the serve user or in a restricted sandbox?</li>
       <li><strong>Extension registry:</strong> Desired registry URL, or install-from-URL only?</li>
       <li><strong>Wiki scope:</strong> Include generated run reports, or only hand-written <code>docs/wiki/</code>?</li>
-      <li><strong>Phase 3 priority:</strong> Which of the six matters most? I'll spec the top one next.</li>
+      <li><strong>Phase 3 priority:</strong> Which of the seven matters most? I'll spec the top one next.</li>
+      <li><strong>Preview channel:</strong> proxied port on the VM (real live page, needs the network work) or airlie drives a headless browser and shows screenshots (no new network path, but annotations land on a picture)? This sets 3.7's cost more than the annotation UI does.</li>
     </ol>
   </section>
 </div>

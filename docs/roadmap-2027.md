@@ -298,6 +298,44 @@ sharing, ACL before public links.
 
 **Why it's Phase 3:** The media scaffold is not a working voice product. Depends on 3.4.
 
+### 3.7 Browser Annotation on a Live Preview (Design Mode)
+
+**What:** Grok Build's design mode, ported to airlie. Studio shows the app the repository chat is working on in a
+browser pane beside the thread, with an **Annotate** tool: the person points at what to change — an element, a
+region, a run of text — and writes the note on top of it. Each note reaches the agent with the context it needs to
+act on it (the element's tag and DOM slice, a cropped screenshot, the page URL and viewport), and the agent edits
+the code while the person marks the next thing. Notes batch into one turn instead of one turn per note.
+
+**Current state (verified):** Nothing renders a page inside Studio. `web/src` has no iframe or preview pane — the
+preview links that do exist (`screens/chat/panel/ConnectSource.vue`, the PR link in `screens/BuilderScreen.vue`)
+open in a new tab. The repository-chat VM protocol (`src/airlie/boxes/protocol.py`: `create` /
+`boot(network=…)` / `exec` / `exec_bytes`) has no port forward or HTTP proxy, so a dev server started inside a box
+has no address a browser can reach. Visual checking happens outside the product: `task visual`
+(`scripts/visual_evidence.py`) exits 1 when a branch's UI change has no agent-browser screenshot or e2e check, and
+the review tool tells the reviewer to run those CLIs (`src/airlie/review/tool.py`). So the loop is already
+required — it just ends in a PNG on disk that a person has to go and read. The input side is ready:
+`src/airlie/serve/uploads.py` scales a picture to `chat.attachments.max_image_px` and sends it to the model as an
+image part.
+
+**User flow (shape, not final):** a repository chat with a dev server running in its VM → the person opens Preview,
+picks the port, sees the page → clicks Annotate, clicks a button, types "too small, and the label should be
+Sentence case", marks one more thing two rows down → sends → one turn carries both annotations, the agent edits
+both and says which edit answers which note → the pane reloads on the next save.
+
+**Why it's Phase 3:** three things have to exist first, and none of them does.
+- A **preview channel**: a proxied port on the box, scoped to that chat, under the same network-control rules as
+  `boot(network=…)`. This is the long pole and is plausibly its own feature.
+- **Capture in Studio**: element pick, freehand mark, and a decision about what an annotation carries (selector,
+  DOM slice, screenshot crop, viewport size).
+- A **trust boundary**: the rendered page is untrusted output and every annotation is untrusted input to the
+  model, so notes get wrapped the way squad peer reports are (`wrap_peer_message`, `src/airlie/squads/queue.py`),
+  and the pane must not reach serve's session cookie (same-origin would hand it one).
+
+Needs its own spec and a security review before it can be planned. Unlike the rest of Phase 3 it did not come from
+the competitive scan: the owner asked for it on 2026-12-24.
+
+**Sizing:** L (8–12 days) once a preview channel exists; the channel is extra on top of that.
+
 ---
 
 ## Recommended sequence
@@ -315,9 +353,11 @@ sharing, ACL before public links.
 | 9 | Document assistant | 3 | ? | Provider work |
 | 10 | Sharing + privacy | 3 | ? | Auth work |
 | 11 | Voice mode | 3 | ? | Depends on 9 |
+| 12 | Browser annotation (design mode) | 3 | L | Preview channel (needs its own spec) |
 
 Compression and memory can run in parallel (different code). MCP client unblocks extensions. Wiki is
-independent and can start any time.
+independent and can start any time. Browser annotation waits on a preview channel for repository-chat VMs; if that
+channel is specced and built on its own, the annotation UI can start any time after it.
 
 ---
 
@@ -340,4 +380,8 @@ independent and can start any time.
 3. **MCP trust model:** Should MCP servers run as the serve user (same as today) or in a restricted sandbox?
 4. **Extension registry:** Is there a desired registry URL, or is it install-from-URL only?
 5. **Wiki scope:** Should the wiki include generated run reports, or only hand-written `docs/wiki/` content?
-6. **Phase 3 priorities:** Which of the six Phase 3 features matters most to you? I'll spec the top one next.
+6. **Phase 3 priorities:** Which of the seven Phase 3 features matters most to you? I'll spec the top one next.
+7. **Preview channel for browser annotation:** should the Preview pane reach a proxied port on the repository-chat
+   VM (real, live, needs the network work), or should airlie drive a headless browser in the VM and show its
+   screenshots (no new network path, but annotations land on a picture rather than the running page)? The choice
+   sets 3.7's cost more than the annotation UI does.
