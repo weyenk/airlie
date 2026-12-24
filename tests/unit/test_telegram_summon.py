@@ -251,11 +251,13 @@ def test_handle_guest_answers_with_the_generated_reply(tmp_path: Path) -> None:
     assert body["messages"][0]["parts"][0]["text"] == "hello from the guest"
 
 
-def test_handle_guest_asks_for_the_empty_message_when_the_guest_said_nothing(tmp_path: Path) -> None:
+def test_handle_guest_answers_the_hint_when_the_guest_said_nothing(tmp_path: Path) -> None:
+    """A guest message with no words is a name, not a question: the hint article answers it and no
+    turn runs, so an empty summon cannot greet the guest back with a reply to nothing."""
     bot_seen: list[httpx.Request] = []
     serve_seen: list[httpx.Request] = []
     bot = _recording_bot(bot_seen)
-    airlie = _recording_serve(serve_seen, events=[{"type": "text-delta", "delta": "ok"}])
+    airlie = _recording_serve(serve_seen)
     store = _linked_store(tmp_path)
 
     async def run() -> None:
@@ -267,8 +269,9 @@ def test_handle_guest_asks_for_the_empty_message_when_the_guest_said_nothing(tmp
         store.close()
         asyncio.run(airlie.close())
         asyncio.run(bot.close())
-    body = json.loads(serve_seen[0].content)
-    assert body["messages"][0]["parts"][0]["text"] == "[empty message]"
+    assert serve_seen == []
+    answered = [p for m, p in _calls(bot_seen) if m == "answerGuestQuery"][0]
+    assert answered["result"]["id"] == "airlie-hint"
 
 
 def test_handle_guest_never_raises_when_airlie_is_down(tmp_path: Path) -> None:
@@ -409,6 +412,74 @@ def test_handle_inline_never_raises_when_airlie_is_down(tmp_path: Path) -> None:
 
 
 # ---- the answer window ----
+
+
+def test_a_mention_only_query_gets_the_hint_and_runs_no_turn(tmp_path: Path) -> None:
+    """A name with no words is not a question: the summon answers the hint article and spends no turn,
+    so a bare mention cannot greet the person back with a full reply to nothing."""
+    serve_seen: list[httpx.Request] = []
+    airlie = _recording_serve(serve_seen)
+    bot_seen: list[httpx.Request] = []
+    bot = _recording_bot(bot_seen)
+    store = TelegramStore(tmp_path / "tg.sqlite")
+    store.save_account("111", "u-1", "raw")
+    update = Update(
+        telegram_user_id="111",
+        chat_id="",
+        kind="inline_query",
+        inline_query_id="iq-1",
+        inline_query_text="",
+    )
+
+    async def run() -> None:
+        await handle_inline(update, bot, airlie, store)
+
+    try:
+        asyncio.run(run())
+    finally:
+        store.close()
+        asyncio.run(airlie.close())
+        asyncio.run(bot.close())
+    assert serve_seen == []
+    answered = [p for m, p in _calls(bot_seen) if m == "answerInlineQuery"][0]
+    assert answered["results"][0]["id"] == "airlie-hint"
+
+
+def test_concurrent_retries_of_the_same_summon_share_one_turn_and_one_delivery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A picker that has not resolved re-sends the query. Every copy of one ask must ride the turn
+    already in flight, so the private chat receives one delivery, not one per retry."""
+    from airlie.serve.telegram import summon
+
+    monkeypatch.setattr(summon, "ANSWER_DEADLINE_S", 0.0)
+    serve_seen: list[httpx.Request] = []
+    airlie = _recording_serve(serve_seen, events=[{"type": "text-delta", "delta": "pong"}])
+    bot_seen: list[httpx.Request] = []
+    bot = _recording_bot(bot_seen)
+    store = TelegramStore(tmp_path / "tg.sqlite")
+    store.save_account("111", "u-1", "raw")
+    summon._INFLIGHT.clear()
+    summon._DELIVERIES.clear()
+
+    async def run() -> None:
+        await asyncio.gather(
+            handle_inline(_inline_update("same ask"), bot, airlie, store),
+            handle_inline(_inline_update("same ask"), bot, airlie, store),
+        )
+        await asyncio.sleep(0.05)  # let the single background delivery finish
+
+    try:
+        asyncio.run(run())
+    finally:
+        store.close()
+        asyncio.run(airlie.close())
+        asyncio.run(bot.close())
+        summon._INFLIGHT.clear()
+        summon._DELIVERIES.clear()
+    assert len(serve_seen) == 1, "retries of one ask must share a single turn"
+    sends = [payload for method, payload in _calls(bot_seen) if method == "sendMessage"]
+    assert len(sends) == 1, "one ask must deliver once"
 
 
 def test_a_turn_that_misses_the_window_answers_thinking_and_delivers_in_the_background(

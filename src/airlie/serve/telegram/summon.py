@@ -29,9 +29,6 @@ MAX_MESSAGE = 4096
 TITLE_MAX = 64
 """The ceiling on an article's title."""
 
-EMPTY_TEXT = "[empty message]"
-"""What a summon with no words asks: the turn needs a user message that says something."""
-
 ANSWER_DEADLINE_S = 3.0
 """How long a summon waits on its turn before answering with the thinking article.
 
@@ -48,6 +45,16 @@ def _thinking() -> dict[str, Any]:
         "airlie-thinking",
         "airlie",
         "Working on it — the full reply lands in your private chat with the bot shortly.",
+    )
+
+
+def _hint() -> dict[str, Any]:
+    """The article a mention-only summon gets: a name with no words is not a question, and running a
+    turn on it would greet the person back with a full reply to nothing."""
+    return article(
+        "airlie-hint",
+        "airlie",
+        "Type your question after my name and pick it — I'll answer right here.",
     )
 
 
@@ -114,17 +121,47 @@ async def _within_deadline(gen: asyncio.Task[str]) -> str | None:
         return None
 
 
-def _deliver_later(gen: asyncio.Task[str], bot: TelegramBot, chat_id: str) -> None:
-    """Hand a still-running turn to the background: its full reply goes to the private chat."""
-    asyncio.create_task(_deliver(gen, bot, chat_id))
+_INFLIGHT: dict[str, asyncio.Task[str]] = {}
+"""Turns a summon started and has not delivered yet, keyed by person and ask.
+
+A client whose inline picker has not resolved re-sends the query, and every copy of a summon that
+misses the window would otherwise deliver its own reply to the private chat — the flood that looks
+like a person being drowned by their own bot. Copies of the same ask share one turn, so one delivery
+answers them all."""
 
 
-async def _deliver(gen: asyncio.Task[str], bot: TelegramBot, chat_id: str) -> None:
+def _turn_for(key: str, airlie: AirlieClient, account: Account, asked: str) -> asyncio.Task[str]:
+    """The in-flight turn for this person and ask, or a fresh one: retries of the same summon ride it."""
+    gen = _INFLIGHT.get(key)
+    if gen is None or gen.done():
+        gen = asyncio.create_task(generate(airlie, account, asked))
+        _INFLIGHT[key] = gen
+    return gen
+
+
+_DELIVERIES: dict[str, asyncio.Task[None]] = {}
+"""The background delivery already on its way per summon key, so retries do not stack sends."""
+
+
+def _deliver_later(key: str, gen: asyncio.Task[str], bot: TelegramBot, chat_id: str) -> None:
+    """Hand a still-running turn to the background, unless a delivery is already on its way."""
+    watched = _DELIVERIES.get(key)
+    if watched is not None and not watched.done():
+        return
+    _DELIVERIES[key] = asyncio.create_task(_deliver(key, gen, bot, chat_id))
+
+
+async def _deliver(key: str, gen: asyncio.Task[str], bot: TelegramBot, chat_id: str) -> None:
     try:
         reply = await gen
     except (AirlieHTTP, TelegramAPI) as e:
         log.warning("background summon delivery failed: %s", e)
         return
+    finally:
+        if _INFLIGHT.get(key) is gen:
+            _INFLIGHT.pop(key, None)
+        if _DELIVERIES.get(key) is asyncio.current_task():
+            _DELIVERIES.pop(key, None)
     if reply:
         try:
             await bot.send_message(chat_id, reply[:MAX_MESSAGE])
@@ -141,11 +178,15 @@ async def handle_guest(update: Update, bot: TelegramBot, airlie: AirlieClient, s
         if account is None:
             await bot.answer_guest_query(update.guest_query_id, _refusal())
             return
-        asked = update.text or EMPTY_TEXT
-        gen = asyncio.create_task(generate(airlie, account, asked))
+        asked = update.text
+        if not asked:
+            await bot.answer_guest_query(update.guest_query_id, _hint())
+            return
+        key = f"summon:{update.telegram_user_id}:{asked}"
+        gen = _turn_for(key, airlie, account, asked)
         reply = await _within_deadline(gen)
         if reply is None:
-            _deliver_later(gen, bot, str(update.telegram_user_id))
+            _deliver_later(key, gen, bot, str(update.telegram_user_id))
             await bot.answer_guest_query(update.guest_query_id, _thinking())
             return
         await bot.answer_guest_query(
@@ -170,11 +211,15 @@ async def handle_inline(
         if account is None:
             await bot.answer_inline_query(update.inline_query_id, [_refusal()], cache_time=cache_time)
             return
-        asked = update.inline_query_text or EMPTY_TEXT
-        gen = asyncio.create_task(generate(airlie, account, asked))
+        asked = update.inline_query_text
+        if not asked:
+            await bot.answer_inline_query(update.inline_query_id, [_hint()], cache_time=cache_time)
+            return
+        key = f"summon:{update.telegram_user_id}:{asked}"
+        gen = _turn_for(key, airlie, account, asked)
         reply = await _within_deadline(gen)
         if reply is None:
-            _deliver_later(gen, bot, str(update.telegram_user_id))
+            _deliver_later(key, gen, bot, str(update.telegram_user_id))
             await bot.answer_inline_query(update.inline_query_id, [_thinking()], cache_time=cache_time)
             return
         await bot.answer_inline_query(
