@@ -2,8 +2,12 @@
 """Deploy the airlie release image to the homenet NAS (the only prod environment).
 
 Pulls a pre-built image from the registry by digest, swaps it into the stack's compose file, and
-recreates the container. On a failed health check it rolls back to the digest that was running and
+recreates the containers. On a failed health check it rolls back to the digest that was running and
 recreates again, so a bad release never leaves the box down.
+
+Every service in the stack is released together — `airlie serve` and the Telegram adapter are the same
+wheel in the same image, so pinning one to a new digest and leaving the other on an old one would ship
+half a release.
 
 This is the apply step the update-channel runbook (docs/wiki/ops/deploying.md) describes: airlie
 itself never pulls or restarts its own runtime — a human or CI runs this against the stack. The
@@ -37,6 +41,15 @@ HEALTH_URL = "http://127.0.0.1:18090/health"
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 HEALTH_WAIT_S = 60  # the container needs a few seconds to boot before /health answers
 PULL_TIMEOUT_S = 1800  # a multi-GB image (torch included) can take well over 5 min to pull
+# Both services come from this image, so both are recreated on every deploy — in two steps, never in one
+# `compose up`. Naming both keeps the adapter's `depends_on: service_healthy` in force even under
+# --no-deps, so an unhealthy serve would fail the command itself instead of reaching the health check.
+SERVE_SERVICE = "airlie"
+ADAPTER_SERVICE = "telegram"
+SERVICES = (SERVE_SERVICE, ADAPTER_SERVICE)
+ADAPTER_CONTAINER = "airlie-telegram"
+ADAPTER_SETTLE_S = 20  # long enough for a bad token or config to have crashed the adapter once
+SSH_ERRORS = (RuntimeError, subprocess.TimeoutExpired)
 
 
 def ssh(cmd: str, host: str, key: str, timeout: int = 300) -> str:
@@ -52,14 +65,91 @@ def ssh(cmd: str, host: str, key: str, timeout: int = 300) -> str:
 
 
 def current_image(host: str, key: str, stack_dir: str) -> str:
-    """The image reference the compose file currently names (the digest running now)."""
-    line = ssh(f"grep 'image:' {stack_dir}/{COMPOSE_FILE} | head -1", host, key)
+    """The image reference the compose file currently names (the digest running now).
+
+    Either service's line answers, because `set_image` gives every one of them the same reference.
+    """
+    line = ssh(f"grep -E '^[[:space:]]*image:' {stack_dir}/{COMPOSE_FILE} | head -1", host, key)
     return line.split("image:", 1)[1].strip().strip("\"'")
 
 
 def set_image(host: str, key: str, stack_dir: str, reference: str) -> None:
-    """Rewrite the compose file's image line to `reference`."""
-    ssh(f"sed -i 's|image:.*|image: {reference}|' {stack_dir}/{COMPOSE_FILE}", host, key)
+    """Point every ``image:`` line in the compose file at `reference`, keeping each line's indentation.
+
+    Rewriting all of them is the point: serve and the Telegram adapter are the same wheel in the same
+    image, and a stack that mixed a new serve with a stale adapter would have deployed half a release.
+    The pattern is anchored to the key at the start of a line — the file explains its own image choices
+    in comments, and prose must not be swept up with the pin.
+    """
+    ssh(
+        f"sed -i -E 's|^([[:space:]]*)image:.*|\\1image: {reference}|' {stack_dir}/{COMPOSE_FILE}",
+        host,
+        key,
+    )
+
+
+def missing_services(host: str, key: str, stack_dir: str) -> list[str]:
+    """The services this script releases that the box's compose file does not define."""
+    defined = ssh(f"cd {stack_dir} && docker compose config --services", host, key).split()
+    return [name for name in SERVICES if name not in defined]
+
+
+def recreate(host: str, key: str, stack_dir: str, service: str) -> None:
+    """Recreate one service on whatever image the compose file names now."""
+    ssh(f"cd {stack_dir} && docker compose up -d --no-deps {service}", host, key)
+
+
+def release_serve(host: str, key: str, stack_dir: str, reference: str) -> bool:
+    """Pin the stack to `reference`, recreate serve and say whether it answers /health. A command that
+    fails or times out on the way is an unhealthy release, not a crash: the caller has to get as far as
+    the rollback."""
+    try:
+        set_image(host, key, stack_dir, reference)
+        recreate(host, key, stack_dir, SERVE_SERVICE)
+        return wait_healthy(host, key)
+    except SSH_ERRORS as e:
+        print(f"[deploy] {e}", file=sys.stderr)
+        return False
+
+
+def adapter_state(host: str, key: str) -> tuple[str, str]:
+    """The adapter container's status and restart count. Not `.State.Running`: Docker keeps that true
+    while a container is waiting to be restarted, so a crash loop reads as up."""
+    out = ssh(
+        f"docker inspect -f '{{{{.State.Status}}}} {{{{.RestartCount}}}}' {ADAPTER_CONTAINER} "
+        "|| echo missing 0",
+        host,
+        key,
+    )
+    status, _, restarts = out.splitlines()[-1].partition(" ")
+    return status, restarts
+
+
+def adapter_stays_up(host: str, key: str) -> bool:
+    """Whether the adapter is running and has not restarted while we watched."""
+    before = adapter_state(host, key)
+    time.sleep(ADAPTER_SETTLE_S)
+    return before[0] == "running" and adapter_state(host, key) == before
+
+
+def release_adapter(host: str, key: str, stack_dir: str) -> None:
+    """Recreate the Telegram adapter and say whether it stayed up. Reported, never fatal: a deploy is
+    judged on serve answering /health, and rolling a healthy serve back because the adapter is down
+    would trade a working product for a working bot."""
+    try:
+        recreate(host, key, stack_dir, ADAPTER_SERVICE)
+        up = adapter_stays_up(host, key)
+    except SSH_ERRORS as e:
+        print(f"[deploy] {e}", file=sys.stderr)
+        up = False
+    if up:
+        print(f"[deploy] {ADAPTER_CONTAINER} is running")
+    else:
+        print(
+            f"[deploy] WARNING: {ADAPTER_CONTAINER} is not running — on {host}: "
+            f"docker logs {ADAPTER_CONTAINER}",
+            file=sys.stderr,
+        )
 
 
 def health_ok(host: str, key: str) -> bool:
@@ -98,6 +188,17 @@ def main() -> int:
     image = f"{IMAGE_PREFIX}@{args.digest}"
     print(f"[deploy] deploying {image} to {host}:{stack_dir}")
 
+    # Before anything is written: a recreate that fails on an old compose file would leave the file
+    # naming a digest that never ran, and the next deploy would take that for its rollback target.
+    missing = missing_services(host, key, stack_dir)
+    if missing:
+        print(
+            f"refusing: {stack_dir}/{COMPOSE_FILE} on {host} defines no service {', '.join(missing)}; "
+            "add it from this release's deploy/homenet/docker-compose.yml, keeping that file's own mounts",
+            file=sys.stderr,
+        )
+        return 2
+
     previous = current_image(host, key, stack_dir)
     print(f"[deploy] currently running: {previous}")
 
@@ -105,20 +206,16 @@ def main() -> int:
     ssh(f"docker pull {image}", host, key, timeout=PULL_TIMEOUT_S)
 
     print("[deploy] swapping the compose image and recreating ...")
-    set_image(host, key, stack_dir, image)
-    ssh(f"cd {stack_dir} && docker compose up -d --no-deps airlie", host, key)
-
-    print("[deploy] health checking ...")
-    if wait_healthy(host, key):
+    if release_serve(host, key, stack_dir, image):
         print(f"[deploy] ok — {host} now runs {image}")
+        release_adapter(host, key, stack_dir)
         print(f"[deploy] previous was {previous}; roll back with: deploy_prod.py --digest <its digest>")
         return 0
 
-    print("[deploy] health check failed — rolling back ...", file=sys.stderr)
-    set_image(host, key, stack_dir, previous)
-    ssh(f"cd {stack_dir} && docker compose up -d --no-deps airlie", host, key)
-    if wait_healthy(host, key):
+    print("[deploy] serve did not come up healthy — rolling back ...", file=sys.stderr)
+    if release_serve(host, key, stack_dir, previous):
         print(f"[deploy] rolled back to {previous} and healthy", file=sys.stderr)
+        release_adapter(host, key, stack_dir)
     else:
         print(f"[deploy] ROLLBACK FAILED — {host} is not healthy; inspect manually", file=sys.stderr)
     return 1

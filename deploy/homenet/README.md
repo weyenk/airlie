@@ -1,7 +1,8 @@
 # airlie on homenet (the only prod environment)
 
-This directory is the deploy scaffold for running `airlie serve` on the homenet NAS as a Portainer
-stack. It is the **apply** side of the update-channel runbook
+This directory is the deploy scaffold for running airlie on the homenet NAS as a Portainer stack:
+`airlie serve` and the Telegram adapter, two services from one image. It is the **apply** side of the
+update-channel runbook
 ([`docs/wiki/ops/deploying.md`](../../docs/wiki/ops/deploying.md)): airlie itself never pulls or
 restarts its own runtime — a human or CI runs `scripts/deploy_prod.py` against the stack.
 
@@ -9,10 +10,11 @@ restarts its own runtime — a human or CI runs `scripts/deploy_prod.py` against
 
 | File | What it is |
 | --- | --- |
-| `docker-compose.yml` | the Portainer stack: one `airlie` service, digest-pinned image, state volume, health check |
-| `airlie.yaml` | the config the container reads (mounted at `/etc/airlie/airlie.yaml`) |
+| `docker-compose.yml` | the Portainer stack: an `airlie` service and a `telegram` service on one digest-pinned image, one state volume, a health check on serve |
+| `airlie.yaml` | the config both containers read (mounted at `/etc/airlie/airlie.yaml`) |
 | `../../scripts/deploy_prod.py` | the deploy script: pull → swap → recreate → health-check → rollback |
 | `../../.github/workflows/deploy-prod.yml` | the prod-only CI deploy, run after the pipeline's release job |
+| [`../integrations/telegram.md`](../../docs/integrations/telegram.md) | the adapter's own guide: linking people, what the bot answers, voice notes |
 
 The image itself is built by the pipeline's `release` job (`.github/workflows/pipeline.yml`) from
 `ops/release/Containerfile`, gated on the `release_image` repository variable. That job does a
@@ -22,7 +24,9 @@ reads `image.pull_digest` from it and deploys that digest.
 ## One-time setup on the NAS
 
 1. **Create the stack directory** (already exists if airlie has been running here):
-   `/volume1/Docker/airlie/`. Put `docker-compose.yml` and `airlie.yaml` there.
+   `/volume1/Docker/airlie/`. Put `docker-compose.yml` and `airlie.yaml` there, **and a copy of the
+   release's `prompts/` directory beside them** — the wheel carries neither config nor prompts, both
+   services bind-mount `./prompts`, and config load refuses a role whose prompt file is missing.
 2. **Register the stack in Portainer** as a standalone stack pointing at that directory, or load it
    with `docker compose up -d` from a host shell.
 3. **Set the stack Env entries** in Portainer (Portainer does not read `env_file`):
@@ -34,6 +38,29 @@ reads `image.pull_digest` from it and deploys that digest.
      (`--host 0.0.0.0`) without a key it will accept.
    - `PORTAINER_API_KEY` — a Portainer API token. Repository chats use `boxes.backend: docker` and
      ask Portainer to create the containers; the airlie container has no Docker socket.
+   - `AIRLIE_TELEGRAM_BOT_TOKEN` — the adapter's bot token, and it has to be **a bot of airlie's own**.
+     Telegram lets one bot be polled by one client: a second long-poller on a token some other channel
+     already uses gets a 409 and the updates split between them, so each half of the conversation
+     answers only what the other missed. Create one at @BotFather and add it to whatever chats it should
+     serve.
+   - `AIRLIE_TELEGRAM_AUDIO_API_KEY` — only if the transcription engine needs a key; one on the LAN
+     usually does not. Leave it unset to mean "none".
+
+   **Put the same entries in a `.env` beside `docker-compose.yml`** (`chmod 600`).
+   `scripts/deploy_prod.py` runs `docker compose` over SSH, and that reads `.env` and the shell, never
+   Portainer's own Env entries: a variable set only in Portainer is blank in every container the
+   script recreates.
+
+   The two `AIRLIE_WORKFLOW_*` entries are needed by the adapter container too, even though it never
+   calls the engine: both containers load the same `airlie.yaml`, and an unexpanded `${VAR}` in an
+   engine's `base_url` is a load error, not a warning.
+
+   Voice notes ship switched off: `telegram.audio.provider` and `base_url` are empty in `airlie.yaml`,
+   so the bot tells a sender they are not configured. Turning them on means pointing it at your
+   transcription engine **on the box** — that endpoint does not belong in this file any more than the
+   chat engine's URL does, which is why that one arrives from the environment. Same LAN-address rule,
+   same `/v1` root: see
+   [`../integrations/telegram.md`](../../docs/integrations/telegram.md) §Voice notes.
 4. **Mount the GitHub App private key** at the path `story.github_app.key_file` names (default
    `~/.config/airlie/github-app.pem` inside the container). Repository chats mirror code through the
    App's installation token into `state_dir/chat/mirrors`; without the key (or a local checkout under
@@ -41,10 +68,31 @@ reads `image.pull_digest` from it and deploys that digest.
    `/home/airlie/.config/airlie` for this.
 5. **Log in to GHCR** so the box can pull the private image:
    `docker login ghcr.io` with a read-only PAT scoped to the `airlie` package.
+6. **Link each person** who may use the bot. Put their Telegram account id and their airlie user id in
+   `airlie.yaml`'s `telegram.users`, then mint a one-time code and have them spend it in the chat. The
+   adapter keeps a credential per person, so every turn runs as them — their agents, squads and chats —
+   never as the admin who minted the code.
+
+   ```sh
+   # on the NAS: who is who, then a single-use code (it expires in 24h)
+   curl -s http://127.0.0.1:18090/v1/auth/users \
+     -H "Authorization: Bearer $AIRLIE_SERVE_API_KEY"
+   curl -sX POST http://127.0.0.1:18090/v1/auth/telegram/links \
+     -H "Authorization: Bearer $AIRLIE_SERVE_API_KEY" \
+     -H 'Content-Type: application/json' -d '{"user_id":"<that id>"}'
+   ```
+
+   The adapter reads `telegram.users` once, at startup, so restart it after every edit:
+   `docker restart airlie-telegram`. Until then `/link` answers that the account is not in
+   `telegram.users`.
+
+   Then, in the Telegram chat with the new bot: `/link <code>`. The credential lives in
+   `telegram.sqlite` in the state volume, so it survives every redeploy, and a move to a different bot
+   too — it is kept by Telegram account, not by bot. Clear that volume and people link again.
 
 ## Deploying a release
 
-The image tag is pinned by digest, and `scripts/deploy_prod.py` is the only writer of that line.
+The image tag is pinned by digest, and `scripts/deploy_prod.py` is the only writer of those lines.
 
 ```sh
 # From a checkout, after the pipeline's release job has published the image:
@@ -53,8 +101,25 @@ python3 scripts/deploy_prod.py --digest sha256:<pull-digest> --host homenet
 # Or let CI do it: merge to main with release_image on, and deploy-prod.yml runs the same script.
 ```
 
-The script pulls the digest, rewrites the compose image line, recreates the container, and checks
-`/health`. On failure it rolls back to the digest that was running and recreates again.
+The script pulls the digest, points every `image:` line in the compose file at it, recreates serve and
+checks its `/health`, then recreates the adapter. When serve does not come up — unhealthy, or a command
+on the way failed — it rolls back to the digest the file named before and recreates both on that.
+
+Both services take the same digest, because serve and the adapter are the same wheel: a stack running a
+new serve beside a stale adapter has shipped half a release. That also means the stack directory's
+`docker-compose.yml` must define both services: the script refuses, before it changes anything, when it
+does not.
+
+**On a box that already runs airlie, add the `telegram` service to its compose file; do not replace the
+file.** This one keeps state in the named volume `airlie-state` and reads `./airlie.yaml`. A stack that
+bind-mounts other paths would come up on an empty volume, with its accounts, threads and board out of
+sight. Give the new service the same config, prompts and state mounts that box's `airlie` service has.
+
+The adapter holds no port, so there is no `/health` to poll for it. The script watches
+`airlie-telegram` for a few seconds, says whether it stayed up without restarting, and does not gate
+the deploy on the answer: a release is judged on serve
+answering `/health`, and rolling a healthy serve back because the bot is down would trade a working
+product for a working bot. When that line reports it down: `docker logs airlie-telegram` on the NAS.
 
 **Pin the pull digest** (`release.json`'s `image.pull_digest`), never `image.digest`. The first is
 the registry digest of the tag operators pull; the second is the pre-bake build's digest, which the
@@ -67,8 +132,16 @@ a time**. `docker compose up -d` recreates the container (kills the old before t
 is why the deploy script uses it rather than a rolling update. Never run two copies against
 `airlie-state`.
 
+Two services do share that volume, and that is a different thing: each writes its own files inside it —
+serve the threads, board, auth and chat stores, the adapter `telegram.sqlite` — so neither opens a
+database the other holds. What must never run twice is two copies of the *same* service.
+
 ## Reach
 
 AdGuard rewrites `airlie.home.arpa` → Caddy → `127.0.0.1:18090` → the container's `8090`. Caddy owns
 TLS; this file publishes a fixed host port and nothing else. There is no public DNS for
 `*.home.arpa`, so nothing here is exposed to the internet.
+
+The Telegram service is not reachable at all, which is why it needs no port, no Caddy route and no
+certificate: it long-polls `api.telegram.org` outbound. Making it take a webhook instead
+(`telegram.public_url`) is what would require all three.

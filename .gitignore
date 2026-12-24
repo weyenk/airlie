@@ -30,3 +30,5 @@ src/airlie/serve/web_next/
 .cline
 .tmp
 .qwen/tmp/**/*
+# Key material never belongs in the tree (the values live in ~/.config/airlie or the environment).
+*.key

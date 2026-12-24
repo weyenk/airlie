@@ -1,17 +1,22 @@
-# homenet stack for airlie serve. Loaded as a Portainer stack (the same way the box already runs
-# airlie); reach follows the existing chain — AdGuard rewrites *.home.arpa, Caddy proxies by
-# server_name to the container port — so this publishes a fixed host port and Caddy (not this
-# file) owns TLS. Nothing here is exposed to the internet: there is no public DNS for *.home.arpa.
+# homenet stack for airlie. Loaded as a Portainer stack (the same way the box already runs airlie);
+# reach follows the existing chain — AdGuard rewrites *.home.arpa, Caddy proxies by server_name to the
+# container port — so this publishes a fixed host port and Caddy (not this file) owns TLS. Nothing here
+# is exposed to the internet: there is no public DNS for *.home.arpa.
+#
+# Two services, one image: `airlie` runs serve, `telegram` runs the Telegram adapter. The deploy script
+# pins both to the same digest on every release, since both are the same wheel.
 #
 # The image is the release image the pipeline's release job builds (ops/release/Containerfile),
 # published to the release_registry variable. The tag is pinned by scripts/deploy_prod.py, which
-# rewrites the line below on each deploy — do not edit it by hand; the deploy script is the only
-# writer. The image runs `airlie serve --host 0.0.0.0` on 8090 (its CMD); a container has its own
+# rewrites every image: line below on each deploy — do not edit them by hand; the deploy script is the
+# only writer. The image runs `airlie serve --host 0.0.0.0` on 8090 (its CMD); a container has its own
 # network namespace, so the loopback default of the CLI would refuse every connection from outside.
 #
 # Single-writer invariant (docs/wiki/ops/deploying.md §Step 4): the SQLite stores use WAL and one
 # database file, so only one version may hold the volume at a time. `docker compose up -d` recreates
-# the container (kills the old before the new starts); never run two copies against this volume.
+# the container (kills the old before the new starts); never run two copies against this volume. Each
+# service writes its own database files inside that volume, so serve and the adapter coexist — what
+# must never run twice is two copies of the *same* service.
 
 name: airlie
 
@@ -57,6 +62,51 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
+
+  # The Telegram adapter: the same image, a different command (docs/integrations/telegram.md). It polls
+  # api.telegram.org outbound, so it publishes no port and Caddy routes nothing to it. A webhook would
+  # need a public HTTPS origin (telegram.public_url) — this stack deliberately has none.
+  telegram:
+    # Rewritten to the same digest as serve above by scripts/deploy_prod.py, which releases both on
+    # purpose: the adapter is the same wheel, and half a release is how a bot starts disagreeing with
+    # the server it talks to.
+    image: ghcr.io/weyenk/airlie@sha256:REPLACE_ME
+    container_name: airlie-telegram
+    restart: unless-stopped
+    pull_policy: if_not_present
+    command: ['airlie', 'telegram']
+    # A stop lets the turns already streaming finish. Docker's default of 10s would cut most of them.
+    stop_grace_period: 60s
+    environment:
+      # The same config serve reads, so the catalog, roles and the `telegram:` section stay in one
+      # place. It also means the engine variables below are not decoration: config load expands
+      # ${AIRLIE_WORKFLOW_BASE_URL} and a missing one is a load error, so an adapter that was not given
+      # them would refuse to start even though it never calls the engine itself.
+      AIRLIE_CONFIG: /etc/airlie/airlie.yaml
+      AIRLIE_WORKFLOW_BASE_URL: ${AIRLIE_WORKFLOW_BASE_URL}
+      AIRLIE_WORKFLOW_API_KEY: ${AIRLIE_WORKFLOW_API_KEY}
+      # airlie's own bot. Two pollers on one token is not a thing Telegram allows — the second gets a
+      # 409 and updates split between them — so this token must belong to a different bot than any
+      # other channel on the box.
+      AIRLIE_TELEGRAM_BOT_TOKEN: ${AIRLIE_TELEGRAM_BOT_TOKEN}
+      # Voice notes only. A transcription engine on the LAN needs no key, and the adapter reads this
+      # when a note arrives rather than at startup, so an empty value simply means "none".
+      AIRLIE_TELEGRAM_AUDIO_API_KEY: ${AIRLIE_TELEGRAM_AUDIO_API_KEY:-}
+    volumes:
+      # The adapter keeps its own store here (telegram.sqlite: linked accounts, each person's own
+      # credential, which thread each chat is on) so a restart asks nobody to link again. It is a
+      # different file from every database serve writes, which is what lets the two services share this
+      # volume. Which updates were already handled is not in it: Telegram keeps that.
+      - airlie-state:/home/airlie/.local/state/airlie
+      - ./airlie.yaml:/etc/airlie/airlie.yaml:ro
+      - ./prompts:/etc/airlie/prompts:ro
+    depends_on:
+      # It calls serve as each linked person over the stack's own network; serve_url points at the
+      # service name, not 127.0.0.1, which is this container's own loopback.
+      airlie:
+        condition: service_healthy
+    # No healthcheck: a poller holds no port and answers nothing. deploy_prod.py reports after every
+    # deploy whether it stayed up without restarting, and the log is `docker logs airlie-telegram`.
 
 volumes:
   airlie-state:

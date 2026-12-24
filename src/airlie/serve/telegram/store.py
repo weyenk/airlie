@@ -80,6 +80,9 @@ class TelegramStore:
         self.conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.conn.execute("pragma journal_mode=wal")
         self.conn.executescript(SCHEMA)
+        # A turn lives in the process that started it. One left here belongs to a process that was
+        # killed mid-turn, and keeping it would answer "a turn is running" in that chat forever.
+        self.conn.execute("delete from turns")
         if fresh:
             path.chmod(0o600)  # the file holds raw credentials from its first write
 

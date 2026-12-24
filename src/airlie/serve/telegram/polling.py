@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 from airlie.serve.telegram.clients import TelegramAPI, TelegramBot
@@ -34,18 +34,20 @@ async def poll_updates(
     """Long-poll until stopped. `dispatch` takes one raw update dict and is awaited as its own task,
     so one slow turn does not hold the queue. `on_update` fires the moment an update arrives, before
     it is dispatched — a caller that wants exactly one update sets `stop` there. A poll that fails
-    backs off and retries."""
+    backs off and retries. A stop abandons the poll in flight, so the process ends well inside a
+    container's stop grace; what that poll might have carried is unacknowledged and comes again."""
     offset: int | None = None
     attempt = 0
+    running: set[asyncio.Task[None]] = set()
     while stop is None or not stop.is_set():
         try:
-            results = await bot.get_updates(offset=offset, timeout=timeout)
+            results = await _until_stopped(bot.get_updates(offset=offset, timeout=timeout), stop)
         except TelegramAPI as e:
             wait = BACKOFF_S[min(attempt, len(BACKOFF_S) - 1)]
             attempt += 1
             log.warning("poll failed (%s); retrying in %.0fs", e, wait)
             if await _sleep(wait, stop):
-                return
+                break
             continue
         attempt = 0
         if not results:
@@ -58,8 +60,26 @@ async def poll_updates(
                 offset = update_id + 1  # acknowledged before handling: a crash skips, never replays
             if on_update is not None:
                 on_update()
-            asyncio.create_task(_one(dispatch, update))
-    await _drain()
+            task = asyncio.create_task(_one(dispatch, update))
+            running.add(task)
+            task.add_done_callback(running.discard)
+    # Let the updates already started finish, so a stop does not cut a turn mid-stream.
+    await asyncio.gather(*running, return_exceptions=True)
+
+
+async def _until_stopped(poll: Coroutine[Any, Any, list[Any]], stop: asyncio.Event | None) -> list[Any]:
+    """The poll's updates, or none the moment a stop comes."""
+    if stop is None:
+        return await poll
+    polling = asyncio.create_task(poll)
+    stopping = asyncio.create_task(stop.wait())
+    try:
+        await asyncio.wait({polling, stopping}, return_when=asyncio.FIRST_COMPLETED)
+        return [] if stop.is_set() else polling.result()
+    finally:
+        polling.cancel()
+        stopping.cancel()
+        await asyncio.gather(polling, stopping, return_exceptions=True)
 
 
 async def _one(dispatch: Any, update: dict[str, Any]) -> None:
@@ -77,10 +97,3 @@ async def _sleep(seconds: float, stop: asyncio.Event | None) -> bool:
     with contextlib.suppress(asyncio.TimeoutError):
         await asyncio.wait_for(stop.wait(), timeout=seconds)
     return stop.is_set()
-
-
-async def _drain() -> None:
-    """Let the updates already started finish, so a stop does not cut a turn mid-stream."""
-    pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-    if pending:
-        await asyncio.gather(*pending, return_exceptions=True)

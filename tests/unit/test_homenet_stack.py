@@ -1,0 +1,125 @@
+"""The committed homenet stack: two services from one image, and the one config both containers read.
+
+These read the shipped files rather than a fixture copy, because the failures they exist for are drift
+between files that must agree — a service renamed in compose while the adapter's `serve_url` still names
+the old one; a key renamed in the schema that leaves the shipped config unloadable (the
+`chat.personas` → `chat.agents` rename did exactly that, and nothing in the suite noticed, because
+nothing loaded this file); a third service that the deploy script quietly never recreates.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import shutil
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from airlie.config.load import load_config
+
+ROOT = Path(__file__).resolve().parents[2]
+STACK = ROOT / "deploy" / "homenet"
+
+SCRIPT = ROOT / "scripts" / "deploy_prod.py"
+_spec = importlib.util.spec_from_file_location("deploy_prod", SCRIPT)
+assert _spec and _spec.loader
+dp = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(dp)
+
+
+def compose() -> dict[str, Any]:
+    return yaml.safe_load((STACK / "docker-compose.yml").read_text())  # type: ignore[no-any-return]
+
+
+def stack_config() -> dict[str, Any]:
+    return yaml.safe_load((STACK / "airlie.yaml").read_text())  # type: ignore[no-any-return]
+
+
+def test_the_stack_runs_serve_and_the_adapter_side_by_side() -> None:
+    services = compose()["services"]
+
+    assert set(services) == {"airlie", "telegram"}
+
+
+def test_both_services_come_from_one_image_and_the_adapter_only_changes_the_command() -> None:
+    serve, adapter = compose()["services"]["airlie"], compose()["services"]["telegram"]
+
+    assert "command" not in serve, "serve is the image's own CMD"
+    assert adapter["command"] == ["airlie", "telegram"]
+    assert adapter["image"] == serve["image"]
+    assert adapter["container_name"] == "airlie-telegram"
+
+
+def test_the_deploy_script_recreates_every_service_the_stack_defines() -> None:
+    """The recreate names services rather than discovering them, so a service added to the stack and
+    not to the script keeps running its old image forever."""
+    assert set(dp.SERVICES) == set(compose()["services"])
+
+
+def test_the_adapter_publishes_nothing_because_it_only_calls_out() -> None:
+    adapter = compose()["services"]["telegram"]
+
+    assert "ports" not in adapter, "polling needs no inbound route, which is the point of polling"
+    assert "healthcheck" not in adapter, "a poller holds no port to ask"
+
+
+def test_the_adapter_mounts_the_config_and_state_it_needs_to_survive_a_redeploy() -> None:
+    adapter, serve = compose()["services"]["telegram"], compose()["services"]["airlie"]
+
+    mounts = set(adapter["volumes"])
+    assert "./airlie.yaml:/etc/airlie/airlie.yaml:ro" in mounts
+    assert "./prompts:/etc/airlie/prompts:ro" in mounts
+    # Its own store lives in the shared volume, so the per-person credentials survive the container.
+    assert set(serve["volumes"]) <= mounts
+
+
+def test_the_config_names_a_serve_the_stack_actually_defines() -> None:
+    """serve_url is read inside the adapter container, where 127.0.0.1 is the container itself. Naming a
+    service that isn't in this file is the other way that fails, and it fails at the first message."""
+    host = urllib.parse.urlsplit(stack_config()["telegram"]["serve_url"]).hostname
+
+    assert host in compose()["services"]
+
+
+def test_the_stack_gives_the_adapter_its_own_bot_token_and_the_engine_vars_it_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both containers load the same config, and an unexpanded `${VAR}` in an engine's base_url is a
+    load error — so the adapter needs the engine entries even though it never calls the engine."""
+    adapter = compose()["services"]["telegram"]["environment"]
+
+    assert "AIRLIE_TELEGRAM_BOT_TOKEN" in adapter
+    assert "AIRLIE_WORKFLOW_BASE_URL" in adapter
+
+
+def test_the_config_shipped_to_the_only_prod_environment_loads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Load it the way the container does: this file at /etc/airlie/airlie.yaml with the release's
+    prompts beside it, since every role's prompt file has to exist next to the config."""
+    monkeypatch.setenv("AIRLIE_WORKFLOW_BASE_URL", "http://192.168.4.34:8000/v1")
+    monkeypatch.setenv("AIRLIE_WORKFLOW_API_KEY", "test-key")
+    shutil.copy(STACK / "airlie.yaml", tmp_path / "airlie.yaml")
+    shutil.copytree(ROOT / "prompts", tmp_path / "prompts")
+
+    cfg = load_config(tmp_path / "airlie.yaml", tmp_path / "no-local-overrides.yaml")
+
+    assert cfg.telegram.enabled is True
+    assert cfg.telegram.public_url is None, "this stack polls: no public URL, so no webhook secret"
+    assert cfg.telegram.users, "someone has to be allowed to talk to it"
+
+
+def test_voice_notes_ship_switched_off_because_no_endpoint_belongs_in_git() -> None:
+    """The transcription endpoint is the operator's, pointed at on the box — the same reason the chat
+    engine's URL arrives as `${AIRLIE_WORKFLOW_BASE_URL}` from the environment instead of as a value
+    here. What this file does guarantee is the three knobs' names, since a rename would otherwise
+    silently drop voice notes back to a refusal nobody notices."""
+    audio = stack_config()["telegram"]["audio"]
+
+    assert audio["provider"] == "" and audio["base_url"] == ""
+    # api_key_env is deliberately absent, which is how the documented default — the
+    # AIRLIE_TELEGRAM_AUDIO_API_KEY Env entry — stays the thing that names the key.
+    assert set(audio) == {"provider", "model", "base_url"}
