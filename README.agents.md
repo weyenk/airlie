@@ -1,9 +1,12 @@
 
-> **Deep reference:** This is the detailed technical README. For the human-facing overview, see [README.md](README.md). For agent guidance, see [AGENTS.md](AGENTS.md). Official user docs: [docs/user/](docs/user/).
-
 <p align="center">
   <img src="docs/readme/wordart.png" alt="airlie" width="420" />
 </p>
+
+> **The deep reference, written for agents.** The full product detail lives here: every tab, the complete
+> task table, the API routes, topologies, configuration, the prompts hub, and repository-chat VMs. This is
+> not the front door — for a human-readable overview start at [`README.md`](README.md), and for the rules an
+> agent follows inside this codebase (layout, the don'ts, the test gate) read [`AGENTS.md`](AGENTS.md).
 
 airlie is an agentic workflow platform: board, chat, roles, topologies and the Job Bus around work you want
 done. Today it runs development workflows end to end — from a card through planning, build and review to PR.
