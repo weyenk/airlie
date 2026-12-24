@@ -107,8 +107,13 @@ on the way failed — it rolls back to the digest the file named before and recr
 
 Both services take the same digest, because serve and the adapter are the same wheel: a stack running a
 new serve beside a stale adapter has shipped half a release. That also means the stack directory's
-`docker-compose.yml` must be the one from this release: the script refuses, before it changes anything,
-when that file does not define both services.
+`docker-compose.yml` must define both services: the script refuses, before it changes anything, when it
+does not.
+
+**On a box that already runs airlie, add the `telegram` service to its compose file; do not replace the
+file.** This one keeps state in the named volume `airlie-state` and reads `./airlie.yaml`. A stack that
+bind-mounts other paths would come up on an empty volume, with its accounts, threads and board out of
+sight. Give the new service the same config, prompts and state mounts that box's `airlie` service has.
 
 The adapter holds no port, so there is no `/health` to poll for it. The script watches
 `airlie-telegram` for a few seconds, says whether it stayed up without restarting, and does not gate

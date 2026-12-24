@@ -194,7 +194,7 @@ def main() -> int:
     if missing:
         print(
             f"refusing: {stack_dir}/{COMPOSE_FILE} on {host} defines no service {', '.join(missing)}; "
-            "copy this release's deploy/homenet/docker-compose.yml there first",
+            "add it from this release's deploy/homenet/docker-compose.yml, keeping that file's own mounts",
             file=sys.stderr,
         )
         return 2
