@@ -1,12 +1,9 @@
 
+> **Deep reference:** This is the detailed technical README. For the human-facing overview, see [README.md](README.md). For agent guidance, see [AGENTS.md](AGENTS.md). Official user docs: [docs/user/](docs/user/).
+
 <p align="center">
   <img src="docs/readme/wordart.png" alt="airlie" width="420" />
 </p>
-
-> **This is the deep reference, not the front door.** For a human-readable overview, start at
-> [`README.md`](README.md). Agents: [`AGENTS.md`](AGENTS.md) is the operating manual (rules, layout, test
-> gate). This file keeps the full product detail: every tab, the complete task table, the API routes,
-> topologies, configuration, the prompts hub, and repository-chat VMs.
 
 airlie is an agentic workflow platform: board, chat, roles, topologies and the Job Bus around work you want
 done. Today it runs development workflows end to end — from a card through planning, build and review to PR.
@@ -583,6 +580,15 @@ task gpu:limit
 ```
 
 `task doctor` tells you if it is missing.
+
+## Documentation
+
+- **[User documentation](docs/user/)** — Official docs for users: installation, core concepts, using the Studio, running workflows, configuration, integrations, troubleshooting
+- **[Getting started guide](docs/user/getting-started.md)** — Your first 15 minutes with Airlie
+- **[Core concepts](docs/user/concepts.md)** — Roles, workflows, topologies, the board, chat, engines
+- **[Using the Studio](docs/user/studio.md)** — Detailed guide to the web interface
+
+For agent-facing documentation (how AI agents should interact with the codebase), see [`AGENTS.md`](AGENTS.md).
 
 ## License
 
