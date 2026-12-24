@@ -184,6 +184,12 @@ class TelegramStore:
         self.conn.execute("delete from accounts where telegram_user_id = ?", (telegram_user_id,))
         self.conn.execute("delete from chats where telegram_user_id = ?", (telegram_user_id,))
         self.conn.execute("delete from confirmations where telegram_user_id = ?", (telegram_user_id,))
+        # Everything this person owned follows them out: topic threads, a managed bot's credential, and
+        # their business connections. Leaving any behind would keep acting for a revoked account.
+        self.conn.execute("delete from topic_chats where telegram_user_id = ?", (telegram_user_id,))
+        self.conn.execute("delete from managed_bots where telegram_user_id = ?", (telegram_user_id,))
+        self.conn.execute("delete from business_connections where telegram_user_id = ?", (telegram_user_id,))
+        self.conn.execute("delete from bot2bot_rate where sender_key = ?", (f"bot:{telegram_user_id}",))
 
     # ---- chats ----
     def chat(self, telegram_user_id: str, chat_id: str) -> ChatRow | None:

@@ -770,3 +770,18 @@ def test_a_cut_stream_becomes_airlie_http() -> None:
         assert raised.value.status == 0
     finally:
         asyncio.run(client.close())
+
+
+def test_dropping_an_account_takes_its_topic_managed_and_business_rows(tmp_path: Path) -> None:
+    store = TelegramStore(tmp_path / "tg.sqlite")
+    store.save_account("111", "u-1", "raw")
+    store.save_topic_chat(TopicChatRow("t1", "111", "222", "7", "plain", "", "ops"))
+    store.save_managed("111", "helper", "secret-token")
+    store.save_business("c1", "111", {"can_reply": True}, True)
+    store.rate_allow("bot:111", 1.0, 3600.0, 5)
+    store.drop_account("111")
+    assert store.topic_chat("111", "222", "7") is None
+    assert store.get_managed("111") is None
+    assert store.get_business("c1") is None
+    assert store.conn.execute("select count(*) from bot2bot_rate").fetchone()[0] == 0
+    store.close()
