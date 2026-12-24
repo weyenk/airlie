@@ -146,6 +146,11 @@ tasks:
     cmds:
       - '{{.RUN}} airlie bridge {{.CLI_ARGS}}'
 
+  telegram:
+    desc: "Telegram adapter against loopback task serve: outbound polling by default (no public URL); a webhook only when telegram.public_url is set (docs/integrations/telegram.md)"
+    cmds:
+      - '{{.RUN}} airlie telegram {{.CLI_ARGS}}'
+
   # Shared by install/restart/uninstall: stop a leftover `airlie serve` on 8090 so launchd can bind (and so
   # uninstall does not leave an orphan). Only signals listeners whose cmdline is airlie serve — never a random PID.
   # Prefer the `uv run` parent when present so the child does not get reaped into a weird half-state.

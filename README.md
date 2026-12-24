@@ -50,7 +50,7 @@ Open `http://127.0.0.1:8090`. For the first account, run `task auth:admin` to cr
 | Use the Studio tabs | [docs/user/studio.md](docs/user/studio.md) |
 | Browse the full user documentation | [docs/user/README.md](docs/user/README.md) |
 | Work on the codebase as an agent | [AGENTS.md](AGENTS.md) |
-| See API routes, topology internals, and the full task reference | [README.dev.md](README.dev.md) |
+| See API routes, topology internals, and the full task reference | [README.agents.md](README.agents.md) |
 
 ## License
 

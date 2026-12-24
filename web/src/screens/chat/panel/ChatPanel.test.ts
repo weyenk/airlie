@@ -339,7 +339,7 @@ test("coming back to the page polls at once", async () => {
 });
 
 test("refresh repositories asks with refresh true", async () => {
-  const server = panelServer({ linked: true, login: "weyenk", githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }] });
+  const server = panelServer({ linked: true, login: "weyenk", githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }] });
   const { w } = await open();
   await w.get('[data-test="refresh-repos"]').trigger("click");
   await flushPromises();
@@ -350,7 +350,7 @@ test("a source error shows its line and keeps the last list", async () => {
   panelServer({
     linked: true,
     login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }],
+    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
     sourceError: "GitHub is slow right now",
   });
   const { w } = await open();
@@ -362,7 +362,7 @@ test("disconnect github returns to connect", async () => {
   const server = panelServer({
     linked: true,
     login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }],
+    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
   });
   const { w } = await open();
   await w.findAll("button").find((b) => b.text().includes("Disconnect GitHub"))!.trigger("click");
@@ -375,7 +375,7 @@ test("github repositories cannot be unpinned but extras can", async () => {
   panelServer({
     linked: true,
     login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }],
+    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
     pins: ["local/only"],
     repos: ["local/only"],
     threads: [REPO("r1", "weyenk/airlie", 1, "gh"), REPO("r2", "local/only", 2, "local")],
@@ -391,7 +391,7 @@ test("the pin picker offers only local checkouts", async () => {
   panelServer({
     linked: true,
     login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }],
+    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
     repos: ["local/only"],
   });
   const { w } = await open();
@@ -404,7 +404,7 @@ test("chats of a repository no longer listed stay under other repositories", asy
   panelServer({
     linked: true,
     login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }],
+    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
     threads: [REPO("g", "gone/repo", 10, "orphan chat")],
   });
   const { w } = await open();
@@ -417,7 +417,7 @@ test("plain chats appear before repository headings when both exist", async () =
   panelServer({
     linked: true,
     login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }],
+    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
     pins: ["weyenk/airlie"],
     threads: [thread("p1", { title: "plain one" }), REPO("r1", "weyenk/airlie", 1, "repo chat")],
   });
@@ -432,7 +432,7 @@ test("plain chats are not nested under the github section", async () => {
   panelServer({
     linked: true,
     login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }],
+    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
     threads: [thread("p1", { title: "plain one" })],
   });
   const { w } = await open();
@@ -447,7 +447,7 @@ test("github connect and disconnect sit in the footer after repositories", async
   panelServer({
     linked: true,
     login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }],
+    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
     pins: ["weyenk/airlie"],
     threads: [thread("p1", { title: "plain one" }), REPO("r1", "weyenk/airlie", 1, "repo chat")],
   });
@@ -457,117 +457,6 @@ test("github connect and disconnect sit in the footer after repositories", async
   expect(html.indexOf('aria-label="weyenk/airlie"')).toBeLessThan(html.indexOf('data-test="github-footer"'));
   expect(w.get('[data-test="github-footer"]').text()).toContain("@weyenk");
   expect(w.get('[data-test="github-footer"]').text()).toContain("Disconnect GitHub");
-});
-
-test("manage repositories opens a dialog listing the source's repositories", async () => {
-  const server = panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [
-      { repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" },
-      { repo: "weyenk/scratch", private: false, push: true, hidden: false, url: "" },
-    ],
-  });
-  const { w } = await open();
-  await w.get('[data-test="manage-repos"]').trigger("click");
-  await flushPromises();
-  const dialog = document.body.querySelector('[data-test="manage-repos-dialog"]'); // the dialog portals to the body
-  expect(dialog).not.toBeNull();
-  expect(dialog!.textContent).toContain("weyenk/airlie");
-  expect(dialog!.textContent).toContain("weyenk/scratch");
-  expect(dialog!.querySelectorAll('[role="switch"]')).toHaveLength(2);
-  expect(server.calls.some((c) => c.url.includes("/repos/"))).toBe(false); // opening changes nothing
-});
-
-test("hiding a repository from the dialog asks PUT and the panel stops listing it", async () => {
-  const server = panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [
-      { repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" },
-      { repo: "weyenk/scratch", private: false, push: true, hidden: false, url: "" },
-    ],
-    threads: [REPO("r1", "weyenk/scratch", 5, "scratch chat")],
-  });
-  const { w } = await open();
-  expect(w.text()).toContain("scratch chat");
-
-  await w.get('[data-test="manage-repos"]').trigger("click");
-  await flushPromises();
-  const dialog = () => document.body.querySelector('[data-test="manage-repos-dialog"]')!;
-  const hideSwitch = dialog().querySelector('[aria-label="Hide weyenk/scratch"]') as HTMLButtonElement;
-  await hideSwitch.click();
-  await flushPromises();
-  // hiding asks for confirmation first
-  const confirm = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Hide repository");
-  expect(confirm).toBeDefined();
-  confirm!.click();
-  await flushPromises();
-
-  expect(server.calls.some((c) => c.method === "PUT" && c.url.includes("/repos/weyenk/scratch/hidden"))).toBe(true);
-  expect(server.hiddenRepos).toEqual(["weyenk/scratch"]);
-  // hiding leaves the panel's pinned/other lists, but a chat of a hidden repository still stays listed:
-  // the chat is on disk and comes back with the repository (the mockup's rule)
-  await flushPromises();
-  expect(w.text()).toContain("scratch chat");
-  const groups = w.findAll("section").map((s) => s.attributes("aria-label"));
-  expect(groups).toContain("Other repositories");
-});
-
-test("the dialog's filter narrows to hidden repositories and restoring brings one back", async () => {
-  const server = panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [
-      { repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" },
-      { repo: "weyenk/scratch", private: false, push: true, hidden: false, url: "" },
-    ],
-    hiddenRepos: ["weyenk/scratch"],
-  });
-  const { w } = await open();
-  await w.get('[data-test="manage-repos"]').trigger("click");
-  await flushPromises();
-  const dialog = () => document.body.querySelector('[data-test="manage-repos-dialog"]')!;
-
-  const select = dialog().querySelector("select") as HTMLSelectElement;
-  select.value = "hidden";
-  select.dispatchEvent(new Event("change"));
-  await flushPromises();
-  expect(dialog().querySelector('[data-repo="weyenk/scratch"]')).not.toBeNull();
-  expect(dialog().querySelector('[data-repo="weyenk/airlie"]')).toBeNull();
-
-  const show = dialog().querySelector('[aria-label="Show weyenk/scratch"]') as HTMLButtonElement;
-  await show.click();
-  await flushPromises();
-  expect(server.calls.some((c) => c.method === "DELETE" && c.url.includes("/repos/weyenk/scratch/hidden"))).toBe(true);
-  expect(server.hiddenRepos).toEqual([]);
-  expect(w.find('section[aria-label="weyenk/scratch"]').exists()).toBe(true);
-});
-
-test("a hidden pinned local checkout leaves the panel and can be restored from the dialog", async () => {
-  const server = panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "" }],
-    pins: ["local/only"],
-    repos: ["local/only"],
-    hiddenRepos: ["local/only"],
-  });
-  const { w } = await open();
-  expect(w.find('section[aria-label="local/only"]').exists()).toBe(false);
-
-  await w.get('[data-test="manage-repos"]').trigger("click");
-  await flushPromises();
-  const dialog = () => document.body.querySelector('[data-test="manage-repos-dialog"]')!;
-  const row = dialog().querySelector('[data-repo="local/only"]');
-  expect(row).not.toBeNull();
-  expect(row!.textContent).toContain("Hidden");
-
-  const show = dialog().querySelector('[aria-label="Show local/only"]') as HTMLButtonElement;
-  await show.click();
-  await flushPromises();
-  expect(server.hiddenRepos).toEqual([]);
-  expect(w.find('section[aria-label="local/only"]').exists()).toBe(true);
 });
 
 test("unlinked github connect appears in the panel footer", async () => {

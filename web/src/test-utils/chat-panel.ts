@@ -13,8 +13,6 @@ export type PanelServer = {
   pins: string[];
   /** Local checkout names a person may pin. */
   repos: string[];
-  /** Repositories the person hid from their own lists; the server keeps listing them with `hidden: true`. */
-  hiddenRepos: string[];
   linked: boolean;
   login: string | null;
   githubRepos: SourceRepo[];
@@ -42,7 +40,6 @@ export type PanelServer = {
 };
 
 function personRepos(server: PanelServer) {
-  const hidden = new Set(server.hiddenRepos);
   return {
     sources: [
       {
@@ -50,14 +47,13 @@ function personRepos(server: PanelServer) {
         title: "GitHub",
         linked: server.linked,
         login: server.login,
-        repositories: server.githubRepos.map((r) => ({ ...r, hidden: r.hidden || hidden.has(r.repo) })),
+        repositories: server.githubRepos,
         error: server.sourceError,
         listed_at: server.linked ? 1 : null,
       },
     ],
     extras: [...server.pins],
     extra_candidates: [...server.repos],
-    hidden_repos: [...server.hiddenRepos],
   };
 }
 
@@ -67,7 +63,6 @@ export function panelServer(init: Partial<Omit<PanelServer, "link">> & { link?: 
     threads: [],
     pins: [],
     repos: [],
-    hiddenRepos: [],
     linked: false,
     login: null,
     githubRepos: [],
@@ -152,22 +147,13 @@ export function panelServer(init: Partial<Omit<PanelServer, "link">> & { link?: 
         server.linked = true;
         server.login = "weyenk";
         if (!server.githubRepos.length) {
-          server.githubRepos = [{ repo: "weyenk/airlie", private: true, push: true, hidden: false, url: "https://github.com/weyenk/airlie" }];
+          server.githubRepos = [{ repo: "weyenk/airlie", private: true, push: true, url: "https://github.com/weyenk/airlie" }];
         }
         return Response.json({ state: "linked", login: "weyenk" });
       }
       const interval =
         server.link.slowAfter !== null && server.link.pollCount >= server.link.slowAfter ? server.link.slowInterval : server.link.interval;
       return Response.json({ state: "pending", interval }, { status: 202 });
-    }
-    if (url.startsWith("/v1/airlie/chat/sources/github_app/repos/")) {
-      // PUT hides, DELETE restores; the server answers the route for any listed repository
-      const repo = decodeURIComponent(url.slice("/v1/airlie/chat/sources/github_app/repos/".length).replace(/\/hidden$/, ""));
-      if (method === "PUT") {
-        if (server.hiddenRepos.includes(repo)) return Response.json({ detail: `${repo} is already hidden` }, { status: 409 });
-        server.hiddenRepos.push(repo);
-      } else server.hiddenRepos = server.hiddenRepos.filter((p) => p !== repo);
-      return new Response(null, { status: 204 });
     }
     if (url === "/v1/airlie/chat/sources/github_app/link" && method === "DELETE") {
       server.linked = false;

@@ -3,7 +3,7 @@
 
 import { request } from "./index";
 
-export type SourceRepo = { repo: string; private: boolean; push: boolean; url: string; hidden: boolean };
+export type SourceRepo = { repo: string; private: boolean; push: boolean; url: string };
 
 export type SourceView = {
   name: string;
@@ -18,12 +18,7 @@ export type SourceView = {
   fix?: string;
 };
 
-export type PersonRepos = {
-  sources: SourceView[];
-  extras: string[];
-  extra_candidates: string[];
-  hidden_repos?: string[];
-};
+export type PersonRepos = { sources: SourceView[]; extras: string[]; extra_candidates: string[] };
 
 export type LinkStart = {
   link_id: string;
@@ -53,22 +48,4 @@ export function pollLink(source: string, linkId: string): Promise<LinkPoll> {
 
 export function unlink(source: string): Promise<void> {
   return request<void>(`/v1/airlie/chat/sources/${encodeURIComponent(source)}/link`, { method: "DELETE" });
-}
-
-/** Hide `repo` from the person's own lists; it stays connected to GitHub and its chats stay on disk. */
-export function hideRepo(source: string, repo: string): Promise<void> {
-  const [owner, name] = repo.split("/");
-  return request<void>(
-    `/v1/airlie/chat/sources/${encodeURIComponent(source)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/hidden`,
-    { method: "PUT" },
-  );
-}
-
-/** Restore a hidden repository to the person's lists. */
-export function unhideRepo(source: string, repo: string): Promise<void> {
-  const [owner, name] = repo.split("/");
-  return request<void>(
-    `/v1/airlie/chat/sources/${encodeURIComponent(source)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/hidden`,
-    { method: "DELETE" },
-  );
 }

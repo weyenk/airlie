@@ -11,9 +11,7 @@ function onOpen(open: boolean) {
 
 <template>
   <Dialog :open="confirmState.open" @update:open="onOpen">
-    <!-- A confirm opened from inside another dialog must stack above it: same z-50 would let the opener's
-         later-teleported overlay paint over this prompt. z-60 keeps it on top without touching the opener. -->
-    <DialogContent :show-close-button="false" overlay-class="z-[60]" content-class="z-[60]">
+    <DialogContent :show-close-button="false">
       <DialogHeader>
         <DialogTitle>{{ confirmState.title }}</DialogTitle>
         <DialogDescription>{{ confirmState.message }}</DialogDescription>

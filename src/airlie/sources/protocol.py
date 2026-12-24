@@ -40,8 +40,6 @@ class SourceRepo:
     private: bool
     push: bool
     url: str
-    hidden: bool = False
-    """This person hid it from their own lists; it stays connected to the source."""
 
 
 class SourceError(RuntimeError):

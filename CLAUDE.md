@@ -4,10 +4,11 @@ Never include sensitive information (API keys, tokens) in code or commits.
 
 ## Read AGENTS.md first
 
-[`AGENTS.md`](AGENTS.md) is the canonical agent map for this repo and is auto-loaded for Qwen Code and VS Code
-chat — it is **not** auto-loaded for Claude Code. Read it once at the start of a session: it holds the layout
-table, the configuration merge order, the Do-Not list, and the full test gate. Do not duplicate its content here
-or in commits to it; keep this file to commands and orientation.
+[`AGENTS.md`](AGENTS.md) is the canonical agent manual for this repo and is auto-loaded for Qwen Code and VS
+Code chat — it is **not** auto-loaded for Claude Code. Read it once at the start of a session: it holds the
+prime directives, the layout table, the configuration merge order, the Do-Not list, the prompts-hub rules, the
+full test gate, and the *Done means* checklist. Do not duplicate its content here or in commits to it; keep
+this file to commands and orientation.
 
 ## Commands
 

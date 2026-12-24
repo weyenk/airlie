@@ -119,7 +119,7 @@ Go to the **Metrics** tab to see:
 - **Read the [core concepts](README.md#core-concepts)** to understand roles, workflows, and topologies
 - **Explore the [Studio tabs](README.md#using-the-studio)** in detail
 - **Learn about [integrations](README.md#integrations)** with VS Code, Cursor, and other tools
-- **Read the deep reference** at [`README.dev.md`](../../README.dev.md) for API routes and internals
+- **Read the deep reference** at [`README.agents.md`](../../README.agents.md) for API routes and internals
 
 ## Tips
 

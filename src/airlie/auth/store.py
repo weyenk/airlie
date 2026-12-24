@@ -114,6 +114,13 @@ create table if not exists credentials (
 create table if not exists sessions (
     digest text primary key, user_id text not null references users(id) on delete cascade,
     expires_at real not null);
+create table if not exists telegram_links (
+    digest text primary key, user_id text not null references users(id) on delete cascade,
+    telegram_user_id text unique, expires_at real not null, created_at real not null);
+create table if not exists telegram_tokens (
+    digest text primary key, user_id text not null references users(id) on delete cascade,
+    link_digest text not null references telegram_links(digest) on delete cascade,
+    created_at real not null);
 create table if not exists push_subscriptions (
     endpoint text primary key, user_id text not null references users(id) on delete cascade,
     p256dh text not null, auth text not null, created_at real not null);
@@ -122,11 +129,6 @@ create table if not exists notification_settings (
     enabled integer not null, primary key (user_id, kind));
 -- no foreign key: the bootstrap admin and the API key pin too, and are no row of users
 create table if not exists chat_pins (
-    user_id text not null, repo text not null collate nocase, created_at real not null,
-    primary key (user_id, repo));
--- a repository a person hid from their own lists: it stays connected to its source and its chats stay on
--- disk, it just leaves the panel until restored. No foreign key, as chat_pins and source_links above.
-create table if not exists repo_hidden (
     user_id text not null, repo text not null collate nocase, created_at real not null,
     primary key (user_id, repo));
 -- no foreign key, as chat_pins: the admin key and the bootstrap admin link too
@@ -171,6 +173,10 @@ VIA_OIDC = "oidc"
 
 def _digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+class TelegramLinkConflict(ValueError):
+    """The Telegram identity or airlie person already has an active link."""
 
 
 class AuthStore:
@@ -235,7 +241,6 @@ class AuthStore:
     def delete_user(self, id: str) -> None:
         self.conn.execute("delete from users where id = ?", (id,))
         self.conn.execute("delete from chat_pins where user_id = ?", (id,))
-        self.conn.execute("delete from repo_hidden where user_id = ?", (id,))
         self.conn.execute("delete from source_links where user_id = ?", (id,))
 
     # ---- email and password ----
@@ -329,6 +334,90 @@ class AuthStore:
         if row is None or row[1] < self._now():
             return None
         return self.user(row[0])
+
+    # ---- Telegram channel links ----
+    def make_telegram_link(self, user_id: str, hours: float = 24) -> str:
+        if self.user(user_id) is None:
+            raise ValueError(f"no user with id {user_id!r}")
+        code = secrets.token_urlsafe(32)
+        self.conn.execute(
+            "insert into telegram_links (digest, user_id, telegram_user_id, expires_at, created_at) "
+            "values (?, ?, null, ?, ?)",
+            (_digest(code), user_id, self._now() + hours * 3600, self._now()),
+        )
+        return code
+
+    def take_telegram_link(
+        self, code: str, telegram_user_id: str, *, expected_user_id: str | None = None
+    ) -> tuple[User, str] | None:
+        """Consume a pending code and issue its one-time bearer credential.
+
+        The raw code and credential are returned only to the caller; the auth database keeps their digests.
+        A bound link is the revocation record: unlinking deletes it and, through the cascade, the credential
+        it issued. One Telegram account may hold one credential, and so may one person, so a second link
+        attempt for either raises `TelegramLinkConflict` instead of forking the identity.
+        """
+        self.conn.execute("begin immediate")
+        try:
+            row = self.conn.execute(
+                "select user_id, digest, expires_at from telegram_links "
+                "where digest = ? and telegram_user_id is null",
+                (_digest(code),),
+            ).fetchone()
+            if (
+                row is None
+                or row[2] < self._now()
+                or (expected_user_id is not None and row[0] != expected_user_id)
+            ):
+                self.conn.execute("rollback")
+                return None
+            existing = self.conn.execute(
+                "select 1 from telegram_links where telegram_user_id = ? "
+                "union select 1 from telegram_links where user_id = ? and telegram_user_id is not null",
+                (telegram_user_id, row[0]),
+            ).fetchone()
+            if existing is not None:
+                raise TelegramLinkConflict("that person or Telegram account is already linked")
+            user = self.user(str(row[0]))
+            if user is None:
+                self.conn.execute("rollback")
+                return None
+            token = secrets.token_urlsafe(32)
+            self.conn.execute(
+                "insert into telegram_tokens (digest, user_id, link_digest, created_at) values (?, ?, ?, ?)",
+                (_digest(token), user.id, row[1], self._now()),
+            )
+            self.conn.execute(
+                "update telegram_links set telegram_user_id = ? where digest = ?",
+                (telegram_user_id, row[1]),
+            )
+            self.conn.execute("commit")
+        except BaseException:
+            self.conn.execute("rollback")
+            raise
+        return user, token
+
+    def telegram_user_by_token(self, token: str) -> User | None:
+        row = self.conn.execute(
+            "select user_id from telegram_tokens where digest = ?", (_digest(token),)
+        ).fetchone()
+        return None if row is None else self.user(str(row[0]))
+
+    def telegram_user(self, telegram_user_id: str) -> User | None:
+        row = self.conn.execute(
+            "select user_id from telegram_links where telegram_user_id = ?", (telegram_user_id,)
+        ).fetchone()
+        return None if row is None else self.user(str(row[0]))
+
+    def unlink_telegram(self, telegram_user_id: str) -> bool:
+        cur = self.conn.execute("delete from telegram_links where telegram_user_id = ?", (telegram_user_id,))
+        return cur.rowcount > 0
+
+    def unlink_telegram_user(self, user_id: str) -> bool:
+        cur = self.conn.execute(
+            "delete from telegram_links where user_id = ? and telegram_user_id is not null", (user_id,)
+        )
+        return cur.rowcount > 0
 
     # ---- credentials ----
     def add_credential(self, cred: Credential) -> None:
@@ -534,26 +623,6 @@ class AuthStore:
         """False when `repo` was not pinned."""
         cur = self.conn.execute("delete from chat_pins where user_id = ? and repo = ?", (user_id, repo))
         return cur.rowcount > 0
-
-    # ---- the repositories a person hid from their own lists ----
-    def hide_repo(self, user_id: str, repo: str) -> None:
-        """Hide `repo` from the person's lists; one already hidden keeps its place and its spelling."""
-        self.conn.execute(
-            "insert into repo_hidden (user_id, repo, created_at) values (?, ?, ?) on conflict do nothing",
-            (user_id, repo, self._now()),
-        )
-
-    def unhide_repo(self, user_id: str, repo: str) -> bool:
-        """False when `repo` was not hidden."""
-        cur = self.conn.execute("delete from repo_hidden where user_id = ? and repo = ?", (user_id, repo))
-        return cur.rowcount > 0
-
-    def hidden_repos(self, user_id: str) -> list[str]:
-        """This person's hidden repositories ("owner/name"), in the order they were hidden."""
-        rows = self.conn.execute(
-            "select repo from repo_hidden where user_id = ? order by created_at, rowid", (user_id,)
-        ).fetchall()
-        return [r[0] for r in rows]
 
     # ---- linked repository-source accounts ----
     def link(self, user_id: str, source: str) -> SourceLink | None:
