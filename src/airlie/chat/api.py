@@ -28,6 +28,7 @@ from airlie.chat.confirm import Answered, Approval, Confirmations, answered_note
 from airlie.chat.engine_probe import EngineOffline
 from airlie.chat.hooks import Hooks, TurnContext, TurnRefused
 from airlie.chat.kinds import ChatKind, KindUnavailable, registry_for
+from airlie.chat.replay import Replay
 from airlie.chat.repo_session import NoAccess, RepoSessions, session_branch, valid_repo
 from airlie.chat.repo_tools import RepoChat
 from airlie.chat.stream import DONE, STREAM_HEADERS, sse
@@ -294,10 +295,14 @@ def error(message: str, status: int) -> JSONResponse:
 
 @dataclass
 class Running:
-    """One turn in flight: the handle that stops it and an event set once the turn's cleanup has run."""
+    """One turn in flight: the handle that stops it, an event set once the turn's cleanup has run, and the
+    chunks it has sent."""
 
     handle: TurnHandle = field(default_factory=TurnHandle)
     done: asyncio.Event = field(default_factory=asyncio.Event)
+    replay: Replay = field(default_factory=Replay)
+    """Every chunk of this turn, from its first, so a client that comes back (a reload, another tab) can read
+    the reply where it left off; `cleanup` closes it when the turn is over."""
 
 
 class Busy:
@@ -554,6 +559,7 @@ def chat_router(
                 for engine in engines:
                     await engine.stop()
             finally:
+                turn.replay.close()  # whoever is reading this turn along gets what it said, and then the end
                 busy.release(thread.id)
                 publish("chat", None)
 
@@ -759,6 +765,7 @@ def chat_router(
                     clock=clock,
                     status=manager.status,
                     handle=turn.handle,
+                    replay=turn.replay,
                     around=around,
                     around_status=chat.vm_name if chat is not None else None,
                 ):
@@ -1041,6 +1048,25 @@ def chat_router(
                 else cfg.chat.kinds.plain.ask_first
             ),
         }
+
+    @router.get("/v1/airlie/chat/threads/{thread_id}/stream")
+    async def thread_stream(thread_id: str, request: Request) -> Any:
+        """The turn this thread is running, from its very first chunk: the way back in for a client that lost
+        its stream (a reload, another tab, another device). It reads what it missed and then whatever comes,
+        to the turn's end. 204 when no turn is running, so the caller reads the saved thread instead. Reading
+        along neither starts nor stops the turn, and a reader that goes away is not a disconnect of its own:
+        only the turn's first stream and Stop have anything to say about that."""
+        principal = principal_of(request)
+        if principal is None:
+            return error("not signed in", 401)
+        try:
+            threads.get(thread_id, principal.user_id)
+        except ThreadNotFound:
+            return error("no such thread", 404)
+        turn = busy.get(thread_id)
+        if turn is None:
+            return Response(status_code=204)
+        return StreamingResponse(turn.replay.follow(), media_type="text/event-stream", headers=STREAM_HEADERS)
 
     @router.post("/v1/airlie/chat/threads/{thread_id}/stop")
     async def stop_thread(thread_id: str, request: Request) -> Any:

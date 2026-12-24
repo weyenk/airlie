@@ -671,6 +671,54 @@ async def test_a_disconnect_lets_the_turn_finish_save_and_free_the_thread(tmp_pa
         ).status_code == 200  # thread freed
 
 
+# --- a client that comes back -------------------------------------------------------------------------------
+
+
+async def test_a_client_that_comes_back_reads_the_running_turn_from_its_start(tmp_path: Path) -> None:
+    """The chat a reload finds: the message that started the turn is already in the thread, and the turn it
+    missed is readable from its very first chunk and follows to the same end."""
+    manager, _ = managed(tmp_path)
+    release = asyncio.Event()
+    app = app_for(tmp_path, ScriptedUpstream(Hang("partial", then=release)), manager=manager)
+    turn = ASGIClient(app, "/v1/airlie/chat/turn", turn_body("the prompt"))
+    await turn.until(b"partial")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, client=LOOPBACK), base_url="http://t"
+    ) as c:
+        t = (await c.get("/v1/airlie/chat/threads/t1")).json()
+        assert t["running"] is True  # the thread says so, which is what tells a client to attach
+        assert [m["role"] for m in t["messages"]] == ["user"]  # its answer is still being written
+        reading = asyncio.create_task(c.get("/v1/airlie/chat/threads/t1/stream"))
+        await let_the_loop_run()
+        release.set()
+        r = await asyncio.wait_for(reading, 5)
+        assert r.status_code == 200 and r.headers["x-vercel-ai-ui-message-stream"] == "v1"
+        assert kinds(r.text)[:2] == ["start", "start-step"]  # from the turn's first chunk, not from now
+        assert text_of(r.text) == "partial done"
+        assert r.text.rstrip().endswith("data: [DONE]")  # to its end, like the stream it stands in for
+        await let_the_loop_run()
+        assert (await c.get("/v1/airlie/chat/threads/t1")).json()["running"] is False
+
+
+async def test_the_stream_a_client_comes_back_to_is_only_its_own(tmp_path: Path) -> None:
+    """Asked signed out, or for a thread that is not yours, it says nothing — not even whether a turn runs.
+    Once the turn is over there is nothing to attach to, and 204 says so."""
+    store = AuthStore(tmp_path / "auth.sqlite")
+    pat, sam = store.add_user("Pat", "member"), store.add_user("Sam", "member")
+    as_pat = {"Cookie": f"{SESSION_COOKIE}={store.make_session(pat.id, 30)}"}
+    as_sam = {"Cookie": f"{SESSION_COOKIE}={store.make_session(sam.id, 30)}"}
+    app = app_for(tmp_path, ScriptedUpstream(Text("hi")), auth_store=store)
+    stream = "/v1/airlie/chat/threads/t1/stream"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, client=ELSEWHERE), base_url="http://t"
+    ) as c:
+        assert (await c.post("/v1/airlie/chat/turn", json=turn_body(), headers=as_pat)).status_code == 200
+        assert (await c.get(stream)).status_code == 401
+        assert (await c.get(stream, headers=as_sam)).status_code == 404
+        assert (await c.get("/v1/airlie/chat/threads/ghost/stream", headers=as_pat)).status_code == 404
+        assert (await c.get(stream, headers=as_pat)).status_code == 204  # the turn is over: read the thread
+
+
 # --- the thread routes --------------------------------------------------------------------------------------
 
 

@@ -1,18 +1,20 @@
 """The Vue app's Chat in Chromium (/): the greeting, a streamed reply, a reply that is a JSON plan staying
-text, /clear opening a fresh chat, a cut stream, the thread the earlier app kept in the tab (read-only, as
-Legacy chat), the phone layout, and the tabs that stay reachable from a chat. The repository chat with its
-tool blocks and permission prompt is test_chat_redesign.py. Each check leaves its screenshot in
-test-results/e2e/evidence/ (conftest.Evidence)."""
+text, /clear opening a fresh chat, a cut stream, a page that comes back to a reply still running, the thread
+the earlier app kept in the tab (read-only, as Legacy chat), the phone layout, and the tabs that stay
+reachable from a chat. The repository chat with its tool blocks and permission prompt is
+test_chat_redesign.py. Each check leaves its screenshot in test-results/e2e/evidence/ (conftest.Evidence)."""
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 
 import pytest
 from playwright.sync_api import Page, Route
 
-from tests.e2e.conftest import STORY_KEY, Evidence, Server
+from tests.e2e.conftest import STORY_KEY, Evidence, Server, _serve
+from tests.support.serve_chat import ScriptedUpstream, Slow
 
 pytestmark = pytest.mark.e2e
 
@@ -89,6 +91,37 @@ def test_a_cut_stream_says_so_and_offers_retry(app_page: Page, server: Server, e
     evidence.expect(app_page.locator("[data-cut]"), "the cut is said, with a way on").to_be_visible()
     evidence.expect(app_page.get_by_role("button", name="Retry"), "Retry is offered").to_be_visible()
     evidence.expect(app_page.locator("[data-msg=user]"), "my message stays").to_have_text("tell me")
+
+
+@pytest.fixture
+def slow_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Server]:
+    """A server whose model answers a word every half second: the reply is still coming when the page goes."""
+    yield from _serve(
+        tmp_path_factory.mktemp("airlie"),
+        upstream=ScriptedUpstream(Slow("one two three four five six", pause_s=0.4)),
+    )
+
+
+def test_a_page_that_comes_back_goes_on_with_the_reply_still_running(
+    app_page: Page, slow_server: Server, evidence: Evidence
+) -> None:
+    """Leaving the page does not stop the turn. Back on it the chat holds the message that started the
+    turn, the same reply keeps coming where it left off, and it ends whole: no cut to explain, no reload to
+    wait for."""
+    open_chat(app_page, slow_server)
+    say(app_page, "count to six")
+    evidence.expect(reply(app_page), "the reply is coming").to_contain_text("one")
+    app_page.reload()
+    evidence.expect(app_page.locator("[data-msg=user]"), "the prompt is where it was").to_have_text(
+        "count to six"
+    )
+    evidence.expect(reply(app_page), "the reply went on and ended").to_contain_text(
+        "one two three four five six"
+    )
+    evidence.expect(app_page.locator("[data-cut]"), "nothing says the stream was cut").to_have_count(0)
+    evidence.expect(
+        app_page.get_by_role("button", name="Send"), "Send is back once the reply is whole"
+    ).to_be_visible()
 
 
 def test_a_reply_that_is_a_json_plan_is_text_never_a_plan_card(

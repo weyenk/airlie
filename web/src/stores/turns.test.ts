@@ -55,8 +55,16 @@ const detail = (row: ThreadRow, messages: StoredMessage[] = [], over: Partial<Th
 });
 
 type Reply = Response | Promise<Response> | Error;
-/** The server: history reads answer with `history()` (read each time), turns with `turn()`; every call is kept. */
-function serve(opts: { history: () => ThreadDetail | Error; turn?: () => Reply; stop?: () => Reply }) {
+/**
+ * The server: history reads answer with `history()` (read each time), turns with `turn()`, a client coming
+ * back to a running turn with `resume()` (204 when there is nothing to attach to); every call is kept.
+ */
+function serve(opts: {
+  history: () => ThreadDetail | Error;
+  turn?: () => Reply;
+  stop?: () => Reply;
+  resume?: () => Reply;
+}) {
   const calls: { url: string; method: string; body: unknown; headers: Record<string, string> }[] = [];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const raw = init?.body;
@@ -69,6 +77,7 @@ function serve(opts: { history: () => ThreadDetail | Error; turn?: () => Reply; 
     let reply: Reply;
     if (url === "/v1/airlie/chat/turn") reply = opts.turn!();
     else if (url.endsWith("/stop")) reply = opts.stop?.() ?? new Response(null, { status: 204 });
+    else if (url.endsWith("/stream")) reply = opts.resume?.() ?? new Response(null, { status: 204 });
     else {
       const d = opts.history();
       reply = d instanceof Error ? d : Response.json(d);
@@ -77,7 +86,11 @@ function serve(opts: { history: () => ThreadDetail | Error; turn?: () => Reply; 
     return reply;
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { calls, turns: () => calls.filter((c) => c.url === "/v1/airlie/chat/turn") };
+  return {
+    calls,
+    turns: () => calls.filter((c) => c.url === "/v1/airlie/chat/turn"),
+    resumes: () => calls.filter((c) => c.url.endsWith("/stream")),
+  };
 }
 
 beforeEach(() => {
@@ -208,6 +221,40 @@ test("a cut while the server still runs waits for the chat hint then shows the s
   feed.opts?.onChange({ topic: "chat", key: null });
   await vi.waitFor(() => expect(textOf(chat.messages[1])).toBe("Part, then the rest"));
   expect(reads()).toBe(before + 1);
+});
+
+test("a chat opened while its turn still runs goes back onto that turn's stream", async () => {
+  const running = detail(ROW, [user("u1", "do it")], { running: true });
+  const server = serve({
+    history: () => running,
+    resume: () => streamResponse(turnChunks("a1", textChunks("t1", "Part, then the rest"))),
+  });
+  const turns = useTurns();
+  const chat = turns.chatFor(ROW); // opened on a turn this page never sent: a reload, another tab
+
+  await vi.waitFor(() => expect(textOf(chat.messages[1] ?? { parts: [] })).toBe("Part, then the rest"));
+  expect(server.resumes().map((c) => c.url)).toEqual(["/v1/airlie/chat/threads/chat-1/stream"]);
+  expect(server.turns()).toHaveLength(0); // it attached to the running turn instead of sending anything
+  expect(chat.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+  expect(turns.cut(ROW.id)).toBe(false); // a stream that ended is not a cut
+  expect(turns.status(ROW.id)).toBe("ready");
+});
+
+test("a turn that ended while the page was away is read from the thread, with no cut to explain", async () => {
+  let saved = detail(ROW, [user("u1", "do it")], { running: true });
+  serve({ history: () => saved, resume: () => new Response(null, { status: 204 }) }); // nothing left to attach to
+  const turns = useTurns();
+  const chat = turns.chatFor(ROW);
+
+  await vi.waitFor(() => expect(turns.running(ROW.id)).toBe(true));
+  expect(chat.messages.map((m) => m.role)).toEqual(["user"]);
+  expect(turns.cut(ROW.id)).toBe(false);
+
+  saved = detail(ROW, [user("u1", "do it"), assistant("a1", [{ type: "text", text: "the whole reply" }])]);
+  feed.opts?.onChange({ topic: "chat", key: null }); // the hint the server sends as the turn frees the thread
+  await vi.waitFor(() => expect(textOf(chat.messages[1])).toBe("the whole reply"));
+  expect(turns.running(ROW.id)).toBe(false);
+  expect(turns.settling(ROW.id)).toBe(false);
 });
 
 test("retry resends the message and the thread holds it once", async () => {
@@ -378,7 +425,8 @@ test("reconnect while it settles starts no second wait", async () => {
   const turns = useTurns();
   turns.chatFor(ROW);
   await turns.reload(ROW.id);
-  const reads = () => server.calls.filter((c) => c.method === "GET").length;
+  // the settle loop's history reads: this thread says running, so coming back onto its stream is a call of its own
+  const reads = () => server.calls.filter((c) => c.method === "GET" && !c.url.endsWith("/stream")).length;
   const before = reads();
   const first = turns.reconnect(ROW.id);
   const second = turns.reconnect(ROW.id);

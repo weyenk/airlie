@@ -13,6 +13,7 @@ import pytest
 
 from airlie.auth.principal import Principal
 from airlie.chat.hooks import Hooks, ToolEvent, TurnContext, TurnSummary
+from airlie.chat.replay import Replay
 from airlie.chat.stream import DONE
 from airlie.chat.threads import StoredMessage, ThreadStore
 from airlie.chat.tools import TodoList, TodoTool
@@ -185,7 +186,12 @@ class Rig:
         return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
 
     def turn(
-        self, user_text: str = "hello", handle: TurnHandle | None = None, *, skill: str = ""
+        self,
+        user_text: str = "hello",
+        handle: TurnHandle | None = None,
+        *,
+        skill: str = "",
+        replay: Replay | None = None,
     ) -> AsyncIterator[str]:
         user = StoredMessage("u-1", "user", [{"type": "text", "text": user_text}], 1.0)
         ctx = TurnContext("t1", "u1", "plain", USER, system_prompt="SYSTEM")
@@ -203,6 +209,7 @@ class Rig:
             clock=self.clock,
             status=self.status,
             handle=handle,
+            replay=replay,
         )
 
     def saved(self) -> list[StoredMessage]:
@@ -682,6 +689,57 @@ async def test_an_anyio_cancel_scope_on_the_client_is_a_disconnect_not_a_stop(
     assert rig.engine.cancelled == []
     assert rig.saved()[1].parts == [{"type": "text", "text": "the whole answer"}]
     assert rig.holder.events[-1] == ("release", "chat-engine", "chat:t1")
+
+
+async def test_the_replay_mirrors_every_chunk_the_client_read(tmp_path: Path, role: RoleSpec) -> None:
+    rig = Rig(tmp_path, role, [Step(reply("Hello there"), words("Hello |there"))])
+    replay = Replay()
+
+    events = await collect(rig.turn(replay=replay))
+    replay.close()  # what the route's cleanup does when the turn is over
+
+    assert [c async for c in replay.follow()] == events
+
+
+async def test_the_replay_holds_the_turn_its_client_missed(tmp_path: Path, role: RoleSpec) -> None:
+    """The client's stream is cut while the turn runs; the turn is not. What the next reader of the replay
+    gets is the whole turn, from its `start`, so coming back to the chat reads the reply where it left off."""
+    gate = asyncio.Event()
+    rig = Rig(tmp_path, role, [Step(reply("the whole answer"), words("the |whole |answer"), gate=gate)])
+    replay = Replay()
+    reader = Reader(rig.turn(replay=replay), 4)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(reader.run)
+        await reader.reached.wait()
+        gate.set()
+        tg.cancel_scope.cancel()
+
+    replay.close()
+    seen = [c async for c in replay.follow()]
+
+    assert len(reader.got) < len(seen) and reader.got == seen[: len(reader.got)]  # it read the beginning only
+    assert DONE not in reader.got and seen[-1] == DONE  # it never saw the turn's end; the replay holds it
+    assert types(seen)[0] == "start"
+    assert "".join(c["delta"] for c in parse(seen) if c["type"] == "text-delta") == "the whole answer"
+
+
+async def test_the_message_is_in_the_thread_before_the_turns_first_chunk(
+    tmp_path: Path, role: RoleSpec
+) -> None:
+    """Whoever reads the chat while the turn runs finds the message that started it: a reload, another tab."""
+    gate = asyncio.Event()
+    rig = Rig(tmp_path, role, [Step(tokens=words("so|far"), gate=gate)])
+    reader = Reader(rig.turn(), 1)  # the `start` chunk: the turn has begun, its answer has not
+    task = asyncio.create_task(reader.run())
+
+    await reader.reached.wait()
+    assert [m.role for m in rig.saved()] == ["user"]
+    assert rig.saved()[0].parts == [{"type": "text", "text": "hello"}]
+
+    gate.set()
+    await task
+    assert [m.role for m in rig.saved()] == ["user", "assistant"]  # written once, not again at the end
 
 
 async def test_a_failure_that_is_not_an_engine_error_is_an_error_chunk_and_finish(

@@ -6,7 +6,9 @@ cannot.
 The turn runs in a task of its own and the generator only relays what it puts on a queue. A client that goes
 away (the generator is closed) does not stop the turn: it finishes, is saved, and `on_finish` hears
 `disconnected`. A turn that is cancelled is stopped: generation cancelled, the partial reply saved
-`interrupted`. Either way the engine hold is released and the user's message is saved."""
+`interrupted`. Either way the engine hold is released. The person's own message is saved before the turn's
+first chunk, and every chunk is mirrored to a `chat.replay.Replay`, so a client that comes back finds the chat
+as they left it and can read the turn from its start."""
 
 from __future__ import annotations
 
@@ -24,9 +26,10 @@ import anyio
 
 from airlie.chat.confirm import ANSWERED, NeedsApproval
 from airlie.chat.hooks import Hooks, ToolEvent, TurnContext, TurnSummary, Verdict
+from airlie.chat.replay import Replay
 from airlie.chat.stream import StreamWriter
 from airlie.chat.task_tool import OBSERVER, TaskObserver
-from airlie.chat.threads import StoredMessage, Thread, ThreadStore
+from airlie.chat.threads import StoredMessage, Thread, ThreadNotFound, ThreadStore
 from airlie.chat.tools import TodoList
 from airlie.config.schema import RoleSpec
 from airlie.engine.protocol import Engine
@@ -302,6 +305,9 @@ class _Run:
     _last_review_call: tuple[str, str] | None = None
     _review_nudges: int = 0
     handle: TurnHandle | None = None
+    replay: Replay | None = None
+    """Every chunk of this turn, mirrored here so a client that comes back can read it from its start."""
+    prompt_saved: bool = False  # the person's message is in the thread before the turn's first word
     around: Callable[[], AbstractAsyncContextManager[Any]] | None = None
     """Entered before the engine hold and left after the turn is saved: a repository chat's VM."""
     around_status: str | None = None
@@ -314,9 +320,12 @@ class _Run:
     def emit(self, chunks: list[str]) -> None:
         """Queue chunks for the client. The queue is unbounded on purpose: the turn is bounded (max_steps
         replies of at most max_tokens) and the chunks are small, so a slow reader costs a little memory and
-        never holds the engine; once the client is gone nothing is queued."""
-        if not self.gone:
-            for c in chunks:
+        never holds the engine; once the client is gone nothing is queued. The replay keeps them whatever the
+        reader does: the turn's own memory of what it said, so a client that comes back can watch it go on."""
+        for c in chunks:
+            if self.replay is not None:
+                self.replay.append(c)
+            if not self.gone:
                 self.out.put_nowait(c)
 
     def add_delta(self, kind: str, delta: str) -> None:
@@ -696,10 +705,24 @@ class _Run:
         if self.handle is not None:
             self.handle.settle()
 
+    def save_prompt(self) -> None:
+        """The person's message goes into the thread before the turn's first word, so a reload, another tab or
+        another device finds the chat as they left it: their message there, its answer still to come. The save
+        at the turn's end writes it too, and says so, if this one could not."""
+        if self.req.user_message is None:
+            return
+        try:
+            self.store.get(self.req.thread.id, self.req.thread.owner)  # nothing is written for a thread gone
+            self.store.append(self.req.thread.id, self.req.user_message)
+            self.prompt_saved = True
+        except ThreadNotFound:  # the save at the turn's end is the one that reports it, as ever
+            log.debug("chat thread %s cannot be written before its turn", self.req.thread.id)
+
     async def drive(self) -> None:
         interrupted = failed = False
         stack = AsyncExitStack()
         try:
+            self.save_prompt()  # before the first chunk: whoever reads this chat next finds the message sent
             self.emit(
                 self.w.start()
             )  # first, so a Stop before the turn began still ends a stream that opened
@@ -762,8 +785,8 @@ class _Run:
         title = thread.title
         try:
             self.store.get(thread.id, owner)
-            if req.user_message is not None:
-                self.store.append(thread.id, req.user_message)
+            if req.user_message is not None and not self.prompt_saved:
+                self.store.append(thread.id, req.user_message)  # `save_prompt` could not write it earlier
             replied = any(p.get("type") != "step-start" for p in parts)
             if replied and req.retries is not None:
                 self.store.drop_after(thread.id, req.retries)
@@ -807,6 +830,7 @@ async def run_turn(
     clock: Clock,
     status: Callable[[], list[Status]],
     handle: TurnHandle | None = None,
+    replay: Replay | None = None,
     around: Callable[[], AbstractAsyncContextManager[Any]] | None = None,
     around_status: str | None = None,
     role_name: str = "chat",
@@ -834,6 +858,7 @@ async def run_turn(
         run.message_id = req.resumes
         run.w = StreamWriter(req.resumes)
     run.handle = handle
+    run.replay = replay
     run.around = around
     run.around_status = around_status
     driver = asyncio.create_task(run.drive())
