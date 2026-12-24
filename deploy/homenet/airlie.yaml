@@ -16,14 +16,24 @@ version: 1
 # ---- Model catalog ------------------------------------------------------------------------------------------------
 # The names roles pick and the label people see; each must be served by the engine below.
 models:
-  Qwen3.8-27B-oQ4e-mtp:
-    label: Qwen3.8 27B
-  Qwen3.8-Flash-Next-oQ4e-mtp:
-    label: Qwen3.8 Flash
-  Qwen3.5-9B-MLX-4bit:
-    label: Qwen3.5 9B
   Qwen4-35B-A3B-oQ4e-mtp:
     label: Qwen4 35B
+  "Qwen4-35B-A3B-oQ4e-mtp:262k":
+    label: Qwen4 35B · 262k
+  Qwen3.8-Flash-Next-oQ3h-mtp:
+    label: Qwen3.8 Flash
+  Inkling-2-Mini-oQ3h-mtp:
+    label: Inkling 2 Mini
+  NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp:
+    label: NemoChonk Nano
+  "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp:262k":
+    label: NemoChonk Nano · 262k
+  Qwen3-4B-Instruct-2507-4bit:
+    label: Qwen3 4B
+  Qwen3.5-0.8B-4bit:
+    label: Qwen3.5 0.8B
+  Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp:
+    label: Qwen4 abliterated
 
 # ---- Inference engine ----------------------------------------------------------------------------------------------
 # airlie never runs a model: one HTTP endpoint serves every catalog model the roles name. The URL and
@@ -36,10 +46,15 @@ engines:
     base_url: ${AIRLIE_WORKFLOW_BASE_URL}
     api_key: ${AIRLIE_WORKFLOW_API_KEY}
     models:
-      - Qwen3.8-27B-oQ4e-mtp
-      - Qwen3.5-9B-MLX-4bit
-      - Qwen3.8-Flash-Next-oQ4e-mtp
       - Qwen4-35B-A3B-oQ4e-mtp
+      - Qwen4-35B-A3B-oQ4e-mtp:262k
+      - Qwen3.8-Flash-Next-oQ3h-mtp
+      - Inkling-2-Mini-oQ3h-mtp
+      - NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp
+      - NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp:262k
+      - Qwen3-4B-Instruct-2507-4bit
+      - Qwen3.5-0.8B-4bit
+      - Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp
     passthru: {}
 
 # ---- Roles --------------------------------------------------------------------------------------------------------
@@ -55,6 +70,9 @@ roles:
     max_tokens: 16384
     thinking: true
     thinking_budget: 8192
+    chat_template_kwargs:
+      preserve_thinking: true
+      reasoning_effort: high
     sampling:
       temperature: 0.3
       top_p: 0.9
@@ -63,11 +81,14 @@ roles:
       presence_penalty: 0.0
   architect:
     prompt: prompts/roles/architect.md
-    model: Qwen3.8-27B-oQ4e-mtp
+    model: Qwen4-35B-A3B-oQ4e-mtp
     max_context: 131072
     max_tokens: 12288
     thinking: true
     thinking_budget: 4096
+    chat_template_kwargs:
+      preserve_thinking: true
+      reasoning_effort: high
     sampling:
       temperature: 0.3
       top_p: 0.8
@@ -77,25 +98,33 @@ roles:
       repetition_penalty: 1.05
   reviewer:
     prompt: prompts/roles/reviewer.md
-    model: Qwen3.8-Flash-Next-oQ4e-mtp
+    model: Qwen3.8-Flash-Next-oQ3h-mtp
     max_context: 131072
-    max_tokens: 16384
-    thinking: false
+    max_tokens: 65536
+    thinking: true
+    thinking_budget: null
+    chat_template_kwargs:
+      preserve_thinking: true
+      reasoning_effort: xhigh
     sampling:
-      temperature: 0.2
-      top_p: 0.9
+      temperature: 1.0
+      top_p: 0.95
       top_k: 20
       min_p: 0.0
       presence_penalty: 0.0
   product:
     prompt: prompts/roles/product.md
-    model: Qwen3.8-Flash-Next-oQ4e-mtp
-    max_tokens: 8192
+    model: Qwen3.8-Flash-Next-oQ3h-mtp
+    max_tokens: 65536
     max_context: 131072
-    thinking: false
+    thinking: true
+    thinking_budget: null
+    chat_template_kwargs:
+      preserve_thinking: true
+      reasoning_effort: xhigh
     sampling:
-      temperature: 0.5
-      top_p: 0.9
+      temperature: 1.0
+      top_p: 0.95
       top_k: 20
       min_p: 0.0
       presence_penalty: 0.0

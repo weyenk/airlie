@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Literal
 
-from airlie.chat.superpowers import SuperpowersLibrary
+from airlie.chat.studio_stack import SkillLibrary
 from airlie.chat.tools import OfferRepository, SkillTool, TodoList, TodoTool
 from airlie.config.schema import ALWAYS_ASK, CHAT_TOOLS, PLAIN_CHAT_FORBIDDEN, AirlieConfig
 from airlie.engine.protocol import Engine
@@ -48,7 +48,7 @@ def registry_for(
     kind: ChatKind,
     cfg: AirlieConfig,
     *,
-    library: SuperpowersLibrary | None,
+    library: SkillLibrary | None,
     todos: TodoList,
     ctx: ToolContext,
     web: Mapping[str, Tool],
@@ -93,7 +93,8 @@ def registry_for(
             if name in web:
                 tools.append(web[name])
         elif name == "skill":
-            if cfg.chat.superpowers.enabled and library is not None:
+            skills_on = cfg.chat.superpowers.enabled or cfg.chat.studio_stack.enabled
+            if skills_on and library is not None:
                 tools.append(SkillTool(library, skills_extra))
         elif name == "todo":
             tools.append(TodoTool(todos))

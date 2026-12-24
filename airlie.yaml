@@ -20,10 +20,15 @@ engines:
     base_url: ${AIRLIE_WORKFLOW_BASE_URL}
     api_key: ${AIRLIE_WORKFLOW_API_KEY}
     models:
-      - Qwen3.8-27B-oQ4e-mtp
-      - Qwen3.5-9B-MLX-4bit
-      - Qwen3.8-Flash-Next-oQ4e-mtp
       - Qwen4-35B-A3B-oQ4e-mtp
+      - Qwen4-35B-A3B-oQ4e-mtp:262k
+      - Qwen3.8-Flash-Next-oQ3h-mtp
+      - Inkling-2-Mini-oQ3h-mtp
+      - NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp
+      - NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp:262k
+      - Qwen3-4B-Instruct-2507-4bit
+      - Qwen3.5-0.8B-4bit
+      - Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp
     passthru: {}
 
 
@@ -66,6 +71,9 @@ lhr:
   timeout_s: 60
 
 chat:
+  studio_stack:
+    enabled: true
+    path: skills/studio-stack
   agents: [architect, reviewer, product, ux, design, docs, research, security]   # roles a person may address with @name; the chat model may route to one
   kinds:                           # Plain chat is readonly (web, skill, todo). A repository chat has the full tool set.
     plain:

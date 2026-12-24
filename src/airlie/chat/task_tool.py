@@ -17,7 +17,7 @@ from typing import Any, cast
 
 from airlie.chat.hooks import build_system_prompt
 from airlie.chat.kinds import ChatKind, needs_yes
-from airlie.chat.superpowers import SuperpowersLibrary
+from airlie.chat.studio_stack import SkillLibrary
 from airlie.config.schema import AirlieConfig
 from airlie.engine.protocol import Engine
 from airlie.engine.types import EngineError, GenRequest, Message, ToolCall
@@ -82,7 +82,7 @@ class Task:
         cfg: AirlieConfig,
         engine_for: Callable[..., Engine],
         *,
-        library: SuperpowersLibrary | None = None,
+        library: SkillLibrary | None = None,
         chat_skills: Mapping[str, Skill] | None = None,
         kind: ChatKind = "repository",
         agents: Sequence[AgentDef] = (),

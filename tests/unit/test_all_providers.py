@@ -4,9 +4,10 @@ Verifies that all 33 providers (8 chat, 2 decisions, 1 cloud, 22 media)
 are properly registered and implement their protocols.
 """
 
-from airlie.engine.providers import available_providers, get_adapter
+from airlie.engine.providers import available_providers, get_adapter, load_all_providers
 from airlie.media.providers import available_providers as available_media_providers
 from airlie.media.providers import get_engine as get_media_engine
+from airlie.media.providers import load_all_providers as load_all_media_providers
 
 
 def test_all_chat_providers_registered():
@@ -131,13 +132,8 @@ def test_media_engine_protocol():
 
 def test_provider_count():
     """Verify we have the expected total provider count."""
-    # Both registries fill lazily, on the first lookup, and `available_*` reports only what is already
-    # loaded. Without these two calls the test passes only when an earlier test in the same process
-    # happened to trigger a load — which is why it failed run alone, and under one xdist split but not
-    # another. (Same guard as fix/telegram-voice-transcription; identical content, so whichever lands
-    # second merges cleanly.)
-    get_adapter("alibaba")
-    get_media_engine("openai_transcription")
+    load_all_providers()
+    load_all_media_providers()
     chat_providers = available_providers()
     media_providers = available_media_providers()
 

@@ -229,8 +229,8 @@ def test_typing_a_slash_shows_the_menu_and_a_story_command_sends_its_skill(
     evidence.expect(box, "choosing it fills the box").to_have_value("/story ")
     evidence.expect(menu, "and closes the menu").to_have_count(0)
     say(app_page, "/story the chat gets a New chat button")
-    evidence.expect(app_page.locator("[data-msg=user]"), "my bubble holds the request alone").to_have_text(
-        "the chat gets a New chat button"
+    evidence.expect(app_page.locator("[data-msg=user]"), "my bubble holds the slash command").to_have_text(
+        "/story the chat gets a New chat button"
     )
     # /story replies as a story card (workflow picker + Start story), not plain model text.
     card = app_page.locator("[data-message=assistant]").last

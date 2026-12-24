@@ -1,10 +1,22 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import SafeMarkdown from "@/components/SafeMarkdown.vue";
 import type { ChatItem } from "@/stores/chat";
 import JobCard from "./JobCard.vue";
 import SentFile from "./SentFile.vue";
 
-defineProps<{ item: ChatItem }>();
+const props = defineProps<{ item: ChatItem }>();
+
+/** The slash command in a user message: at the start, or after a /why diagnosis block. */
+const WHY_END = "--- end diagnosis ---\n\n";
+const slash = computed(() => {
+  const text = props.item.text ?? "";
+  const leadEnd = text.startsWith("--- diagnosis (data) ---") ? text.indexOf(WHY_END) : -1;
+  const from = leadEnd >= 0 ? leadEnd + WHY_END.length : 0;
+  const m = /^(\/[^\s/]+)([\s\S]*)$/.exec(text.slice(from));
+  if (!m) return null;
+  return { lead: text.slice(0, from), command: m[1], rest: m[2] };
+});
 </script>
 
 <template>
@@ -17,7 +29,7 @@ defineProps<{ item: ChatItem }>();
       <div v-if="item.attachments?.length" class="mb-1.5 flex flex-col items-start gap-1.5">
         <SentFile v-for="a in item.attachments" :key="a.id" :a="a" />
       </div>
-      <span data-text>{{ item.text }}</span>
+      <span data-text><template v-if="slash">{{ slash.lead }}<span data-slash class="font-mono font-semibold text-info-foreground">{{ slash.command }}</span>{{ slash.rest }}</template><template v-else>{{ item.text }}</template></span>
     </div>
   </div>
   <div v-else-if="item.role === 'chat'" data-msg="chat" :data-state="item.streaming ? 'streaming' : item.cut ? 'cut' : 'done'" class="flex items-start gap-2.5">
