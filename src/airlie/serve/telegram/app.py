@@ -67,14 +67,17 @@ def parse_update(body: dict[str, Any]) -> Update | None:
     chat = message.get("chat") or {}
     text = str(message.get("text") or message.get("caption") or "")
     photos = message.get("photo") or []
-    voice = message.get("voice") or message.get("audio")
+    voice = message.get("voice")
+    audio = message.get("audio") or {}
     document = message.get("document")
     return Update(
         telegram_user_id=str(user.get("id", "")),
         chat_id=str(chat.get("id", "")),
         text=text,
         photo_file_id=str(photos[-1].get("file_id", "")) if photos else "",
-        voice_file_id=str((voice or {}).get("file_id", "")),
+        voice_file_id=str((voice or audio).get("file_id", "")),
+        # A recorded voice note is always OGG/Opus and has no name; an audio file is whatever was sent.
+        voice_name="voice.ogg" if voice else str(audio.get("file_name", "")),
         document_file_id=str((document or {}).get("file_id", "")),
         document_name=str((document or {}).get("file_name", "")),
     )
@@ -99,7 +102,7 @@ def create_app(
     state = store or TelegramStore(state_path(cfg))
     bot = TelegramBot(token, transport=bot_transport, timeout=cfg.telegram.poll_timeout + 15)
     airlie = AirlieClient(cfg.telegram.serve_url, transport=airlie_transport)
-    voice = VoiceNotes(cfg.telegram.audio)
+    voice = VoiceNotes(cfg.telegram.audio, creds)
     provisioned = {u.telegram_user_id: u.airlie_user_id for u in cfg.telegram.users}
     handler = Handler(bot=bot, airlie=airlie, store=state, voice=voice, provisioned=provisioned)
     tasks: set[asyncio.Task[None]] = set()
@@ -155,7 +158,7 @@ async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -
         bot=bot,
         airlie=airlie,
         store=state,
-        voice=VoiceNotes(cfg.telegram.audio),
+        voice=VoiceNotes(cfg.telegram.audio, creds),
         provisioned=provisioned,
     )
     stop = asyncio.Event()

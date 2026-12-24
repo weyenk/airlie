@@ -575,17 +575,30 @@ class TelegramUserSpec(Strict):
 
 
 class TelegramAudioSpec(Strict):
-    """Voice notes a Telegram sender's microphone captures: transcribed by the adapter's own engine seam
-    before the turn runs, so the model receives text like any typed message."""
+    """Voice notes a Telegram sender's microphone captures: transcribed before the turn runs, so the
+    model receives text like any typed message."""
 
     provider: str = Field(
         default="",
         description="media provider name from airlie.media.providers (an OpenAI-compatible transcription "
         "engine); empty (default) refuses voice notes with a message instead of failing mid-turn",
     )
-    model: str = Field(default="", description="the engine's transcription model name")
-    base_url: str = Field(default="", description="override the engine's endpoint for this provider")
-    api_key_env: str = Field(default="AIRLIE_TELEGRAM_AUDIO_API_KEY", description="env var holding the key")
+    model: str = Field(
+        default="",
+        description="the transcription model the engine is asked for; sent only when set, so an engine "
+        "holding its own default can be left unconfigured",
+    )
+    base_url: str = Field(
+        default="",
+        description="the engine's OpenAI-compatible root, e.g. http://engine:8000/v1 (the /v1 "
+        "suffix is added when absent). Required once provider is set: no endpoint is assumed, so voice "
+        "audio never leaves for a default cloud API by accident",
+    )
+    api_key_env: str = Field(
+        default="AIRLIE_TELEGRAM_AUDIO_API_KEY",
+        description="name of the variable holding the bearer token for base_url, read from the process "
+        "environment or telegram.env like the bot token; unset means the endpoint needs none",
+    )
 
 
 class TelegramSpec(Strict):
