@@ -87,6 +87,26 @@ class TelegramBot:
                 plain["reply_markup"] = json.dumps(reply_markup)
             return await self.call("sendMessage", **plain)
 
+    async def send_message_draft(
+        self, chat_id: int | str, *, draft_id: int, text: str, can_stop: bool = False
+    ) -> None:
+        """One streamed preview of a reply that is still being written.
+
+        Telegram animates updates that share a ``draft_id`` and drops the preview once the bot sends the
+        real message, so this is a preview and never a second copy: the caller still has to
+        ``send_message`` the finished text. Empty ``text`` shows the "Thinking…" placeholder.
+
+        Plain text on purpose — a half-written MarkdownV2 message (an unclosed code fence, a stray ``_``)
+        is refused whole, and a preview is not worth losing an answer over; the final send carries the
+        formatting. ``can_stop`` puts a Stop button on the preview, which comes back as a
+        ``stopped_message_generation`` update. Drafts exist in private chats only, so a refusal is the
+        caller's to fall back on, not this method's.
+        """
+        payload: dict[str, Any] = {"chat_id": chat_id, "draft_id": draft_id, "text": text[:4096]}
+        if can_stop:
+            payload["can_stop"] = True
+        await self.call("sendMessageDraft", **payload)
+
     async def send_chat_action(self, chat_id: int | str, action: str = "typing") -> None:
         await self.call("sendChatAction", chat_id=chat_id, action=action)
 
@@ -98,8 +118,15 @@ class TelegramBot:
 
     async def get_updates(self, *, offset: int | None = None, timeout: int = 30) -> list[Any]:
         """One long-poll. `offset` acknowledges everything up to it, so a restart resumes rather than
-        replays. The client's own timeout must outlast `timeout` or every idle poll would look failed."""
-        payload: dict[str, Any] = {"timeout": timeout, "allowed_updates": ["message", "callback_query"]}
+        replays. The client's own timeout must outlast `timeout` or every idle poll would look failed.
+
+        `allowed_updates` is an allowlist, so a type left out is never delivered: the Stop button on a
+        streamed draft arrives as `stopped_message_generation` and would be silently dropped otherwise.
+        """
+        payload: dict[str, Any] = {
+            "timeout": timeout,
+            "allowed_updates": ["message", "callback_query", "stopped_message_generation"],
+        }
         if offset is not None:
             payload["offset"] = offset
         result = await self.call("getUpdates", **payload)

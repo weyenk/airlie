@@ -40,6 +40,16 @@ POLL_TIMEOUT_S = 30
 def parse_update(body: dict[str, Any]) -> Update | None:
     """One Telegram update into the fields the handler branches on, or None when there is nothing
     to do (a channel post, an edited message, a reaction). The boundary parses; the handler trusts."""
+    stopped = body.get("stopped_message_generation")
+    if stopped is not None:
+        # The Stop button under a streamed preview. It carries a chat and a draft id and no message, and
+        # drafts exist in private chats — so the chat id is the person's own id.
+        chat_id = str((stopped.get("chat") or {}).get("id", ""))
+        return Update(
+            telegram_user_id=chat_id,
+            chat_id=chat_id,
+            stopped_draft_id=int(stopped.get("draft_id", 0) or 0),
+        )
     message = body.get("message") or body.get("edited_message")
     callback = body.get("callback_query")
     if callback is not None:

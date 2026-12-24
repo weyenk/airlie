@@ -8,14 +8,17 @@ person, never as the shared admin key: the bearer is the account's own per-user 
 
 from __future__ import annotations
 
+import itertools
 import logging
 import shlex
+import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
-from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramBot
+from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
 from airlie.serve.telegram.store import ChatRow, TelegramStore
 
 log = logging.getLogger("airlie.telegram")
@@ -43,6 +46,11 @@ HELP = (
 
 MAX_MESSAGE = 4096
 
+DRAFT_MIN_INTERVAL_S = 2.0
+"""The floor between two previews of the same reply. The Bot API flood-limits writes and Telegram animates
+the draft it already has; skipping a preview costs nothing, because the finished text arrives whole in the
+final ``sendMessage``."""
+
 
 @dataclass(frozen=True)
 class Update:
@@ -58,6 +66,18 @@ class Update:
     voice_name: str = ""
     document_file_id: str = ""
     document_name: str = ""
+    stopped_draft_id: int = 0
+    """Non-zero when the person pressed Stop on a streamed reply carrying that draft id."""
+
+
+@dataclass
+class _Draft:
+    """One reply being written right now: what the person sees streaming, and whether to stop."""
+
+    thread_id: str
+    sent_at: float = 0.0
+    supported: bool = True
+    stop_requested: bool = False
 
 
 class Handler:
@@ -69,17 +89,25 @@ class Handler:
         store: TelegramStore,
         voice: Any = None,
         provisioned: dict[str, str] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.bot = bot
         self.airlie = airlie
         self.store = store
         self.voice = voice
         self.provisioned = provisioned or {}
+        self._clock = clock
+        # Draft ids must be non-zero, and one per reply in flight — an id reused mid-stream would animate
+        # over the other reply instead of opening its own.
+        self._draft_ids = itertools.count(1)
+        self._drafts: dict[tuple[str, int], _Draft] = {}
 
     # ---- entry ----
     async def handle(self, update: Update) -> None:
         account = self.store.account(update.telegram_user_id)
-        if update.callback_data:
+        if update.stopped_draft_id:
+            await self._stop_generation(update, account)
+        elif update.callback_data:
             await self._callback(update, account)
         elif update.text.startswith("/"):
             await self._command(update, account)
@@ -384,15 +412,25 @@ class Handler:
             + [{"type": "file", **f} for f in (files or [])],
         }
         body = {"id": row.thread_id, "kind": row.kind, "messages": [message]}
-        await self.bot.send_chat_action(update.chat_id)
+        draft_id = next(self._draft_ids)
+        key = (str(update.chat_id), draft_id)
+        draft = _Draft(thread_id=row.thread_id)
+        self._drafts[key] = draft
+        await self._open_draft(update.chat_id, draft_id, draft)
         reply_parts: list[str] = []
         try:
             async for event in self.airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
+                if draft.stop_requested:
+                    # The button already told serve to cancel. Leaving at the top of the loop — rather
+                    # than after handling one more event — keeps text that arrived after the press out of
+                    # the reply the person chose to end.
+                    break
                 kind = event.get("type", "")
                 if kind == "text-delta":
                     # The stream's deltas carry `delta` (chat/stream.py `_delta`); `text` is the
                     # *message part's* field, not the event's, and reading it sent an empty reply.
                     reply_parts.append(str(event.get("delta", "")))
+                    await self._push_draft(update.chat_id, draft_id, draft, "".join(reply_parts))
                 elif kind == "tool-approval-request":
                     approval_id = str(event.get("approvalId", ""))
                     self.store.save_approval(approval_id, row.thread_id)
@@ -408,10 +446,69 @@ class Handler:
                 elif kind == "error":
                     reply_parts.append(f"\n[error] {event.get('errorText', '')}")
         finally:
+            self._drafts.pop(key, None)
             self.store.end_turn(row.thread_id)
         reply = "".join(reply_parts).strip()
+        if draft.stop_requested and reply:
+            # The preview goes away when generation stops, so this send is the copy the person keeps.
+            reply = f"{reply}\n\n(stopped)"
         if reply:
             await self.bot.send_message(update.chat_id, reply[:MAX_MESSAGE])
+
+    # ---- streamed previews ----
+    async def _open_draft(self, chat_id: str, draft_id: int, draft: _Draft) -> None:
+        """Open the preview before the first token arrives — an empty draft is Telegram's "Thinking…".
+
+        A chat that cannot take drafts (they exist in private chats only) keeps the typing indicator and
+        gets one message at the end, which is how every reply looked before this.
+        """
+        if not await self._send_draft(chat_id, draft_id, "", draft):
+            await self.bot.send_chat_action(chat_id)
+
+    async def _push_draft(self, chat_id: str, draft_id: int, draft: _Draft, text: str) -> None:
+        """Refresh the preview with everything written so far, at most once per interval."""
+        if not draft.supported:
+            return
+        now = self._clock()
+        if now - draft.sent_at < DRAFT_MIN_INTERVAL_S:
+            return
+        draft.sent_at = now
+        await self._send_draft(chat_id, draft_id, text, draft)
+
+    async def _send_draft(self, chat_id: str, draft_id: int, text: str, draft: _Draft) -> bool:
+        if not draft.supported:
+            return False
+        try:
+            await self.bot.send_message_draft(
+                chat_id, draft_id=draft_id, text=text[:MAX_MESSAGE], can_stop=True
+            )
+        except TelegramAPI as e:
+            # The preview is the first thing to give up. A refusal must not cost the person the answer,
+            # which the final sendMessage carries whatever happens here.
+            draft.supported = False
+            log.warning("draft refused, streaming off for this reply: %s", e)
+            return False
+        return True
+
+    async def _stop_generation(self, update: Update, account: Any) -> None:
+        """The Stop button under a preview was pressed: tell serve, which cancels the generation and
+        saves the partial reply as interrupted.
+
+        The turn's own task sends what it collected and clears the preview. A Stop that lands after the
+        reply finished names no draft in flight, so it is a no-op rather than an error.
+        """
+        draft = self._drafts.get((str(update.chat_id), update.stopped_draft_id))
+        if draft is None:
+            return
+        draft.stop_requested = True
+        if account is None:
+            return
+        try:
+            await self.airlie.request(
+                "POST", f"/v1/airlie/chat/threads/{draft.thread_id}/stop", account.airlie_token
+            )
+        except AirlieHTTP as e:
+            await self.bot.send_message(update.chat_id, f"airlie said {e.status}: {e.body[:300]}")
 
     async def _callback(self, update: Update, account: Any) -> None:
         action, _, target = update.callback_data.partition(":")
