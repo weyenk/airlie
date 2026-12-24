@@ -8,11 +8,13 @@ Nothing here holds business logic: it parses a boundary's reply into a domain re
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 
+log = logging.getLogger("airlie.telegram.clients")
 API_BASE = "https://api.telegram.org"
 
 
@@ -64,10 +66,26 @@ class TelegramBot:
     async def send_message(
         self, chat_id: int | str, text: str, reply_markup: dict[str, Any] | None = None
     ) -> Any:
-        payload: dict[str, Any] = {"chat_id": chat_id, "text": text[:4096]}
+        """Send as Telegram Markdown. A reply the dialect cannot parse is retried as plain text:
+        MarkdownV2 rejects a malformed message whole, and a person should never lose a reply to a
+        formatting slip."""
+        from airlie.serve.telegram.markdown import telegram_markdown
+
+        payload: dict[str, Any] = {"chat_id": chat_id, "text": telegram_markdown(text)[:4096]}
+        payload["parse_mode"] = "MarkdownV2"
         if reply_markup is not None:
             payload["reply_markup"] = json.dumps(reply_markup)
-        return await self.call("sendMessage", **payload)
+        try:
+            return await self.call("sendMessage", **payload)
+        except TelegramAPI as e:
+            if "can't parse entities" not in str(e):
+                raise
+            # The rejected text, so a conversion gap is diagnosable rather than guessed at.
+            log.warning("markdown rejected, sending plain: %s\nTEXT: %r", e, payload["text"][:600])
+            plain: dict[str, Any] = {"chat_id": chat_id, "text": text[:4096]}
+            if reply_markup is not None:
+                plain["reply_markup"] = json.dumps(reply_markup)
+            return await self.call("sendMessage", **plain)
 
     async def send_chat_action(self, chat_id: int | str, action: str = "typing") -> None:
         await self.call("sendChatAction", chat_id=chat_id, action=action)
@@ -109,8 +127,10 @@ class AirlieClient:
     def __init__(self, base_url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), transport=transport, timeout=600.0)
 
-    async def request(self, method: str, path: str, token: str, body: Any = None) -> Any:
-        headers = {"Authorization": f"Bearer {token}"}
+    async def request(self, method: str, path: str, token: str | None, body: Any = None) -> Any:
+        # No token means an unauthenticated route (the pairing exchange); an empty Bearer would be
+        # rejected by httpx before the request ever left.
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
         try:
             response = await self._client.request(method, path, json=body, headers=headers)
         except httpx.HTTPError as e:

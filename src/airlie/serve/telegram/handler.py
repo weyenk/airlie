@@ -133,7 +133,7 @@ class Handler:
         result = await self.airlie.request(
             "POST",
             "/v1/auth/telegram/link",
-            token="",
+            token=None,  # the pairing route is unauthenticated: the code is the credential
             body={
                 "code": args[0],
                 "telegram_user_id": update.telegram_user_id,
@@ -383,7 +383,9 @@ class Handler:
             async for event in self.airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
                 kind = event.get("type", "")
                 if kind == "text-delta":
-                    reply_parts.append(str(event.get("text", "")))
+                    # The stream's deltas carry `delta` (chat/stream.py `_delta`); `text` is the
+                    # *message part's* field, not the event's, and reading it sent an empty reply.
+                    reply_parts.append(str(event.get("delta", "")))
                 elif kind == "tool-approval-request":
                     approval_id = str(event.get("approvalId", ""))
                     self.store.save_approval(approval_id, row.thread_id)
@@ -455,7 +457,7 @@ class Handler:
         try:
             async for event in self.airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
                 if event.get("type") == "text-delta":
-                    reply_parts.append(str(event.get("text", "")))
+                    reply_parts.append(str(event.get("delta", "")))
         finally:
             self.store.end_turn(thread_id)
         await self.bot.answer_callback(update.callback_id, "Approved" if approved else "Denied")

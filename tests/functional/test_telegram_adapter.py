@@ -13,7 +13,7 @@ from airlie.auth.principal import Resolver
 from airlie.auth.store import AuthStore
 from airlie.config.schema import TelegramAudioSpec, TelegramSpec, TelegramUserSpec
 from airlie.serve.telegram.app import SECRET_HEADER, create_app, parse_update
-from airlie.serve.telegram.clients import AirlieClient, TelegramAPI, TelegramBot
+from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
 from airlie.serve.telegram.errors import TelegramError
 from airlie.serve.telegram.session import bot_token, credential_env, state_path, webhook_secret
 from airlie.serve.telegram.store import TelegramStore
@@ -326,6 +326,45 @@ class TestWebhookApp:
         assert any("telegram.audio.provider" in text for _, text in bot.sent)
         state.close()
 
+    def test_a_turn_sends_the_stream_text_back(self, tmp_path: Path) -> None:
+        """The stream's deltas carry `delta`, not `text` (chat/stream.py `_delta`). Reading the wrong
+        key made every reply empty: the bot showed typing and then said nothing."""
+        import asyncio
+        import json
+
+        from airlie.chat.stream import StreamWriter
+        from airlie.serve.telegram.handler import Handler, Update
+
+        events = [json.loads(line[len("data: ") :]) for line in StreamWriter("m1").text("Hello from airlie")]
+        delta = next(e for e in events if e["type"] == "text-delta")
+        assert delta["delta"] == "Hello from airlie"
+        assert "text" not in delta
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[tuple[str, str]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None):
+                self.sent.append((str(chat_id), text))
+
+            async def send_chat_action(self, chat_id, action="typing"):
+                return None
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                return {}
+
+            async def stream(self, path, token, body):
+                for event in events:
+                    yield event
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(bot=FakeBot(), airlie=FakeAirlie(), store=state, provisioned={"111": "u-1"})
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi")))
+        assert any("Hello from airlie" in text for _, text in handler.bot.sent)
+        state.close()
+
 
 class TestClients:
     def test_the_bot_client_raises_without_leaking_the_token(self) -> None:
@@ -361,6 +400,54 @@ class TestClients:
             assert "404" in str(excinfo.value)
         finally:
             asyncio.run(client.close())
+
+    def test_an_unauthenticated_call_sends_no_bearer_header(self) -> None:
+        """The pairing route is public: an empty `Bearer ` is rejected by httpx before the request
+        leaves, which read as "could not reach airlie serve" and broke /link."""
+        import asyncio
+
+        import httpx
+
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(410, json={"error": "link expired"})
+
+        client = AirlieClient("http://serve.test", transport=httpx.MockTransport(handler))
+        try:
+            # 410 is the pairing route's "code spent or wrong"; the point under test is the header.
+            with pytest.raises(AirlieHTTP) as excinfo:
+                asyncio.run(
+                    client.request(
+                        "POST",
+                        "/v1/auth/telegram/link",
+                        token=None,
+                        body={"code": "c", "telegram_user_id": "1", "airlie_user_id": "u"},
+                    )
+                )
+            assert excinfo.value.status == 410
+        finally:
+            asyncio.run(client.close())
+        assert "authorization" not in {k.lower() for k in seen[0].headers}
+
+    def test_a_linked_call_carries_its_own_bearer(self) -> None:
+        import asyncio
+
+        import httpx
+
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json=[])
+
+        client = AirlieClient("http://serve.test", transport=httpx.MockTransport(handler))
+        try:
+            asyncio.run(client.request("GET", "/v1/agents", "person-token"))
+        finally:
+            asyncio.run(client.close())
+        assert seen[0].headers["authorization"] == "Bearer person-token"
 
     def test_state_path_defaults_under_the_state_dir(self, tmp_path: Path) -> None:
         base = cfg(tmp_path)
