@@ -576,4 +576,3 @@ def test_the_nightly_merges_nine_shards_and_uploads_the_survivors() -> None:
     uploads = {s["with"]["name"] for s in steps if "upload-artifact" in s.get("uses", "")}
     assert uploads == {"mutation-report", "mutation-survivors"}
     assert wf["jobs"]["merge"]["needs"] == ["mutation", "mutation-mac"]
-
