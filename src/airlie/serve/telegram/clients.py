@@ -32,9 +32,19 @@ class AirlieHTTP(RuntimeError):
 class TelegramBot:
     """Outbound calls to api.telegram.org for one bot token."""
 
-    def __init__(self, token: str, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        token: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout: float = 30.0,
+    ) -> None:
         self._token = token
-        self._client = httpx.AsyncClient(base_url=f"{API_BASE}/bot{token}", transport=transport, timeout=30.0)
+        # `timeout` is the httpx ceiling; a long poll must be allowed to hold past the Bot API's own
+        # `timeout` argument or every idle poll would be cut off and read as a failure.
+        self._client = httpx.AsyncClient(
+            base_url=f"{API_BASE}/bot{token}", transport=transport, timeout=timeout
+        )
 
     async def call(self, method: str, **payload: Any) -> Any:
         """One Bot API method. `ok: false` or a transport failure raises TelegramAPI naming the method
@@ -67,6 +77,15 @@ class TelegramBot:
         if text is not None:
             payload["text"] = text[:200]
         await self.call("answerCallbackQuery", **payload)
+
+    async def get_updates(self, *, offset: int | None = None, timeout: int = 30) -> list[Any]:
+        """One long-poll. `offset` acknowledges everything up to it, so a restart resumes rather than
+        replays. The client's own timeout must outlast `timeout` or every idle poll would look failed."""
+        payload: dict[str, Any] = {"timeout": timeout, "allowed_updates": ["message", "callback_query"]}
+        if offset is not None:
+            payload["offset"] = offset
+        result = await self.call("getUpdates", **payload)
+        return list(result) if isinstance(result, list) else []
 
     async def get_file(self, file_id: str) -> dict[str, Any]:
         result = await self.call("getFile", file_id=file_id)

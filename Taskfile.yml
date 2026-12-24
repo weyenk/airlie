@@ -147,7 +147,7 @@ tasks:
       - '{{.RUN}} airlie bridge {{.CLI_ARGS}}'
 
   telegram:
-    desc: "Inbound Telegram webhook adapter (POST /v1/telegram/webhook) against loopback task serve (docs/integrations/telegram.md)"
+    desc: "Telegram adapter against loopback task serve: outbound polling by default (no public URL); a webhook only when telegram.public_url is set (docs/integrations/telegram.md)"
     cmds:
       - '{{.RUN}} airlie telegram {{.CLI_ARGS}}'
 

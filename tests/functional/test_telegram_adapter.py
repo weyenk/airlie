@@ -27,18 +27,15 @@ SECRET = "whs"
 
 def make_cfg(tmp_path: Path, **over: Any):
     base = cfg(tmp_path)
-    return base.model_copy(
-        update={
-            "telegram": TelegramSpec(
-                enabled=True,
-                public_url="https://bot.example",
-                serve_url="http://127.0.0.1:8090",
-                users=[TelegramUserSpec(telegram_user_id="111", airlie_user_id="u-1")],
-                audio=TelegramAudioSpec(provider=""),
-                **over,
-            )
-        }
-    )
+    defaults: dict[str, Any] = {
+        "enabled": True,
+        "public_url": "https://bot.example",
+        "serve_url": "http://127.0.0.1:8090",
+        "users": [TelegramUserSpec(telegram_user_id="111", airlie_user_id="u-1")],
+        "audio": TelegramAudioSpec(provider=""),
+    }
+    defaults.update(over)
+    return base.model_copy(update={"telegram": TelegramSpec(**defaults)})
 
 
 @pytest.fixture
@@ -368,3 +365,165 @@ class TestClients:
     def test_state_path_defaults_under_the_state_dir(self, tmp_path: Path) -> None:
         base = cfg(tmp_path)
         assert state_path(base) == tmp_path / "state" / "telegram.sqlite"
+
+
+class TestPolling:
+    """The transport a server behind a NAT runs: outbound getUpdates, no listener, no public URL."""
+
+    def test_the_bot_client_reads_a_poll_and_acknowledges_the_offset(self) -> None:
+        import asyncio
+
+        import httpx
+
+        seen: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            import json
+
+            seen.append(json.loads(request.content))
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "result": [
+                        {"update_id": 7, "message": {"from": {"id": 1}, "chat": {"id": 2}, "text": "hi"}}
+                    ],
+                },
+            )
+
+        bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+        try:
+            results = asyncio.run(bot.get_updates(offset=6, timeout=5))
+        finally:
+            asyncio.run(bot.close())
+        assert len(results) == 1
+        assert seen[0]["offset"] == 6
+        assert seen[0]["timeout"] == 5
+        assert "message" in seen[0]["allowed_updates"]
+
+    def test_a_poll_delivers_an_update_to_the_handler_and_stops(self, tmp_path: Path) -> None:
+        import asyncio
+
+        import httpx
+
+        batches = [
+            [{"update_id": 1, "message": {"from": {"id": 111}, "chat": {"id": 222}, "text": "/help"}}],
+            [],
+        ]
+        calls = {"n": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            batch = batches[min(calls["n"], len(batches) - 1)]
+            calls["n"] += 1
+            return httpx.Response(200, json={"ok": True, "result": batch})
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        sent: list[str] = []
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.real = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+
+            async def get_updates(self, *, offset=None, timeout=30):
+                return await self.real.get_updates(offset=offset, timeout=timeout)
+
+            async def send_message(self, chat_id, text, reply_markup=None):
+                sent.append(text)
+
+            async def send_chat_action(self, chat_id, action="typing"):
+                return None
+
+            async def close(self):
+                await self.real.close()
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                return {}
+
+            async def stream(self, path, token, body):
+                return
+                yield {}
+
+            async def close(self):
+                return None
+
+        async def main() -> None:
+            from airlie.serve.telegram.handler import Handler
+            from airlie.serve.telegram.polling import poll_updates
+
+            stop = asyncio.Event()
+            bot = FakeBot()
+
+            async def dispatch(body: dict[str, Any]) -> None:
+                from airlie.serve.telegram.app import parse_update
+
+                update = parse_update(body)
+                if update is not None:
+                    await Handler(
+                        bot=bot, airlie=FakeAirlie(), store=state, provisioned={"111": "u-1"}
+                    ).handle(update)
+
+            await poll_updates(
+                bot,
+                dispatch,
+                timeout=1,
+                stop=stop,
+                on_update=stop.set,  # one update is enough for this test
+            )
+
+        asyncio.run(main())
+        assert any("airlie over telegram" in text for text in sent)
+        state.close()
+
+    def test_a_failing_poll_backs_off_instead_of_spinning(self, tmp_path: Path) -> None:
+        import asyncio
+
+        import httpx
+
+        attempts = {"n": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            attempts["n"] += 1
+            return httpx.Response(200, json={"ok": False, "description": "Unauthorized"})
+
+        async def main() -> None:
+            from airlie.serve.telegram.polling import BACKOFF_S, poll_updates
+
+            bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+            stop = asyncio.Event()
+
+            async def dispatch(body: dict[str, Any]) -> None:
+                return None
+
+            # One backoff gap, then stop: the loop must not spin and must not die.
+            task = asyncio.create_task(poll_updates(bot, dispatch, timeout=1, stop=stop))
+            await asyncio.sleep(BACKOFF_S[0] + 0.05)
+            stop.set()
+            await task
+            await bot.close()
+
+        asyncio.run(main())
+        assert attempts["n"] >= 1
+
+    def test_without_a_public_url_the_app_serves_no_webhook_route(self, tmp_path: Path) -> None:
+        from fastapi.testclient import TestClient
+
+        plain = make_cfg(tmp_path, public_url=None, webhook_secret=None)
+        app = create_app(
+            plain,
+            env={"AIRLIE_TELEGRAM_BOT_TOKEN": BOT},
+            store=TelegramStore(tmp_path / "tg.sqlite"),
+            with_webhook=False,
+        )
+        client = TestClient(app)
+        assert client.post("/v1/telegram/webhook", json={}).status_code == 404
+
+    def test_a_public_url_still_needs_a_webhook_secret(self, tmp_path: Path) -> None:
+        base = make_cfg(tmp_path, public_url=None, webhook_secret=None)
+        bad = base.model_copy(
+            update={"telegram": base.telegram.model_copy(update={"public_url": "https://bot.example"})}
+        )
+        assert any("telegram.public_url needs a webhook secret" in p for p in bad.validate_references())
+        good = make_cfg(tmp_path, webhook_secret="whs")
+        assert not [p for p in good.validate_references() if "telegram" in p]

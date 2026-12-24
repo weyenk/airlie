@@ -499,14 +499,19 @@ def serve(
 def telegram(
     config: ConfigOpt = None,
 ) -> None:
-    """Run the inbound Telegram webhook (`POST /v1/telegram/webhook`) against loopback `task serve`."""
+    """Run the Telegram adapter against loopback `task serve`: outbound polling by default, a webhook
+    only when `telegram.public_url` is set."""
     from airlie.serve.telegram import run_telegram
     from airlie.serve.telegram.errors import TelegramError
 
     cfg = _load(config)
+    mode = (
+        f"webhook on {cfg.telegram.host}:{cfg.telegram.port}"
+        if cfg.telegram.public_url
+        else f"polling {cfg.telegram.serve_url} (no public URL)"
+    )
     console.print(
-        f"airlie telegram on {cfg.telegram.host}:{cfg.telegram.port} "
-        f"(serve: {cfg.telegram.serve_url}; users: {len(cfg.telegram.users)})",
+        f"airlie telegram {mode}; users: {len(cfg.telegram.users)}",
         markup=False,
     )
     try:

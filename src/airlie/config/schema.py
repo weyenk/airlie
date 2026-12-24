@@ -580,7 +580,7 @@ class TelegramAudioSpec(Strict):
 
 
 class TelegramSpec(Strict):
-    """Inbound Telegram webhook (`task telegram`), independent of the outbound Job Bus bridge."""
+    """Inbound Telegram adapter (`task telegram`), independent of the outbound Job Bus bridge."""
 
     enabled: bool = False
     # The environment wins over a SecretStr in airlie.local.yaml. Neither value is printed by config show.
@@ -589,11 +589,22 @@ class TelegramSpec(Strict):
     webhook_secret: SecretStr | None = None
     webhook_secret_env: str = "AIRLIE_TELEGRAM_WEBHOOK_SECRET"
     public_url: str | None = Field(
-        default=None, description="public HTTPS origin for the webhook, e.g. https://bot.example.com"
+        default=None,
+        description=(
+            "public HTTPS origin for the webhook, e.g. https://bot.example.com. Unset (the default) runs "
+            "the adapter as an outbound long-poll, which needs no public URL and is what a server behind "
+            "a NAT or firewall wants; setting it switches to the webhook transport"
+        ),
     )
     serve_url: str = Field(default="http://127.0.0.1:8090", description="local airlie serve base URL")
     host: str = "127.0.0.1"
     port: int = Field(default=8091, ge=1, le=65535)
+    poll_timeout: int = Field(
+        default=30,
+        ge=0,
+        le=50,
+        description="seconds a getUpdates long-poll waits before answering empty (polling transport only)",
+    )
     state_file: Path | None = Field(
         default=None, description="adapter SQLite path (default: observability.state_dir/telegram.sqlite)"
     )
@@ -1529,8 +1540,10 @@ class AirlieConfig(Strict):
     def validate_references(self) -> list[str]:
         """Return human-readable problems; empty means consistent."""
         problems: list[str] = []
-        if self.telegram.enabled and not self.telegram.public_url:
-            problems.append("telegram.enabled needs telegram.public_url")
+        # No public_url means the polling transport, which is the default: a server behind a NAT needs
+        # no inbound surface, and only an explicit public_url opts into the webhook.
+        if self.telegram.enabled and self.telegram.public_url and not self.telegram.webhook_secret:
+            problems.append("telegram.public_url needs a webhook secret (telegram.webhook_secret)")
         for field_name in ("telegram_user_id", "airlie_user_id"):
             values = [getattr(user, field_name) for user in self.telegram.users]
             problems += [

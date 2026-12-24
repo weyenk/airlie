@@ -1,9 +1,11 @@
 """The inbound adapter as a process: `task telegram` / `airlie telegram`.
 
-One uvicorn server, one FastAPI app, one route: `POST /v1/telegram/webhook`. Telegram calls it with
-`X-Telegram-Bot-Api-Secret-Token`; the constant-time compare against the configured secret is the
-whole boundary, and a mismatch is a 404 that says nothing about the install. Updates are answered
-200 immediately and handled as tasks, so a slow turn never makes Telegram retry the webhook.
+Two transports, one handler. The default is **polling**: the adapter calls `getUpdates` outbound and
+needs no public URL, which is what a server behind a NAT or firewall wants (the shape Qwen Code's own
+telegram channel uses). A webhook is available when `telegram.public_url` is set: Telegram then calls
+`POST /v1/telegram/webhook` with `X-Telegram-Bot-Api-Secret-Token`, and the constant-time compare
+against the configured secret is the whole boundary. Either way an update is handled as a task, so a
+slow turn never blocks the next one.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import asyncio
 import contextlib
 import logging
 import secrets
+import signal
 import sys
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
@@ -24,11 +27,14 @@ from airlie.serve.telegram.audio import VoiceNotes
 from airlie.serve.telegram.clients import AirlieClient, TelegramBot
 from airlie.serve.telegram.errors import TelegramError
 from airlie.serve.telegram.handler import Handler, Update
+from airlie.serve.telegram.polling import poll_updates
 from airlie.serve.telegram.session import bot_token, credential_env, state_path, webhook_secret
 from airlie.serve.telegram.store import TelegramStore
 
 log = logging.getLogger("airlie.telegram")
 SECRET_HEADER = "x-telegram-bot-api-secret-token"
+POLL_TIMEOUT_S = 30
+"""Long-poll seconds per `getUpdates` call: Telegram holds the connection this long before answering empty."""
 
 
 def parse_update(body: dict[str, Any]) -> Update | None:
@@ -71,13 +77,17 @@ def create_app(
     bot_transport: Any = None,
     airlie_transport: Any = None,
     store: TelegramStore | None = None,
+    with_webhook: bool = True,
 ) -> FastAPI:
-    """The webhook app. Transports and the store inject for tests; the CLI leaves them None."""
+    """The webhook app. Transports and the store inject for tests; the CLI leaves them None.
+
+    `with_webhook` False serves no route: the process then only polls, which is the shape a server
+    behind a NAT runs (no listener to expose)."""
     creds = credential_env(cfg.telegram, env)
     token = bot_token(cfg.telegram, creds)
-    secret = webhook_secret(cfg.telegram, creds)
+    secret = webhook_secret(cfg.telegram, creds) if cfg.telegram.public_url else ""
     state = store or TelegramStore(state_path(cfg))
-    bot = TelegramBot(token, transport=bot_transport)
+    bot = TelegramBot(token, transport=bot_transport, timeout=cfg.telegram.poll_timeout + 15)
     airlie = AirlieClient(cfg.telegram.serve_url, transport=airlie_transport)
     voice = VoiceNotes(cfg.telegram.audio)
     provisioned = {u.telegram_user_id: u.airlie_user_id for u in cfg.telegram.users}
@@ -96,23 +106,77 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan)
 
-    @app.post("/v1/telegram/webhook")
-    async def webhook(request: Request) -> Response:
-        supplied = request.headers.get(SECRET_HEADER, "")
-        if not secrets.compare_digest(supplied, secret):
-            return Response(status_code=404)
-        try:
-            body = await request.json()
-        except ValueError:
-            return Response(status_code=400)
-        update = parse_update(body if isinstance(body, dict) else {})
-        if update is not None and (update.telegram_user_id or update.chat_id):
-            task = asyncio.create_task(_handled(handler, update))
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
-        return Response(status_code=200)
+    async def dispatch(body: dict[str, Any]) -> bool:
+        """One raw update into the handler, as its own task. False means there was nothing to do."""
+        update = parse_update(body)
+        if update is None or not (update.telegram_user_id or update.chat_id):
+            return False
+        task = asyncio.create_task(_handled(handler, update))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+        return True
+
+    if with_webhook:
+
+        @app.post("/v1/telegram/webhook")
+        async def webhook(request: Request) -> Response:
+            supplied = request.headers.get(SECRET_HEADER, "")
+            if not secrets.compare_digest(supplied, secret):
+                return Response(status_code=404)
+            try:
+                body = await request.json()
+            except ValueError:
+                return Response(status_code=400)
+            await dispatch(body if isinstance(body, dict) else {})
+            return Response(status_code=200)
 
     return app
+
+
+async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -> None:
+    """The polling process: no listener, no public URL, outbound `getUpdates` only."""
+    creds = credential_env(cfg.telegram, env)
+    token = bot_token(cfg.telegram, creds)
+    state = TelegramStore(state_path(cfg))
+    bot = TelegramBot(token, timeout=cfg.telegram.poll_timeout + 15)
+    airlie = AirlieClient(cfg.telegram.serve_url)
+    provisioned = {u.telegram_user_id: u.airlie_user_id for u in cfg.telegram.users}
+    handler = Handler(
+        bot=bot,
+        airlie=airlie,
+        store=state,
+        voice=VoiceNotes(cfg.telegram.audio),
+        provisioned=provisioned,
+    )
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, stop.set)
+    log.info(
+        "airlie telegram polling (serve %s; %d provisioned user%s)",
+        cfg.telegram.serve_url,
+        len(provisioned),
+        "" if len(provisioned) == 1 else "s",
+    )
+    try:
+        await poll_updates(
+            bot,
+            lambda body: dispatch_raw(handler, body),
+            timeout=cfg.telegram.poll_timeout,
+            stop=stop,
+        )
+    finally:
+        await bot.close()
+        await airlie.close()
+        state.close()
+
+
+async def dispatch_raw(handler: Handler, body: dict[str, Any]) -> None:
+    """One raw update from a poll into the handler: the same parse the webhook route does."""
+    update = parse_update(body)
+    if update is not None and (update.telegram_user_id or update.chat_id):
+        await _handled(handler, update)
 
 
 async def _handled(handler: Handler, update: Update) -> None:
@@ -139,12 +203,13 @@ def run(app: FastAPI, *, host: str, port: int) -> None:
 
 
 def run_telegram(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -> None:
-    """What `airlie telegram` runs: fail on a missing secret before the port binds."""
+    """What `airlie telegram` runs: poll unless `telegram.public_url` asks for a webhook."""
     if not cfg.telegram.users:
         raise TelegramError("telegram.users is empty; provision at least one account first")
-    try:
-        creds = credential_env(cfg.telegram, env)
-        app = create_app(cfg, env=creds)
-    except TelegramError as e:
-        raise TelegramError(str(e)) from None
-    run(app, host=cfg.telegram.host, port=cfg.telegram.port)
+    creds = credential_env(cfg.telegram, env)
+    bot_token(cfg.telegram, creds)  # fail on a missing token before anything binds
+    if cfg.telegram.public_url:
+        webhook_secret(cfg.telegram, creds)
+        run(create_app(cfg, env=creds), host=cfg.telegram.host, port=cfg.telegram.port)
+    else:
+        asyncio.run(run_polling(cfg, env=dict(creds)))
