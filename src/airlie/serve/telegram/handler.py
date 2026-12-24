@@ -89,7 +89,11 @@ class Update:
     web_app_data: str = ""
     web_app_button_text: str = ""
     sender_is_bot: bool = False
+    sender_username: str = ""
+    """The sender's @username when Telegram gave one; the bot-to-bot allowlist matches on it."""
     reply_to_message_id: int = 0
+    message_id: int = 0
+    """The message's own id: the bot-to-bot dedupe key, so a replay never answers twice."""
 
 
 @dataclass

@@ -59,6 +59,9 @@ create table if not exists bot2bot_rate (
     sender_key text primary key,
     count integer not null,
     window_start real not null);
+create table if not exists bot2bot_depth (
+    sender_key text primary key,
+    depth integer not null);
 create table if not exists managed_bots (
     telegram_user_id text primary key,
     bot_username text not null default '',
@@ -325,6 +328,25 @@ class TelegramStore:
             return False
         self.conn.execute("update bot2bot_rate set count = count + 1 where sender_key = ?", (sender_key,))
         return True
+
+    def depth_of(self, sender_key: str) -> int:
+        row = self.conn.execute(
+            "select depth from bot2bot_depth where sender_key = ?", (sender_key,)
+        ).fetchone()
+        return 0 if row is None else int(row[0])
+
+    def bump_depth(self, sender_key: str) -> int:
+        """Count one more bot-to-bot exchange with this sender; the cap lives in config, not here."""
+        depth = self.depth_of(sender_key) + 1
+        self.conn.execute(
+            "insert or replace into bot2bot_depth (sender_key, depth) values (?, ?)",
+            (sender_key, depth),
+        )
+        return depth
+
+    def reset_depth(self, sender_key: str) -> None:
+        """A human speaking in the same chat breaks the exchange chain, so the depth starts over."""
+        self.conn.execute("delete from bot2bot_depth where sender_key = ?", (sender_key,))
 
     # ---- managed bots (the token lives only here, inside the 0600 state file) ----
     def save_managed(self, telegram_user_id: str, bot_username: str, token: str) -> None:

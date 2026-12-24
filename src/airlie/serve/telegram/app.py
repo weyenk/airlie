@@ -65,7 +65,9 @@ def _message_fields(message: dict[str, Any]) -> dict[str, Any]:
         "web_app_data": str(web_app.get("data", "")),
         "web_app_button_text": str(web_app.get("button_text", "")),
         "sender_is_bot": bool(user.get("is_bot", False)),
+        "sender_username": str(user.get("username", "")),
         "reply_to_message_id": int((message.get("reply_to_message") or {}).get("message_id", 0) or 0),
+        "message_id": int(message.get("message_id") or 0),
         "business_connection_id": str(message.get("business_connection_id", "")),
     }
 
