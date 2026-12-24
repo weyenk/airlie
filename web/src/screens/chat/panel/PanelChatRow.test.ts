@@ -12,11 +12,12 @@ test("a titled chat shows its title", () => {
   expect(w.text()).toContain("Fix the stop race");
 });
 
-test("a repository chat shows its repository and branch", () => {
+test("a repository chat shows its title and not the repository or branch", () => {
   const session = thread("c1", { kind: "repository", title: "Title route", repo: "acme/api", branch: "airlie/chat-ab12" });
   const w = mount(PanelChatRow, { props: { session, current: false } });
   expect(w.text()).toContain("Title route");
-  expect(w.text()).toContain("acme/api, airlie/chat-ab12");
+  expect(w.text()).not.toContain("acme/api");
+  expect(w.text()).not.toContain("airlie/chat-ab12");
 });
 
 test("a running chat shows its running dot and an idle one does not", () => {
@@ -60,6 +61,16 @@ describe("its menu", () => {
     item.click();
     await flushPromises();
     expect(w.emitted("remove")).toEqual([["c1"]]);
+  });
+
+  test("the menu pins the chat itself", async () => {
+    const w = mount(PanelChatRow, { props: { session: thread("c1", { title: "one" }), current: false }, attachTo: document.body });
+    await w.get('[aria-label="Chat actions"]').trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Pin chat")!;
+    item.click();
+    await flushPromises();
+    expect(w.emitted("pinChat")).toEqual([["c1", true]]);
   });
 
   test("a repository chat's menu pins and unpins its worktree", async () => {

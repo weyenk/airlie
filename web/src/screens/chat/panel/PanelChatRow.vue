@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 const props = defineProps<{ session: ThreadRow; current: boolean }>();
-defineEmits<{ pick: []; remove: [id: string]; pin: [id: string, pinned: boolean] }>();
+defineEmits<{ pick: []; remove: [id: string]; pin: [id: string, pinned: boolean]; pinChat: [id: string, pinned: boolean] }>();
 
 const when = computed(() => ago(props.session.updated));
 const iso = computed(() => new Date(props.session.updated * 1000).toISOString());
@@ -26,15 +26,17 @@ const iso = computed(() => new Date(props.session.updated * 1000).toISOString())
         <span v-if="session.running" role="img" aria-label="Running" class="size-1.5 shrink-0 rounded-full bg-primary" />
         <time :datetime="iso" class="shrink-0 text-xs font-normal text-muted-foreground">{{ when }}</time>
       </span>
-      <span v-if="session.kind === 'repository'" class="truncate text-xs font-normal text-muted-foreground">
-        {{ session.repo }}, {{ session.branch }}<template v-if="session.worktree_pinned">, worktree pinned</template>
-      </span>
     </button>
     <DropdownMenu>
       <DropdownMenuTrigger as-child>
         <Button variant="ghost" size="icon-xs" aria-label="Chat actions" class="mt-1 mr-1 shrink-0"><Ellipsis /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        <DropdownMenuItem @select="$emit('pinChat', session.id, !session.pinned)">
+          <PinOff v-if="session.pinned" />
+          <Pin v-else />
+          {{ session.pinned ? "Unpin chat" : "Pin chat" }}
+        </DropdownMenuItem>
         <DropdownMenuItem v-if="session.kind === 'repository'" @select="$emit('pin', session.id, !session.worktree_pinned)">
           <PinOff v-if="session.worktree_pinned" />
           <Pin v-else />

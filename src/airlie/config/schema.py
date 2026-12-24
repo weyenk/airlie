@@ -516,6 +516,10 @@ class BoxesSpec(Strict):
     backend: Literal["tart", "local", "docker"] = Field(
         default="tart", description="tart (VM), local (host), or docker (Portainer)"
     )
+    allow_local: bool = Field(
+        default=False,
+        description="allow unisolated repository chats on this machine; off unless the operator sets it",
+    )
     image: str = Field(
         default="ghcr.io/cirruslabs/ubuntu:latest", description="the image a box is cloned from"
     )
@@ -559,6 +563,17 @@ class BoxesSpec(Strict):
     def base_image(self) -> str:
         """The image a recipe with no base starts from: Docker's image, else Tart's."""
         return self.docker_image if self.backend == "docker" else self.image
+
+    def allowed_backends(self) -> frozenset[str]:
+        """Locations a person may choose. The server default is always one of them. Docker is offered
+        when Portainer is configured. `local` runs unisolated on this machine and is offered only when
+        the operator enabled it, or made it the default."""
+        allowed = {self.backend}
+        if self.portainer is not None:
+            allowed.add("docker")
+        if self.allow_local or self.backend == "local":
+            allowed.add("local")
+        return frozenset(allowed)
 
     @model_validator(mode="after")
     def _docker_needs_portainer(self) -> BoxesSpec:

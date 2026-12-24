@@ -80,6 +80,9 @@ class TelegramStore:
         self.conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.conn.execute("pragma journal_mode=wal")
         self.conn.executescript(SCHEMA)
+        # A process that died mid-turn left its row behind. Nothing is in flight when the store opens,
+        # so those rows would block the chat forever.
+        self.conn.execute("delete from turns")
         if fresh:
             path.chmod(0o600)  # the file holds raw credentials from its first write
 
@@ -134,6 +137,16 @@ class TelegramStore:
             "updated = excluded.updated",
             (row.thread_id, row.telegram_user_id, row.chat_id, row.kind, row.selection, self._now()),
         )
+
+    def replace_thread(self, row: ChatRow, thread_id: str, kind: str, selection: str) -> ChatRow:
+        """Point this Telegram chat at a thread the server already made."""
+        self.conn.execute(
+            "delete from chats where telegram_user_id = ? and chat_id = ?",
+            (row.telegram_user_id, row.chat_id),
+        )
+        fresh = ChatRow(thread_id, row.telegram_user_id, row.chat_id, kind, selection)
+        self.save_chat(fresh)
+        return fresh
 
     def set_selection(self, row: ChatRow, selection: str) -> None:
         """What the chat acts on next: '' for plain chat, 'agent:<name>' or 'squad:<name>'."""

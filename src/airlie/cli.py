@@ -496,6 +496,16 @@ def serve(
 
 
 @app.command()
+def device(
+    args: Annotated[list[str] | None, typer.Argument()] = None,
+) -> None:
+    """Pair this Mac, add a repository, pause it, or run the daemon that dials airlie."""
+    from airlie.devices.daemon import main
+
+    main(args or [])
+
+
+@app.command()
 def telegram(
     config: ConfigOpt = None,
 ) -> None:

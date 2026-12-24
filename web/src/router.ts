@@ -35,6 +35,9 @@ export function createAppRouter(history: RouterHistory = createWebHistory("/")):
           return last ? { path: `/chat/${encodeURIComponent(last)}`, replace: true } : true;
         },
       },
+      { path: "/new", name: "new-chat", component: () => import("./screens/chat/NewChatScreen.vue"), meta: { tab: "chat" } },
+      { path: "/settings", name: "settings", component: () => import("./screens/SettingsScreen.vue") },
+      { path: "/approve-push/:id", name: "approve-push", component: () => import("./screens/PushApproval.vue") },
       { path: "/chat/:session?", name: "chat-session", component: () => import("./screens/ChatScreen.vue"), meta: { tab: "chat" } },
       { path: "/workflows", name: "workflows", component: () => import("./screens/WorkflowsScreen.vue"), meta: { tab: "workflows" } },
       // the run route comes first, so /workflows/runs/<id> is never read as a story called "runs"

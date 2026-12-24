@@ -125,7 +125,8 @@ class AirlieClient:
     """Loopback calls to `task serve` as one linked person: the Bearer token is their per-user credential."""
 
     def __init__(self, base_url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), transport=transport, timeout=600.0)
+        self.base_url = base_url.rstrip("/")
+        self._client = httpx.AsyncClient(base_url=self.base_url, transport=transport, timeout=600.0)
 
     async def request(self, method: str, path: str, token: str | None, body: Any = None) -> Any:
         # No token means an unauthenticated route (the pairing exchange); an empty Bearer would be

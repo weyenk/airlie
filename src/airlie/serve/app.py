@@ -833,7 +833,11 @@ def create_app(
     @app.middleware("http")
     async def _require_principal(request: Request, call_next: Callable[..., Any]) -> Any:
         principal: Principal | None = None
-        if request.url.path.startswith("/v1") and request.url.path not in PUBLIC_PATHS:
+        if (
+            request.url.path.startswith("/v1")
+            and request.url.path not in PUBLIC_PATHS
+            and request.url.path != "/v1/airlie/devices/claim"
+        ):
             try:
                 principal = await resolver.resolve(request)
             except NotInvited:
@@ -1151,7 +1155,7 @@ def create_app(
     )
     app.state.chat_threads = chat_threads
     app.state.chat_hooks = chat_hooks
-    confirmations = Confirmations(cfg)
+    confirmations = Confirmations(cfg, cfg.observability.state_dir.expanduser() / "chat" / "approvals.sqlite")
 
     async def repo_names_known() -> list[str]:
         labels = [label for item in board.list() for label in item.labels]
@@ -1196,6 +1200,15 @@ def create_app(
     chat_threads.on_delete(repo_chats.delete)  # a chat's VM goes with it
     chat_busy = Busy()
 
+    from airlie.devices.hub import DeviceHub
+
+    device_hub = DeviceHub()
+    app.state.device_hub = device_hub
+    repo_chats._hub = device_hub
+    repo_chats._device_owner = store.device_owner
+    repo_chats._auth_store = store
+    confirmations.device_probe = repo_chats.probe_device
+
     chat_prewarms: set[asyncio.Task[None]] = set()
     app.state.chat_prewarms = chat_prewarms  # the VMs new repository chats start in the background
     app.state.chat_busy = chat_busy  # `Server.shutdown` stops its turns before uvicorn waits for them
@@ -1226,6 +1239,9 @@ def create_app(
             chat_slot=dispatcher.request_chat_slot,
             engine_probe=chat_prober,
             agents=agents,
+            devices=store.devices,
+            device_online=lambda device_id: device_hub.online(device_id),
+            device_repos=lambda device_id: list(device_hub.repos.get(device_id, [])),
         )
     )
     app.include_router(
@@ -1238,6 +1254,9 @@ def create_app(
     app.include_router(
         pins_router(store, lambda topic, key: feed.publish(topic, key), repo_access, known_repos)
     )
+    from airlie.devices.api import devices_router
+
+    app.include_router(devices_router(store, device_hub, cfg.auth))
     if squads is not None:
         from airlie.cli import _http_engine
         from airlie.engine.protocol import Engine

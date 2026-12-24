@@ -128,19 +128,35 @@ def writable_roots(worktree: Path, extra: Sequence[Path] = ()) -> list[Path]:
     return out
 
 
-def profile(n: int, *, network: bool = True) -> str:
+def profile(n: int, *, network: bool = True, reads: int = 0) -> str:
     """A Seatbelt profile that allows everything but file writes outside the parameters W0 … W{n-1} (and,
-    without `network`, any network use)."""
+    without `network`, any network use). `reads` denies file reads under R0 … R{reads-1}."""
     allowed = " ".join(f'(subpath (param "W{i}"))' for i in range(n))
     offline = "" if network else "(deny network*)\n"
-    return f"(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {allowed})\n{offline}"
+    hidden = "".join(f'(deny file-read* (subpath (param "R{i}")))\n' for i in range(reads))
+    return (
+        f"(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {allowed})\n{offline}{hidden}"
+    )
 
 
-def argv(command: Sequence[str], roots: Sequence[Path], *, network: bool = True) -> list[str]:
+def argv(
+    command: Sequence[str],
+    roots: Sequence[Path],
+    *,
+    network: bool = True,
+    deny_read: Sequence[str] = (),
+) -> list[str]:
     """`command` run by sandbox-exec under `profile`, the writable roots passed as parameters (no quoting
-    of paths inside the profile)."""
+    of paths inside the profile). `deny_read` paths cannot be read."""
     params = [arg for i, r in enumerate(roots) for arg in ("-D", f"W{i}={r}")]
-    return [SANDBOX_EXEC, *params, "-p", profile(len(roots), network=network), *command]
+    params += [arg for i, path in enumerate(deny_read) for arg in ("-D", f"R{i}={path}")]
+    return [
+        SANDBOX_EXEC,
+        *params,
+        "-p",
+        profile(len(roots), network=network, reads=len(deny_read)),
+        *command,
+    ]
 
 
 def explain(output: str, rc: int) -> str:

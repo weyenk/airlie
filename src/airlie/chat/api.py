@@ -195,15 +195,21 @@ class NewThread(BaseModel):
     kind: ChatKind
     repo: RepoName | None = None
     base_ref: BaseRef | None = None
-    backend: Literal["tart", "local", "docker"] | None = None
-    """The execution backend for a repository chat: "tart" (VM), "local" (host), or "docker" (Portainer).
-    None: use the server default."""
+    backend: str | None = Field(default=None, max_length=80)
+    """Where a repository chat runs: tart, local, docker, or a Mac this person paired."""
+    working_mode: Literal["worktree", "live"] | None = None
+    """On a Mac, a separate worktree or the live checkout. Required when the location is a Mac."""
 
     @model_validator(mode="after")
     def _repo_for_its_kind(self) -> NewThread:
         if self.kind == "repository" and self.repo is None:
             raise ValueError("a repository chat names its repository: repo is owner/name")
-        if self.kind == "plain" and (self.repo is not None or self.base_ref is not None):
+        if self.kind == "plain" and (
+            self.repo is not None
+            or self.base_ref is not None
+            or self.backend is not None
+            or self.working_mode is not None
+        ):
             raise ValueError("a plain chat has no repository")
         return self
 
@@ -240,11 +246,12 @@ class ChatSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str | None = Field(default=None, min_length=1, max_length=200)
     worktree_pinned: bool | None = None
+    pinned: bool | None = None
 
     @model_validator(mode="after")
     def _changes_something(self) -> ChatSettings:
-        if self.model is None and self.worktree_pinned is None:
-            raise ValueError("a settings change names a model or a worktree pin")
+        if self.model is None and self.worktree_pinned is None and self.pinned is None:
+            raise ValueError("a settings change names a model, a worktree pin or a chat pin")
         return self
 
 
@@ -384,6 +391,9 @@ def chat_router(
     chat_slot: ChatSlot | None = None,
     engine_probe: Callable[[str], Awaitable[None]] | None = None,
     agents: AgentStore | None = None,
+    devices: Callable[[str], list[dict[str, Any]]] | None = None,
+    device_online: Callable[[str], bool] | None = None,
+    device_repos: Callable[[str], list[dict[str, str]]] | None = None,
 ) -> APIRouter:
     """`publish` is the live feed's: each change to a thread (made, a turn's end, an answer, deleted) sends
     the `chat` hint with no key (the feed reaches every signed-in client: it names no one's chat; each
@@ -462,7 +472,10 @@ def chat_router(
             "base_ref": t.base_ref,
             "branch": branch_of(t.id, t.kind),
             "model": t.model,
+            "backend": t.backend,
             "worktree_pinned": t.worktree_pinned,
+            "pinned": t.pinned,
+            "working_mode": t.working_mode,
             "running": t.id in busy,
             "created": t.created,
             "updated": t.updated,
@@ -476,6 +489,12 @@ def chat_router(
     async def denial(user_id: str, repo: str | None) -> JSONResponse | None:
         """The 403 for a repository the person may not use. The rule is `access` (never a listing); a
         source's own reason (GitHub ended airlie's access) is the answer when it has one."""
+        on_mac = repo is not None and repo.startswith("local/")
+        if on_mac and devices is not None and device_repos is not None:
+            for row in devices(user_id):
+                if any(item.get("name") == repo for item in device_repos(row["id"])):
+                    return None
+            # Not on a Mac: a pinned extra checkout is still decided by `access` below.
         if access is None or repo is None or await access.access(user_id, repo) is not None:
             return None
         found = await access.view(user_id)
@@ -630,6 +649,12 @@ def chat_router(
         # either; the menu offers both and the prompt's roster names both.
         stored_names = agents.names(thread.owner) if agents is not None else []
         addressed = [m.name for m in cfg.mentions(_text_of(parts), stored_names)]
+        confirmations.bind(
+            thread.id,
+            thread.owner,
+            thread.backend or "",
+            thread.repo or "",
+        )
         ctx = TurnContext(
             thread.id,
             thread.owner,
@@ -820,6 +845,72 @@ def chat_router(
             mine = prewarmed.get(thread.owner, [])  # its slot goes back at once: nothing runs for it
             prewarmed[thread.owner] = [i for i in mine if i != thread.id]
 
+    @router.get("/v1/airlie/chat/approvals")
+    async def chat_approvals(request: Request) -> Any:
+        """Pending one-time approvals for this person, each bound to its chat, Mac, repository and command."""
+        principal = principal_of(request)
+        if principal is None:
+            return error("not signed in", 401)
+        return confirmations.pending(principal.user_id)
+
+    @router.get("/v1/airlie/chat/locations")
+    async def chat_locations(request: Request) -> Any:
+        """Where a repository chat may run for this person: id, name, type, status and why not."""
+        principal = principal_of(request)
+        if principal is None:
+            return error("not signed in", 401)
+        names = {
+            "tart": "airlie",
+            "docker": "airlie",
+            "local": "This computer",
+        }
+        allowed = cfg.boxes.allowed_backends()
+        locations: list[dict[str, Any]] = [
+            {
+                "id": backend,
+                "name": names[backend],
+                "type": backend,
+                "status": "available",
+                "reason": None,
+            }
+            for backend in ("tart", "docker", "local")
+            if backend in allowed
+        ]
+        if devices is not None and principal.user_id:
+            for row in devices(principal.user_id):
+                online = bool(device_online and device_online(row["id"]))
+                locations.append(
+                    {
+                        "id": row["id"],
+                        "name": row["name"],
+                        "type": "mac",
+                        "status": "online" if online else "offline",
+                        "reason": None if online else "This device is not connected",
+                        "repos": [] if device_repos is None else device_repos(row["id"]),
+                    }
+                )
+        return {"default": cfg.boxes.backend, "locations": locations}
+
+    @router.get("/v1/airlie/chat/repos/{owner}/{name}/branches")
+    async def chat_branches(owner: str, name: str, request: Request) -> Any:
+        """The branches of a repository this person may use, and the default a new chat starts on."""
+        principal = principal_of(request)
+        if principal is None:
+            return error("not signed in", 401)
+        repo = f"{owner}/{name}"
+        refused = await denial(principal.user_id, repo)
+        if refused is not None:
+            return refused
+        if repo_sessions is None:
+            return error("repository chats are not configured on this server", 503)
+        try:
+            branches, default = await repo_sessions.branches(principal.user_id, repo)
+        except NoAccess as e:
+            return error(str(e), 403)
+        except Exception as e:
+            return error(str(e), 502)
+        return {"branches": branches, "default": default}
+
     @router.get("/v1/airlie/chat/threads")
     async def list_threads(request: Request, kind: ChatKind | None = None) -> Any:
         principal = principal_of(request)
@@ -841,6 +932,14 @@ def chat_router(
             refused = await denial(principal.user_id, body.repo)
             if refused is not None:
                 return refused
+            mine = {row["id"] for row in devices(principal.user_id)} if devices is not None else set()
+            if body.backend is not None and body.backend not in cfg.boxes.allowed_backends():
+                if body.backend not in mine:
+                    return error("that location is not available to you", 403)
+                if body.working_mode not in ("worktree", "live"):
+                    return error("choose a worktree or the live checkout", 422)
+            elif body.working_mode is not None:
+                return error("a worktree or live checkout is only for a Mac", 422)
         if threads.count_empty(principal.user_id) >= EMPTY_CHATS_MAX:
             return error(f"you have {EMPTY_CHATS_MAX} chats with no message yet; use one or delete some", 429)
         model = await seed()
@@ -851,16 +950,29 @@ def chat_router(
             base_ref=body.base_ref,
             model=model,
             backend=body.backend,
+            working_mode=body.working_mode,
         )
         publish("chat", None)
-        if t.repo is not None and await may_prewarm(principal.user_id, t.id, t.repo):
+        on_mac = (t.backend or "").startswith("dev-")
+        if t.repo is not None and not on_mac and await may_prewarm(principal.user_id, t.id, t.repo):
             task = asyncio.create_task(prewarm(t))
             background.add(task)
             prewarms[t.id] = task
             task.add_done_callback(background.discard)
             task.add_done_callback(partial(forget_prewarm, t.id))
         made = ThreadSummary(
-            t.id, t.title, t.kind, t.updated, t.created, t.repo, t.base_ref, t.model, t.backend
+            t.id,
+            t.title,
+            t.kind,
+            t.updated,
+            t.created,
+            t.repo,
+            t.base_ref,
+            t.model,
+            t.backend,
+            t.worktree_pinned,
+            t.pinned,
+            t.working_mode,
         )
         return JSONResponse(summary_json(made, False), status_code=201)
 
@@ -952,6 +1064,8 @@ def chat_router(
             threads.set_settings(thread_id, model=body.model)
         if body.worktree_pinned is not None:
             threads.set_worktree_pinned(thread_id, body.worktree_pinned)
+        if body.pinned is not None:
+            threads.set_pinned(thread_id, body.pinned)
         publish("chat", None)
         return thread_json(threads.get(thread_id, principal.user_id))
 
@@ -973,6 +1087,7 @@ def chat_router(
                 for m in await allowed_models()
             ],
             "agents": [{"id": r, "label": r} for r in addressable],
+            "default": await seed(),
         }
 
     @router.get("/v1/airlie/chat/threads/{thread_id}/status")

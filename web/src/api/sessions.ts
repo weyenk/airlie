@@ -14,6 +14,8 @@ export type ThreadRow = {
   title: string;
   repo: string | null;
   base_ref: string | null;
+  backend?: string | null;
+  working_mode?: string | null;
   /** "airlie/chat-<12 hex>" for a repository chat. */
   branch: string | null;
   running: boolean;
@@ -21,6 +23,8 @@ export type ThreadRow = {
   updated: number;
   /** A repository chat whose worktree automatic cleanup keeps. */
   worktree_pinned?: boolean;
+  /** The person pinned this chat in the side nav. */
+  pinned?: boolean;
 };
 
 export type Usage = { prompt_tokens: number; completion_tokens: number; cached_tokens: number; max_context: number };
@@ -94,8 +98,17 @@ export function listSessions(kind?: ChatKind): Promise<ThreadRow[]> {
   return request<ThreadRow[]>(kind ? `${THREADS}?kind=${kind}` : THREADS);
 }
 
-export function createSession(kind: ChatKind, repo?: string, baseRef?: string, backend?: string): Promise<ThreadRow> {
-  return request<ThreadRow>(THREADS, { method: "POST", body: { kind, repo, base_ref: baseRef, backend } });
+export function createSession(
+  kind: ChatKind,
+  repo?: string,
+  baseRef?: string,
+  backend?: string,
+  workingMode?: string,
+): Promise<ThreadRow> {
+  return request<ThreadRow>(THREADS, {
+    method: "POST",
+    body: { kind, repo, base_ref: baseRef, backend, working_mode: workingMode },
+  });
 }
 
 export function getSession(id: string): Promise<ThreadDetail> {
@@ -109,7 +122,7 @@ export function sessionStatus(id: string): Promise<SessionStatusData> {
 /** What a chat can be set to (`GET /v1/airlie/chat/options`): the models allowed now and the agents a person
  * may address with `@name`. */
 export type ChatOption = { id: string; label: string };
-export type ChatOptions = { models: ChatOption[]; agents: ChatOption[] };
+export type ChatOptions = { models: ChatOption[]; agents: ChatOption[]; default?: string };
 
 export function chatOptions(): Promise<ChatOptions> {
   return request<ChatOptions>("/v1/airlie/chat/options");
@@ -118,7 +131,7 @@ export function chatOptions(): Promise<ChatOptions> {
 /** Change the model a chat runs with (409 while a turn runs, 400 for one not allowed). */
 export function updateSession(
   id: string,
-  settings: { model?: string; worktree_pinned?: boolean },
+  settings: { model?: string; worktree_pinned?: boolean; pinned?: boolean },
 ): Promise<ThreadRow & { model: string }> {
   return request(`${THREADS}/${encodeURIComponent(id)}`, { method: "PATCH", body: settings });
 }

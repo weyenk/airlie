@@ -83,6 +83,23 @@ class TestPairingRoutes:
         )
         assert again.status_code == 410
 
+    def test_a_signed_in_person_mints_their_own_telegram_code(self, tmp_path: Path, store: AuthStore) -> None:
+        from airlie.auth.principal import SESSION_COOKIE
+        from airlie.serve.app import create_app
+        from tests.unit.serve_helpers import TestClient
+
+        app = create_app(make_cfg(tmp_path), auth_store=store, api_key="serve-key")
+        user = store.add_user("Pat", "member")
+        headers = {"Cookie": f"{SESSION_COOKIE}={store.make_session(user.id, 30)}"}
+        made = TestClient(app, client=ELSEWHERE).post("/v1/auth/telegram/mine", headers=headers)
+        assert made.status_code == 201, made.text
+        code = made.json()["code"]
+        paired = TestClient(app, client=ELSEWHERE).post(
+            "/v1/auth/telegram/link",
+            json={"code": code, "telegram_user_id": "222", "airlie_user_id": user.id},
+        )
+        assert paired.status_code == 201, paired.text
+
     def test_a_linked_person_unlinks_and_the_admin_revokes(self, tmp_path: Path, store: AuthStore) -> None:
         from airlie.serve.app import create_app
         from tests.unit.serve_helpers import TestClient
@@ -207,7 +224,12 @@ class TestAdapterStore:
         assert store.turn_running("t1") is True
         store.end_turn("t1")
         assert store.turn_running("t1") is False
+        store.start_turn("t2", "111")
         store.close()
+        # A process that died mid-turn must not leave the chat blocked after a restart.
+        reopened = TelegramStore(tmp_path / "tg.sqlite")
+        assert reopened.turn_running("t2") is False
+        reopened.close()
 
 
 class TestSecrets:
@@ -271,13 +293,14 @@ class TestWebhookApp:
         assert (message.telegram_user_id, message.chat_id) == ("111", "222")
         assert message.text == "hi"
         assert message.photo_file_id == "new"
+        assert message.chat_type == "private"
 
         callback = parse_update(
             {
                 "callback_query": {
                     "id": "c1",
                     "from": {"id": 111},
-                    "message": {"chat": {"id": 222}},
+                    "message": {"chat": {"id": 222, "type": "private"}},
                     "data": "approve:tok",
                 }
             }
@@ -363,6 +386,183 @@ class TestWebhookApp:
         handler = Handler(bot=FakeBot(), airlie=FakeAirlie(), store=state, provisioned={"111": "u-1"})
         asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi")))
         assert any("Hello from airlie" in text for _, text in handler.bot.sent)
+        state.close()
+
+    def test_a_repository_task_reports_status_and_not_the_reply(self, tmp_path: Path) -> None:
+        import asyncio
+        import json
+
+        from airlie.chat.stream import StreamWriter
+        from airlie.serve.telegram.handler import Handler, Update
+
+        written = StreamWriter("m1").text("secret file contents")
+        events = [json.loads(line[len("data: ") :]) for line in written]
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[str] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None):
+                self.sent.append(text)
+
+            async def send_chat_action(self, chat_id, action="typing"):
+                return None
+
+            async def answer_callback(self, callback_id, text):
+                return None
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                if path.endswith("/threads"):
+                    return {"id": "chat-abc"}
+                if path.endswith("/locations"):
+                    return {
+                        "locations": [{"id": "tart", "name": "airlie", "type": "tart", "status": "available"}]
+                    }
+                return {}
+
+            async def stream(self, path, token, body):
+                for event in events:
+                    yield event
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        bot = FakeBot()
+        handler = Handler(bot=bot, airlie=FakeAirlie(), store=state, provisioned={"111": "u-1"})
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/repo acme/api")))
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="fix the test")))
+        assert "Task started." in bot.sent
+        assert "Task finished." in bot.sent
+        assert all("secret file contents" not in text for text in bot.sent)
+        row = state.chat("111", "222")
+        assert row is not None and row.thread_id == "chat-abc" and row.kind == "repository"
+        state.close()
+
+    def test_a_group_chat_is_refused_before_linking_or_a_task(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.handler import PRIVATE_ONLY, Handler, Update
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[str] = []
+                self.answered: list[str] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None):
+                self.sent.append(text)
+
+            async def answer_callback(self, callback_id, text):
+                self.answered.append(text)
+
+            async def send_chat_action(self, chat_id, action="typing"):
+                return None
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                raise AssertionError("a group chat must not reach airlie")
+
+            async def stream(self, path, token, body):
+                raise AssertionError("a group chat must not reach airlie")
+                yield {}
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        bot = FakeBot()
+        handler = Handler(bot=bot, airlie=FakeAirlie(), store=state)
+        asyncio.run(
+            handler.handle(Update(telegram_user_id="111", chat_id="222", chat_type="group", text="/link abc"))
+        )
+        asyncio.run(
+            handler.handle(
+                Update(
+                    telegram_user_id="111",
+                    chat_id="222",
+                    chat_type="supergroup",
+                    callback_id="c1",
+                    callback_data="approve:tok",
+                )
+            )
+        )
+        assert bot.sent == [PRIVATE_ONLY]
+        assert bot.answered == [PRIVATE_ONLY]
+        assert state.account("111") is not None
+        state.close()
+
+    def test_an_approval_names_the_tool_and_the_command_and_a_later_ask_asks_again(
+        self, tmp_path: Path
+    ) -> None:
+        import asyncio
+        import json
+
+        from airlie.chat.stream import StreamWriter
+        from airlie.serve.telegram.handler import Handler, Update
+
+        def events(lines: list[str]) -> list[dict[str, Any]]:
+            return [json.loads(line[len("data: ") :]) for line in lines]
+
+        def approval_events(approval_id: str, call_id: str, command: str) -> list[dict[str, Any]]:
+            writer = StreamWriter("m1")
+            return events(
+                [
+                    *writer.tool_call(call_id, "shell", json.dumps({"command": command})),
+                    *writer.tool_result(call_id, "waiting", True),
+                    *writer.tool_approval_request(approval_id, call_id),
+                    *writer.data(
+                        "approval",
+                        {"id": approval_id, "tool": "shell", "arguments": {"command": command}},
+                        part_id=approval_id,
+                    ),
+                ]
+            )
+
+        first = approval_events("a1", "c1", "make test")
+        second = [*events(StreamWriter("m2").text("done for now")), *approval_events("a2", "c2", "make lint")]
+        streams = [first, second]
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[tuple[str, dict | None]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None):
+                self.sent.append((text, reply_markup))
+
+            async def answer_callback(self, callback_id, text):
+                return None
+
+            async def send_chat_action(self, chat_id, action="typing"):
+                return None
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                return {"repo": "owner/name", "backend": "docker"}
+
+            async def stream(self, path, token, body):
+                for event in streams.pop(0):
+                    yield event
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        bot = FakeBot()
+        handler = Handler(bot=bot, airlie=FakeAirlie(), store=state)
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="go")))
+        asked = [text for text, markup in bot.sent if markup]
+        assert len(asked) == 1
+        assert "shell" in asked[0] and "make test" in asked[0]
+        assert "owner/name" in asked[0] and "Docker" in asked[0]
+        token = asked[0] and bot.sent[-1][1]["inline_keyboard"][0][0]["callback_data"].split(":", 1)[1]
+        asyncio.run(
+            handler.handle(
+                Update(
+                    telegram_user_id="111",
+                    chat_id="222",
+                    callback_id="c1",
+                    callback_data=f"approve:{token}",
+                )
+            )
+        )
+        asked = [text for text, markup in bot.sent if markup]
+        assert len(asked) == 2
+        assert "make lint" in asked[1]
         state.close()
 
 
@@ -494,7 +694,16 @@ class TestPolling:
         import httpx
 
         batches = [
-            [{"update_id": 1, "message": {"from": {"id": 111}, "chat": {"id": 222}, "text": "/help"}}],
+            [
+                {
+                    "update_id": 1,
+                    "message": {
+                        "from": {"id": 111},
+                        "chat": {"id": 222, "type": "private"},
+                        "text": "/help",
+                    },
+                }
+            ],
             [],
         ]
         calls = {"n": 0}

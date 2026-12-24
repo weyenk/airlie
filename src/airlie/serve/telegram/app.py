@@ -45,9 +45,11 @@ def parse_update(body: dict[str, Any]) -> Update | None:
     if callback is not None:
         user = callback.get("from") or {}
         message = callback.get("message") or {}
+        chat = message.get("chat") or {}
         return Update(
             telegram_user_id=str(user.get("id", "")),
-            chat_id=str((message.get("chat") or {}).get("id", "")),
+            chat_id=str(chat.get("id", "")),
+            chat_type=str(chat.get("type", "")),
             callback_id=str(callback.get("id", "")),
             callback_data=str(callback.get("data", "")),
         )
@@ -62,6 +64,7 @@ def parse_update(body: dict[str, Any]) -> Update | None:
     return Update(
         telegram_user_id=str(user.get("id", "")),
         chat_id=str(chat.get("id", "")),
+        chat_type=str(chat.get("type", "")),
         text=text,
         photo_file_id=str(photos[-1].get("file_id", "")) if photos else "",
         voice_file_id=str((voice or {}).get("file_id", "")),

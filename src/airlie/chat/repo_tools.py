@@ -21,6 +21,44 @@ from airlie.tools.registry import BOXED, ToolRegistry
 TITLE_MAX = 200
 
 
+async def _device_subject(chat: RepoChat, kind: str, title: str = "") -> dict[str, Any]:
+    """Ask the Mac what would be pushed, and record that exact request for a passkey to sign."""
+    hub = getattr(chat.box, "hub", None)
+    if hub is None or chat.open_push is None or not chat.device_id:
+        raise TransitError("a push from a Mac waits for approval on the Mac")
+    asked = await hub.call(
+        chat.device_id,
+        {
+            "op": "push_subject",
+            "chat": chat.session_id,
+            "repo": chat.repo,
+            "kind": kind,
+            "title": title,
+        },
+    )
+    detail = asked.get("detail") if isinstance(asked.get("detail"), dict) else None
+    if not asked.get("ok") or detail is None:
+        raise TransitError(str(asked.get("error") or "the Mac could not describe this push"))
+    push_id = chat.open_push(detail)
+    return {
+        **detail,
+        "paths": detail.get("files") or [],
+        "push_id": push_id,
+        "approval_path": f"/approve-push/{push_id}",
+    }
+
+
+def _device_waiting(subject: dict[str, Any]) -> ToolResult:
+    """A chat yes is not a push. The Mac waits for a passkey signature or a yes on the Mac."""
+    path = str(subject.get("approval_path") or "")
+    return ToolResult(
+        False,
+        "error: sign this request with your passkey"
+        + (f" at {path}" if path else "")
+        + ", or approve it on the Mac",
+    )
+
+
 async def _no_refusal() -> str | None:
     return None
 
@@ -39,7 +77,7 @@ class RepoChat:
     base_sha: str
     recipe: Recipe
     box: Box
-    mirror: Mirror
+    mirror: Mirror | None
     """The repository's own mirror, with its own publisher (Mirror.publisher)."""
     max_bytes: int
     may_publish: Callable[[], Awaitable[str | None]] = _no_refusal
@@ -51,6 +89,14 @@ class RepoChat:
     """Whether the box is the repository's container, holding one worktree per chat."""
     primary: str = ""
     """The repository container's one clone, when `shared`."""
+    device_id: str | None = None
+    """The Mac this chat runs on, or None for a VM, Docker or the server itself."""
+    working_mode: str | None = None
+    """worktree or live, when the chat runs on a Mac."""
+    owner: str = ""
+    """The person this chat belongs to."""
+    open_push: Callable[[dict[str, Any]], str] | None = None
+    """Record a Mac push or pull request and return its id. None when the chat is not on a Mac."""
 
     @property
     def vm_name(self) -> str:
@@ -85,6 +131,10 @@ class PushBranch:
         refusal = await chat.may_publish()
         if refusal is not None:
             raise TransitError(refusal)
+        if getattr(chat, "device_id", None):
+            return await _device_subject(chat, "push")
+        if chat.mirror is None:
+            raise TransitError("a push from a Mac waits for approval on the Mac")
         if not chat.mirror.can_push:
             raise TransitError("set story.github_app to push from chat")
         result = await harvest(
@@ -106,6 +156,10 @@ class PushBranch:
         refusal = await chat.may_publish()  # the person's access may have gone since the prompt
         if refusal is not None:
             return ToolResult(False, f"error: {refusal}")
+        if getattr(chat, "device_id", None):
+            return _device_waiting(subject)
+        if chat.mirror is None:
+            return ToolResult(False, "error: a push from a Mac waits for approval on the Mac")
         try:
             await push_branch(
                 chat.mirror, chat.mirror.publisher, branch=chat.branch, head=str(subject["head"])
@@ -145,6 +199,10 @@ class OpenPr:
         title = str(args.get("title") or "").strip()
         if not title or len(title) > TITLE_MAX:
             raise TransitError(f"title must be 1 to {TITLE_MAX} characters")
+        if getattr(chat, "device_id", None):
+            return await _device_subject(chat, "pr", title)
+        if chat.mirror is None:
+            raise TransitError("opening a pull request from a Mac waits for approval on the Mac")
         head = await pushed_head(chat.mirror, chat.branch)
         return {"title": title, "branch": chat.branch, "base": chat.base_branch, "head": head}
 
@@ -155,6 +213,10 @@ class OpenPr:
         refusal = await chat.may_publish()
         if refusal is not None:
             return ToolResult(False, f"error: {refusal}")
+        if getattr(chat, "device_id", None):
+            return _device_waiting(subject)
+        if chat.mirror is None:
+            return ToolResult(False, "error: opening a pull request from a Mac waits for approval on the Mac")
         try:
             number, url = await open_pr(
                 chat.mirror,
@@ -179,7 +241,12 @@ def build_repo_tools(
     """The repository chat's registry for `names`: builtin tools in the VM, plus the host push and PR tools
     when named. Other names (skill, todo, the web tools) are the kind's to add."""
     wanted = list(names)
-    registry = ToolRegistry.boxed([n for n in wanted if n in BOXED], ctx)
+    if getattr(chat, "device_id", None):
+        from airlie.devices.tools import device_registry
+
+        registry = device_registry(chat, ctx, [n for n in wanted if n in BOXED])
+    else:
+        registry = ToolRegistry.boxed([n for n in wanted if n in BOXED], ctx)
     if "push_branch" in wanted:
         registry.add(PushBranch(chat))
     if "open_pr" in wanted:

@@ -64,12 +64,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("the + opens the file chooser for several files", async () => {
+test("the + opens a menu, and Add file opens the file chooser for several files", async () => {
   const { w } = await open();
   const input = w.get("input[type=file]");
   expect(input.attributes("multiple")).toBeDefined();
   const click = vi.spyOn(input.element as HTMLInputElement, "click");
-  await w.get("button[aria-label='Attach a file']").trigger("click");
+  await w.get("button[aria-label='Add']").trigger("click");
+  const menu = w.get("[role='menu']");
+  expect(menu.text()).toContain("Reference file");
+  expect(menu.findAll("button[disabled]").length).toBeGreaterThan(0);
+  expect(click).not.toHaveBeenCalled();
+  await menu.get("button:not([disabled])").trigger("click");
   expect(click).toHaveBeenCalled();
 });
 

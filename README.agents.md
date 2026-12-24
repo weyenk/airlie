@@ -48,7 +48,7 @@ standard chunks (`start`, `start-step`, `text-*`, `reasoning-*`, `tool-input-*`,
 | `GET /v1/airlie/chat/threads[?kind=]` | your threads, newest first |
 | `GET /v1/airlie/chat/threads/{id}` | one thread with its messages and todos; 404 |
 | `PATCH /v1/airlie/chat/threads/{id}` | sets the thread's `model`; 400 a model that is not allowed in airlie; 404 |
-| `GET /v1/airlie/chat/options` | the models you can pick (`{id, label}`: live upstream ids that are allowed in airlie) and the agents (`{id, label}`: the roles in `chat.agents`) |
+| `GET /v1/airlie/chat/options` | the models you can pick (`{id, label}`: live upstream ids that are allowed in airlie), the model a new chat starts with (`default`), and the agents (`{id, label}`: the roles in `chat.agents`) |
 | `DELETE /v1/airlie/chat/threads/{id}` | 204; 409 while a turn is running; 404 |
 | `POST /v1/airlie/chat/threads/{id}/stop` | cancels the running turn and saves the partial reply as `interrupted`; 204 (also when nothing is running); 404 |
 
@@ -404,7 +404,7 @@ committed one is `workflow`:
 The chat panel lists the repositories each signed-in person can reach on GitHub when
 `chat.sources` includes `github_app` (as in the committed `airlie.yaml`). Until they link,
 **Connect GitHub** shows the device-flow code and a link to GitHub; after approval the panel lists
-their installations' repositories, plus any **extras** that are local checkouts only (pinned by hand).
+their installations' repositories. A checkout on a paired device is chosen when the chat starts.
 Set `story.github_app.client_id` in `airlie.local.yaml`, turn **Device flow** on for the App, and put the
 App's client secret at `story.github_app.client_secret_file` (0600) so refresh and revocation work;
 linked tokens are sealed with `story.github_app.token_key_file` (losing that file drops every link — people
@@ -455,7 +455,13 @@ command; it needs macOS 26 or later; there is no `softnet install`).
   with its title, branch and the head that was pushed.
 - **`task` tool.** A fresh-context subagent on one of `chat.task.roles` (default `coder`, `reviewer`, `tester`,
   `architect`), in the same VM, holding its engine through the manager. It has no `task`, push or PR tool.
-- **`boxes:` keys.** `backend`, `image`, `memory_gb` (8), `cpus` (4), `disk_gb` (40), `idle_stop_s` (900; the VM
+- **A paired Mac.** A person pairs a Mac with a one-time code (`airlie device pair`). The Mac dials out.
+  Repository chats on that Mac skip the server mirror. A push or a pull request is signed with the passkey
+  saved at pairing, on `/approve-push/<id>`, and the Mac checks that signature itself. Without a passkey, or
+  if the page cannot be opened, the push waits until someone approves it on the Mac (`airlie device pushes`,
+  `airlie device approve-push`, or the menu bar app built by `mac/build.sh`). A chat yes does not push.
+  The daemon runs without the menu bar app.
+- **`boxes:` keys.** `backend`, `allow_local` (false: a repository chat may name `local` only when this is true or `backend` is `local`), `image`, `memory_gb` (8), `cpus` (4), `disk_gb` (40), `idle_stop_s` (900; the VM
   stops, its disk stays), `setup_timeout_s`, `boot_timeout_s`, `bundle_max_mb`, `network`. Deleting the chat
   deletes the VM; when `tart delete` fails the chat stays and the delete says which VM, so no disk is left
   without a chat. A running VM counts its `memory_gb` in `task doctor`. While a VM starts, the chat shows why it

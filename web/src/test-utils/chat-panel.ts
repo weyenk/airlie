@@ -109,6 +109,14 @@ export function panelServer(init: Partial<Omit<PanelServer, "link">> & { link?: 
       server.threads.push(row);
       return Response.json(row, { status: 201 });
     }
+    if (url.startsWith("/v1/airlie/chat/threads/") && method === "PATCH") {
+      const id = decodeURIComponent(url.slice("/v1/airlie/chat/threads/".length));
+      const row = server.threads.find((t) => t.id === id);
+      if (!row) return Response.json({ detail: "no such thread" }, { status: 404 });
+      if (body?.pinned !== undefined) row.pinned = body.pinned;
+      if (body?.worktree_pinned !== undefined) row.worktree_pinned = body.worktree_pinned;
+      return Response.json(row);
+    }
     if (url.startsWith("/v1/airlie/chat/threads/") && method === "DELETE") {
       const id = decodeURIComponent(url.slice("/v1/airlie/chat/threads/".length));
       if (server.running.has(id)) return Response.json({ detail: "a turn is running; stop it first" }, { status: 409 });

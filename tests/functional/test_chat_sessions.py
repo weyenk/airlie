@@ -113,18 +113,49 @@ def test_a_repository_chats_backend_travels_through_create_and_list(tmp_path: Pa
     c = client_for(tmp_path)
 
     made = c.post(
-        "/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "local"}
+        "/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "tart"}
     ).json()
     plain = c.post("/v1/airlie/chat/threads", json={"kind": "plain"}).json()
 
-    assert made["backend"] == "local"
+    assert made["backend"] == "tart"
     assert plain["backend"] is None
     listed = {t["id"]: t["backend"] for t in c.get("/v1/airlie/chat/threads").json()}
-    assert listed == {made["id"]: "local", plain["id"]: None}
+    assert listed == {made["id"]: "tart", plain["id"]: None}
+
+
+def test_a_location_the_server_does_not_offer_is_refused(tmp_path: Path) -> None:
+    """A person cannot pick a run location the server has not offered, including `local`."""
+    c = client_for(tmp_path)
+
+    local = c.post("/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "local"})
+    docker = c.post(
+        "/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "docker"}
+    )
+    plain = c.post("/v1/airlie/chat/threads", json={"kind": "plain", "backend": "tart"})
+
+    assert local.status_code == 403
+    assert docker.status_code == 403
+    assert plain.status_code == 422
+    assert c.get("/v1/airlie/chat/threads").json() == []
+
+
+def test_local_is_accepted_only_when_the_operator_enabled_it(tmp_path: Path) -> None:
+    cfg = chat_cfg(tmp_path)
+    cfg.boxes.allow_local = True
+    c = TestClient(create_app(cfg, transport=httpx.MockTransport(ScriptedUpstream()), pinnable=known))
+
+    made = c.post("/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "local"})
+
+    assert made.status_code == 201
+    assert made.json()["backend"] == "local"
 
 
 def test_a_repository_chat_may_name_the_docker_backend(tmp_path: Path) -> None:
-    c = client_for(tmp_path)
+    from airlie.config.schema import PortainerSpec
+
+    cfg = chat_cfg(tmp_path)
+    cfg.boxes.portainer = PortainerSpec(url="http://portainer.test", endpoint_id=1)
+    c = TestClient(create_app(cfg, transport=httpx.MockTransport(ScriptedUpstream()), pinnable=known))
 
     made = c.post(
         "/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "docker"}
@@ -133,12 +164,31 @@ def test_a_repository_chat_may_name_the_docker_backend(tmp_path: Path) -> None:
     assert made["backend"] == "docker"
 
 
+def test_locations_offer_only_what_this_server_runs(tmp_path: Path) -> None:
+    c = client_for(tmp_path)
+    body = c.get("/v1/airlie/chat/locations").json()
+    ids = [row["id"] for row in body["locations"]]
+    assert "tart" in ids and "local" not in ids and "docker" not in ids
+    assert "mac" not in ids
+    assert body["default"] == "tart"
+    for row in body["locations"]:
+        assert set(row) == {"id", "name", "type", "status", "reason"}
+        shown = row["name"].lower()
+        assert "vm" not in shown and "docker" not in shown and "container" not in shown
+
+
+def test_branches_of_a_repository_the_person_cannot_use_are_refused(tmp_path: Path) -> None:
+    c = client_for(tmp_path)
+    r = c.get("/v1/airlie/chat/repos/no/such/branches")
+    assert r.status_code == 403
+
+
 def test_a_post_threads_with_a_bad_backend_is_422(tmp_path: Path) -> None:
     c = client_for(tmp_path)
 
     r = c.post("/v1/airlie/chat/threads", json={"kind": "repository", "repo": "o/r", "backend": "qemu"})
 
-    assert r.status_code == 422
+    assert r.status_code == 403
     assert c.get("/v1/airlie/chat/threads").json() == []
 
 

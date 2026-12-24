@@ -64,8 +64,8 @@ An account that is not listed is told it is not provisioned and goes no further.
 
 ### 3. Link the account to its person
 
-The operator mints a one-time code; the person spends it in Telegram. The code is single-use and
-expires in 24 hours.
+A signed-in person mints their own one-time code in Settings, under Integrations (Link Telegram), or an operator
+mints one. The person spends it in Telegram. The code is single-use and expires in 24 hours.
 
 ```sh
 airlie auth users                                  # find the person's id
@@ -110,10 +110,22 @@ Stop with Ctrl-C. A restart resumes from the last acknowledged update, so nothin
 | `/squad run <name> <brief>` | One run now |
 | `/squad delete <name>` | Delete it (asks first) |
 | `/chat` | Back to plain chat |
+| `/repos`, `/repo <owner/name>` | List repositories; choose one |
+| `/where`, `/where <name>` | List places a repository chat may run; choose one |
 | a photo, voice note or document | Rides along as an attachment |
 
 A destructive action (unlink, squad delete) waits for a second tap. A tool that needs approval asks
-with **Approve** / **Deny** buttons; answering resumes the turn with the person's own credential.
+with **Approve** / **Deny** buttons and names the tool, the exact command, the repository and the
+machine; answering resumes the turn with the person's own credential. If the resumed turn asks
+again, the bot asks again. A push or a pull request from a Mac is different: Telegram sends the
+link to the approval page, and a tap cannot stand in for the passkey. If that page cannot be
+opened, the push waits at the Mac.
+
+A repository task reports that it started, paused, needs approval, or finished. Telegram does not
+receive the command output or the file contents. The same chat is the one the web app lists.
+
+Linking, tasks and approvals are refused outside a private chat with the bot. A group or a channel
+is told so and goes no further.
 
 ## Voice notes
 

@@ -33,7 +33,7 @@ test("a repository chat shows its repository, branch, model, context and status"
   const w = await show(ROW);
   expect(w.get("h1").text()).toBe("hi");
   expect(w.text()).toContain("acme/api");
-  expect(w.text()).toContain("airlie/chat-abc");
+  expect(w.text()).toContain("main");
   expect(w.text()).toContain("Gemma 4");
   expect(w.text()).not.toContain("gemma4"); // the model's name, not its key
   expect(w.text()).toContain("118k / 262k");
@@ -77,7 +77,7 @@ test("on a phone the row keeps the title and the chip, with the branch, model an
   expect(w.find("[data-status-chip]").exists()).toBe(true);
   expect(w.find("[data-repo]").exists()).toBe(false);
   const line = w.get("[data-phone-line]");
-  expect(line.get("[data-branch]").text()).toBe("airlie/chat-abc");
+  expect(line.get("[data-branch]").text()).toBe("main");
   expect(line.text()).toContain("Gemma 4");
   expect(line.text()).toContain("118k / 262k");
   await w.get('button[aria-label="Show chats"]').trigger("click");

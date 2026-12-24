@@ -29,6 +29,10 @@
 #     - key: ecff
 #       path: ~/git/ecff-website
 
+# A person may ask for `local` (commands on this machine, unisolated) only when the operator says so:
+# boxes:
+#   allow_local: true
+
 # Repository chats on a machine with Portainer and no Tart (the homenet NAS):
 # boxes:
 #   backend: docker

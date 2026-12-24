@@ -65,6 +65,7 @@ def test_new_thread_takes_the_first_allowed_model_when_the_default_is_switched_o
     c = make(tmp_path, ["base", "other", "third"], off=("base", "other"))
 
     assert new_thread(c)["model"] == "third"
+    assert c.get("/v1/airlie/chat/options").json()["default"] == "third"
 
 
 def test_new_thread_takes_the_roles_default_when_the_engine_cannot_be_asked(tmp_path: Path) -> None:
@@ -92,6 +93,7 @@ def test_options_lists_allowed_models_with_labels_and_the_agents(tmp_path: Path)
 
     assert body["models"] == [{"id": "base", "label": "Base model"}, {"id": "other", "label": "other"}]
     assert body["agents"] == []  # chat.agents names none in this config
+    assert body["default"] == "base"  # the same model a new chat is seeded with
 
 
 def test_an_agent_named_after_a_configured_role_is_offered_once(tmp_path: Path) -> None:
