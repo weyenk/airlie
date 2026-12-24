@@ -30,6 +30,7 @@ def test_all_chat_providers_registered():
 
 def test_all_decision_providers_registered():
     """Verify both decision providers are registered."""
+    load_all_providers()  # registration is lazy: no load, no registry
     providers = available_providers()
     expected = {"cloudflare", "gemini"}  # gemini handles both chat and decisions
     assert expected.issubset(providers), f"Missing decision providers: {expected - providers}"
@@ -37,6 +38,7 @@ def test_all_decision_providers_registered():
 
 def test_bedrock_registered():
     """Verify AWS Bedrock is registered."""
+    load_all_providers()
     providers = available_providers()
     assert "bedrock" in providers
 
