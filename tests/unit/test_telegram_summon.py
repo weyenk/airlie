@@ -408,6 +408,65 @@ def test_handle_inline_never_raises_when_airlie_is_down(tmp_path: Path) -> None:
     assert "503" in payload["results"][0]["input_message_content"]["message_text"]
 
 
+# ---- the answer window ----
+
+
+def test_a_turn_that_misses_the_window_answers_thinking_and_delivers_in_the_background(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real engine outlives Telegram's answer window. With the window closed before the turn lands,
+    the summon answers the thinking article inside the window and the full reply goes to the private
+    chat afterwards, which has no window."""
+    from airlie.serve.telegram import summon
+
+    monkeypatch.setattr(summon, "ANSWER_DEADLINE_S", 0.0)
+    bot_seen: list[httpx.Request] = []
+    bot = _recording_bot(bot_seen)
+    airlie = _recording_serve([], events=[{"type": "text-delta", "delta": "pong"}])
+    store = TelegramStore(tmp_path / "tg.sqlite")
+    store.save_account("111", "u-1", "raw")
+
+    async def run() -> None:
+        await handle_inline(_inline_update(), bot, airlie, store)
+        await asyncio.sleep(0.05)  # let the background delivery finish inside the same loop
+
+    try:
+        asyncio.run(run())
+    finally:
+        store.close()
+        asyncio.run(airlie.close())
+        asyncio.run(bot.close())
+    methods = [method for method, _ in _calls(bot_seen)]
+    assert "answerInlineQuery" in methods
+    answered = [p for m, p in _calls(bot_seen) if m == "answerInlineQuery"][0]
+    assert answered["results"][0]["id"] == "airlie-thinking"
+    sent = [p for m, p in _calls(bot_seen) if m == "sendMessage"]
+    assert sent and sent[0]["text"] == "pong" and sent[0]["chat_id"] == "111"
+
+
+def test_a_turn_that_lands_inside_the_window_answers_with_it_and_sends_nothing_extra(
+    tmp_path: Path,
+) -> None:
+    bot_seen: list[httpx.Request] = []
+    bot = _recording_bot(bot_seen)
+    airlie = _recording_serve([], events=[{"type": "text-delta", "delta": "pong"}])
+    store = TelegramStore(tmp_path / "tg.sqlite")
+    store.save_account("111", "u-1", "raw")
+
+    async def run() -> None:
+        await handle_inline(_inline_update(), bot, airlie, store)
+
+    try:
+        asyncio.run(run())
+    finally:
+        store.close()
+        asyncio.run(airlie.close())
+        asyncio.run(bot.close())
+    answered = [p for m, p in _calls(bot_seen) if m == "answerInlineQuery"][0]
+    assert "pong" in answered["results"][0]["input_message_content"]["message_text"]
+    assert not [m for m, _ in _calls(bot_seen) if m == "sendMessage"]
+
+
 # ---- handle_chosen ----
 
 

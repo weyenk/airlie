@@ -8,6 +8,7 @@ answer a waiting guest cannot tell from a slow one."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,24 @@ TITLE_MAX = 64
 
 EMPTY_TEXT = "[empty message]"
 """What a summon with no words asks: the turn needs a user message that says something."""
+
+ANSWER_DEADLINE_S = 3.0
+"""How long a summon waits on its turn before answering with the thinking article.
+
+Telegram expires an inline query — and a guest query — while the bot is still working, and an answer
+that arrives after the window is never delivered: the client keeps its spinner up forever, which is
+what a mention of a bot that answers late looks like from the composer. The turn therefore gets this
+deadline; whatever it has written by then is the answer, and a turn still running when the deadline
+hits keeps running and delivers its full reply to the summoner's private chat, which has no window."""
+
+
+def _thinking() -> dict[str, Any]:
+    """The article a summon answers with when the turn is still working at the deadline."""
+    return article(
+        "airlie-thinking",
+        "airlie",
+        "Working on it — the full reply lands in your private chat with the bot shortly.",
+    )
 
 
 def article(result_id: str, title: str, text: str) -> dict[str, Any]:
@@ -84,17 +103,54 @@ async def generate(airlie: AirlieClient, account: Account, text: str) -> str:
     return "".join(parts)[:MAX_MESSAGE]
 
 
+async def _within_deadline(gen: asyncio.Task[str]) -> str | None:
+    """The turn's reply if it lands inside the answer window, None if the window closed first.
+
+    The shield keeps the turn running past a timeout so the caller can hand it to the private-chat
+    delivery instead of cutting an answer the person paid for."""
+    try:
+        return await asyncio.wait_for(asyncio.shield(gen), ANSWER_DEADLINE_S)
+    except TimeoutError:
+        return None
+
+
+def _deliver_later(gen: asyncio.Task[str], bot: TelegramBot, chat_id: str) -> None:
+    """Hand a still-running turn to the background: its full reply goes to the private chat."""
+    asyncio.create_task(_deliver(gen, bot, chat_id))
+
+
+async def _deliver(gen: asyncio.Task[str], bot: TelegramBot, chat_id: str) -> None:
+    try:
+        reply = await gen
+    except (AirlieHTTP, TelegramAPI) as e:
+        log.warning("background summon delivery failed: %s", e)
+        return
+    if reply:
+        try:
+            await bot.send_message(chat_id, reply[:MAX_MESSAGE])
+        except TelegramAPI as e:
+            log.warning("background summon send failed: %s", e)
+
+
 async def handle_guest(update: Update, bot: TelegramBot, airlie: AirlieClient, store: TelegramStore) -> None:
     """Answer a guest message as the linked account's airlie person: an unlinked account gets the refusal,
-    a failed turn answers with the error — the guest is waiting either way."""
+    a slow turn answers with the thinking article and delivers in the background, a failed turn answers
+    with the error — the guest is waiting either way."""
     try:
         account = store.account(update.telegram_user_id)
         if account is None:
             await bot.answer_guest_query(update.guest_query_id, _refusal())
             return
         asked = update.text or EMPTY_TEXT
-        reply = await generate(airlie, account, asked)
-        await bot.answer_guest_query(update.guest_query_id, article(uuid.uuid4().hex, asked, reply))
+        gen = asyncio.create_task(generate(airlie, account, asked))
+        reply = await _within_deadline(gen)
+        if reply is None:
+            _deliver_later(gen, bot, str(update.telegram_user_id))
+            await bot.answer_guest_query(update.guest_query_id, _thinking())
+            return
+        await bot.answer_guest_query(
+            update.guest_query_id, article(uuid.uuid4().hex, asked, reply or "[empty reply]")
+        )
     except (AirlieHTTP, TelegramAPI) as e:
         log.warning("guest summon from %s failed: %s", update.telegram_user_id, e)
         try:
@@ -115,9 +171,16 @@ async def handle_inline(
             await bot.answer_inline_query(update.inline_query_id, [_refusal()], cache_time=cache_time)
             return
         asked = update.inline_query_text or EMPTY_TEXT
-        reply = await generate(airlie, account, asked)
+        gen = asyncio.create_task(generate(airlie, account, asked))
+        reply = await _within_deadline(gen)
+        if reply is None:
+            _deliver_later(gen, bot, str(update.telegram_user_id))
+            await bot.answer_inline_query(update.inline_query_id, [_thinking()], cache_time=cache_time)
+            return
         await bot.answer_inline_query(
-            update.inline_query_id, [article(uuid.uuid4().hex, asked, reply)], cache_time=cache_time
+            update.inline_query_id,
+            [article(uuid.uuid4().hex, asked, reply or "[empty reply]")],
+            cache_time=cache_time,
         )
     except (AirlieHTTP, TelegramAPI) as e:
         log.warning("inline summon from %s failed: %s", update.telegram_user_id, e)

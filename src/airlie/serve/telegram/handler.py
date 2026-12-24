@@ -604,7 +604,7 @@ class Handler:
             # The preview is the first thing to give up. A refusal must not cost the person the answer,
             # which the final sendMessage carries whatever happens here.
             draft.supported = False
-            log.warning("draft refused, streaming off for this reply: %s", e)
+            log.warning("draft refused in chat %s, streaming off for this reply: %s", chat_id, e)
             return False
         return True
 
