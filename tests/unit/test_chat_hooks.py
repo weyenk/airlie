@@ -210,6 +210,7 @@ def test_the_kind_note_precedes_the_chat_role_when_superpowers_is_off(
 ) -> None:
     off = cfg.model_copy(deep=True)
     off.chat.superpowers.enabled = False
+    off.chat.studio_stack.enabled = False
     text = build_system_prompt(off, "plain", library, {})
 
     assert text.startswith(PLAIN_NOTE)
@@ -250,6 +251,7 @@ def test_superpowers_disabled_leaves_the_bootstrap_and_listing_out(
 ) -> None:
     off = cfg.model_copy(deep=True)
     off.chat.superpowers.enabled = False
+    off.chat.studio_stack.enabled = False
     prompt = build_system_prompt(off, "plain", library, {})
 
     assert library.bootstrap().rstrip() not in prompt

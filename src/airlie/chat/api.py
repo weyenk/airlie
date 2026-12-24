@@ -31,7 +31,7 @@ from airlie.chat.kinds import ChatKind, KindUnavailable, registry_for
 from airlie.chat.repo_session import NoAccess, RepoSessions, session_branch, valid_repo
 from airlie.chat.repo_tools import RepoChat
 from airlie.chat.stream import DONE, STREAM_HEADERS, sse
-from airlie.chat.superpowers import SuperpowersLibrary
+from airlie.chat.studio_stack import SkillLibrary
 from airlie.chat.threads import (
     StoredMessage,
     Thread,
@@ -363,7 +363,7 @@ def chat_router(
     cfg: AirlieConfig,
     *,
     threads: ThreadStore,
-    library: SuperpowersLibrary | None,
+    library: SkillLibrary | None,
     hooks: Hooks,
     web: Mapping[str, Tool],
     chat_skills: Mapping[str, Skill] | None = None,

@@ -39,7 +39,7 @@ from airlie.chat.confirm import Confirmations
 from airlie.chat.engine_probe import EngineProber
 from airlie.chat.hooks import UnknownSkill, default_hooks, slash_section
 from airlie.chat.sources_api import sources_router
-from airlie.chat.superpowers import SuperpowersLibrary, check_library
+from airlie.chat.studio_stack import open_chat_library
 from airlie.chat.threads import ThreadStore
 from airlie.config import AirlieConfig
 from airlie.engine.anthropic import (
@@ -1139,8 +1139,7 @@ def create_app(
         cfg.observability.state_dir.expanduser() / "chat" / "threads.sqlite",
         default_model=cfg.roles["chat"].model if "chat" in cfg.roles else "",
     )
-    superpowers = SuperpowersLibrary(cfg.chat.superpowers.path) if cfg.chat.superpowers.enabled else None
-    library_error = check_library(cfg.chat.superpowers.path) if superpowers is not None else None
+    superpowers, library_error = open_chat_library(cfg)
     if library_error is not None:
         log.error("chat is misconfigured, its turns answer 503: %s", library_error)
     chat_hooks = default_hooks(

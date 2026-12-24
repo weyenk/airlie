@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, cast, get_args
 
-from airlie.chat.superpowers import SuperpowersLibrary
+from airlie.chat.studio_stack import SkillLibrary
 from airlie.skills.library import Skill
 from airlie.tools.protocol import ToolContext, ToolResult
 
@@ -81,7 +81,7 @@ class SkillTool:
         "required": ["name"],
     }
 
-    def __init__(self, library: SuperpowersLibrary, skills_extra: Mapping[str, Skill] | None = None) -> None:
+    def __init__(self, library: SkillLibrary, skills_extra: Mapping[str, Skill] | None = None) -> None:
         self._library = library
         self._extra = dict(skills_extra or {})
 

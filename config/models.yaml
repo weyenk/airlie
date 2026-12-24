@@ -2,11 +2,21 @@
 # The names roles pick (`roles.<name>.model`) and the label people see; each must be served by an engine in
 # airlie.yaml (`engines.<name>.models`). Weights, revisions and sizing belong to whatever serves the endpoint.
 models:
-  Qwen3.8-27B-oQ4e-mtp:
-    label: Qwen3.8 27B
-  Qwen3.8-Flash-Next-oQ4e-mtp:
-    label: Qwen3.8 Flash
-  Qwen3.5-9B-MLX-4bit:
-    label: Qwen3.5 9B
   Qwen4-35B-A3B-oQ4e-mtp:
     label: Qwen4 35B
+  "Qwen4-35B-A3B-oQ4e-mtp:262k":
+    label: Qwen4 35B · 262k
+  Qwen3.8-Flash-Next-oQ3h-mtp:
+    label: Qwen3.8 Flash
+  Inkling-2-Mini-oQ3h-mtp:
+    label: Inkling 2 Mini
+  NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp:
+    label: NemoChonk Nano
+  "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp:262k":
+    label: NemoChonk Nano · 262k
+  Qwen3-4B-Instruct-2507-4bit:
+    label: Qwen3 4B
+  Qwen3.5-0.8B-4bit:
+    label: Qwen3.5 0.8B
+  Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp:
+    label: Qwen4 abliterated
