@@ -375,6 +375,9 @@ class TestWebhookApp:
             async def send_chat_action(self, chat_id, action="typing"):
                 return None
 
+            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+                return None
+
         class FakeAirlie:
             def __init__(self) -> None:
                 self.turns: list[Any] = []
