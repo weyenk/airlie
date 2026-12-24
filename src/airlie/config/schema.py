@@ -590,13 +590,14 @@ class TelegramAudioSpec(Strict):
     )
     base_url: str = Field(
         default="",
-        description="the engine's OpenAI-compatible root, e.g. http://192.168.4.34:8000/v1 (the /v1 "
+        description="the engine's OpenAI-compatible root, e.g. http://engine:8000/v1 (the /v1 "
         "suffix is added when absent). Required once provider is set: no endpoint is assumed, so voice "
         "audio never leaves for a default cloud API by accident",
     )
     api_key_env: str = Field(
         default="AIRLIE_TELEGRAM_AUDIO_API_KEY",
-        description="env var holding the bearer token for base_url; unset means the endpoint needs none",
+        description="name of the variable holding the bearer token for base_url, read from the process "
+        "environment or telegram.env like the bot token; unset means the endpoint needs none",
     )
 
 

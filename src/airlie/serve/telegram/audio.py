@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass
 from typing import cast
 
@@ -21,7 +21,7 @@ import httpx
 
 from airlie.config.schema import TelegramAudioSpec
 from airlie.media.providers import get_engine
-from airlie.media.types import MediaEngine, TranscriptionRequest, TranscriptionResult
+from airlie.media.types import MediaEngine, TranscriptionRequest, TranscriptionResult, UnusableReply
 
 log = logging.getLogger("airlie.telegram.audio")
 
@@ -39,8 +39,11 @@ class VoiceTranscript:
 class VoiceNotes:
     """Maps ``telegram.audio`` onto the media seam, and refuses in the sender's terms when it cannot."""
 
-    def __init__(self, spec: TelegramAudioSpec) -> None:
+    def __init__(self, spec: TelegramAudioSpec, env: Mapping[str, str] | None = None) -> None:
+        """`env` is where the key is looked up: the adapter passes `credential_env`, which carries
+        telegram.env as well as the process environment. None reads the process environment alone."""
         self._spec = spec
+        self._env = os.environ if env is None else env
 
     def configured(self) -> bool:
         return bool(self._spec.provider.strip())
@@ -66,7 +69,7 @@ class VoiceNotes:
             language=None,
             prompt=None,
             base_url=base_url,
-            api_key=os.environ.get(self._spec.api_key_env, ""),
+            api_key=self._env.get(self._spec.api_key_env, "").strip(),
             filename=name,
         )
         try:
@@ -77,6 +80,11 @@ class VoiceNotes:
             raise VoiceRefused(
                 f"the transcription engine answered {e.response.status_code}: {e.response.text[:200]}"
             ) from e
+        except (httpx.InvalidURL, httpx.UnsupportedProtocol) as e:
+            # InvalidURL is not an httpx.HTTPError, so the clause below would let it through.
+            raise VoiceRefused(f"telegram.audio.base_url is not a usable http(s) URL ({e})") from e
+        except (NotImplementedError, UnusableReply) as e:
+            raise VoiceRefused(f"telegram.audio.provider '{provider}' gave no transcript: {e}") from e
         except httpx.HTTPError as e:
             raise VoiceRefused(f"the transcription engine could not be reached ({type(e).__name__})") from e
         if not result.text.strip():

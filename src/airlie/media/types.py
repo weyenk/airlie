@@ -128,7 +128,7 @@ class TranscriptionRequest:
     response_format: Literal["json", "text", "srt", "verbose_json", "vtt"] = "json"
 
     base_url: str = ""
-    """The engine's OpenAI-compatible root, e.g. ``http://192.168.4.34:8000/v1``. It travels on the
+    """The engine's OpenAI-compatible root, e.g. ``http://engine:8000/v1``. It travels on the
     request because ``airlie.media.providers`` registers one adapter per provider name at import time,
     so an instance cannot carry a per-deployment endpoint."""
 
@@ -157,6 +157,10 @@ class TranscriptionResult:
 
     segments: list[dict[str, Any]] = field(default_factory=list)
     """Timestamped segments, if available."""
+
+
+class UnusableReply(RuntimeError):
+    """A media engine answered with success but not with anything readable as the result asked for."""
 
 
 @dataclass(frozen=True)

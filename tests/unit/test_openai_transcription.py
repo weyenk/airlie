@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from airlie.media.providers.openai_transcription import OpenAITranscriptionEngine
-from airlie.media.types import TranscriptionRequest
+from airlie.media.types import TranscriptionRequest, UnusableReply
 
 ENDPOINT = "http://engine:8000/v1"
 AUDIO = b"OggS\x00\x02fake-opus-bytes"
@@ -192,3 +192,43 @@ def test_the_adapter_advertises_the_format_telegram_voice_notes_arrive_in() -> N
 
     assert "ogg" in formats
     assert "opus" in formats
+
+
+async def test_a_reply_whose_text_is_null_is_nothing_rather_than_the_word_none() -> None:
+    result = await engine_that_answers(replies(json={"text": None}), []).transcribe(make_request())
+
+    assert result.text == ""
+
+
+async def test_a_transcript_sent_as_a_json_string_loses_its_quotes() -> None:
+    result = await engine_that_answers(replies(json="pick up milk"), []).transcribe(make_request())
+
+    assert result.text == "pick up milk"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"html": "<!doctype html><title>Sign in</title>"},
+        {"json": [{"error": "x"}]},
+        {"content": b"\x00\x01", "headers": {"content-type": "application/octet-stream"}},
+    ],
+    ids=["html", "json-list", "bytes"],
+)
+async def test_a_successful_reply_that_is_no_transcript_is_refused(reply: dict[str, Any]) -> None:
+    engine = engine_that_answers(lambda request: httpx.Response(200, **reply), [])
+
+    with pytest.raises(UnusableReply, match="not a transcript"):
+        await engine.transcribe(make_request())
+
+
+@pytest.mark.parametrize(
+    ("filename", "mime"),
+    [("song.MP3", b"audio/mpeg"), ("memo.m4a", b"audio/mp4"), ("file_1.oga", b"audio/ogg")],
+)
+async def test_the_media_type_follows_the_extension(filename: str, mime: bytes) -> None:
+    sent: list[httpx.Request] = []
+
+    await engine_that_answers(transcript, sent).transcribe(make_request(filename=filename))
+
+    assert b"Content-Type: " + mime in sent[0].content

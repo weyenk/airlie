@@ -124,7 +124,7 @@ transcribed unless you name an engine **and** its endpoint:
 telegram:
   audio:
     provider: "openai_transcription"             # the OpenAI-compatible transcription adapter
-    base_url: "http://192.168.4.34:8000/v1"      # your engine; the /v1 is added when you leave it off
+    base_url: "http://engine:8000/v1"            # your engine; the /v1 is added when you leave it off
     model: "parakeet-tdt-0.6b-v3"                # sent only when set, so an engine's own default can stand
     api_key_env: "AIRLIE_TELEGRAM_AUDIO_API_KEY" # leave unset when the endpoint needs no key
 ```
@@ -134,8 +134,13 @@ that answers `POST /v1/audio/transcriptions` works — omlx on the Mac Studio
 ([local-gen.md](local-gen.md)), vLLM, or OpenAI itself if you point it there deliberately. Since the
 recording leaves the phone either way, nothing is guessed for you: `provider` empty means the bot says
 voice notes are not configured, and `provider` set with `base_url` empty names the missing knob instead of
-shipping audio to somebody else's API. The key is read from `api_key_env` when a note arrives, so a
-container supplies it through its environment like every other secret here.
+shipping audio to somebody else's API. The variable `api_key_env` names is read at startup from the same
+places as the bot token: `~/.config/airlie/telegram.env`, or the process environment for a container.
+
+`openai_transcription` is the only transcription adapter that is implemented. Naming another one
+(`google_transcription`, `deepgram_transcription`, `assemblyai_transcription`) gets a refusal that says so.
+An audio file sent to the bot takes the same path as a voice note and keeps its own name, so the engine sees
+an MP3 as an MP3.
 
 When it goes wrong the sender gets the reason rather than a silence or a stack trace: the engine's status
 plus the head of its answer for a refused call (a `400`/`404` that names a model is a `model` the engine

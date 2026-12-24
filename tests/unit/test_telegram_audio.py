@@ -10,11 +10,15 @@ import httpx
 import pytest
 
 from airlie.config.schema import TelegramAudioSpec
-from airlie.media.types import MediaCapabilities, TranscriptionRequest, TranscriptionResult
+from airlie.media.providers import available_providers, load_all_providers
+from airlie.media.types import MediaCapabilities, TranscriptionRequest, TranscriptionResult, UnusableReply
 from airlie.serve.telegram import audio as audio_module
 from airlie.serve.telegram.audio import VoiceNotes, VoiceRefused
 
-BASE_URL = "http://192.168.4.34:8000/v1"
+BASE_URL = "http://engine:8000/v1"
+
+load_all_providers()
+KNOWN_TRANSCRIBERS = [name for name in available_providers() if name.endswith("_transcription")]
 
 
 class StubEngine:
@@ -176,3 +180,37 @@ async def test_an_unreachable_engine_says_so_rather_than_blaming_the_config(
 
     with pytest.raises(VoiceRefused, match="could not be reached.*ConnectError"):
         await VoiceNotes(spec(base_url=BASE_URL)).transcribe(b"OggS", name="voice.ogg")
+
+
+async def test_the_key_is_looked_up_in_the_environment_the_adapter_hands_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = StubEngine()
+    use(monkeypatch, engine)
+    monkeypatch.delenv("AIRLIE_TELEGRAM_AUDIO_API_KEY", raising=False)
+
+    notes = VoiceNotes(spec(base_url=BASE_URL), {"AIRLIE_TELEGRAM_AUDIO_API_KEY": "from-file\n"})
+    await notes.transcribe(b"OggS", name="voice.ogg")
+
+    assert engine.requests[0].api_key == "from-file"
+
+
+@pytest.mark.parametrize("provider", sorted(p for p in KNOWN_TRANSCRIBERS if p != "openai_transcription"))
+async def test_an_adapter_that_is_not_implemented_is_refused_rather_than_inventing_words(
+    provider: str,
+) -> None:
+    with pytest.raises(VoiceRefused, match=f"{provider}.*not implemented"):
+        await VoiceNotes(spec(provider=provider, base_url=BASE_URL), {}).transcribe(b"OggS", name="voice.ogg")
+
+
+async def test_a_reply_that_is_no_transcript_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    use(monkeypatch, StubEngine(error=UnusableReply("the engine's reply is not a transcript (text/html)")))
+
+    with pytest.raises(VoiceRefused, match="not a transcript"):
+        await VoiceNotes(spec(base_url=BASE_URL), {}).transcribe(b"OggS", name="voice.ogg")
+
+
+@pytest.mark.parametrize("base_url", ["http://host:port/v1", "http://[::1/v1", "engine/v1"])
+async def test_a_malformed_endpoint_is_refused_naming_the_knob(base_url: str) -> None:
+    with pytest.raises(VoiceRefused, match="telegram.audio.base_url"):
+        await VoiceNotes(spec(base_url=base_url), {}).transcribe(b"OggS", name="voice.ogg")

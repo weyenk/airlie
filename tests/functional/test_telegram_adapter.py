@@ -389,7 +389,7 @@ class TestWebhookApp:
             TelegramAudioSpec(
                 provider="openai_transcription",
                 model="parakeet-tdt-0.6b-v3",
-                base_url="http://192.168.4.34:8000/v1",
+                base_url="http://engine:8000/v1",
             )
         )
         state = TelegramStore(tmp_path / "tg.sqlite")
@@ -407,6 +407,88 @@ class TestWebhookApp:
         assert airlie.turns, "the voice note never became a turn on serve"
         assert any("did the trade go through" in json.dumps(turn) for turn in airlie.turns)
         assert any("did the trade go through" in text for _, text in bot.sent)
+        state.close()
+
+    @pytest.mark.parametrize(
+        ("message", "file_path", "expected"),
+        [
+            ({"voice": {"file_id": "f"}}, "voice/file_0.oga", "voice.ogg"),
+            ({"audio": {"file_id": "f", "file_name": "memo.mp3"}}, "music/file_1.mp3", "memo.mp3"),
+            ({"audio": {"file_id": "f"}}, "music/file_2.m4a", "file_2.m4a"),
+            ({"audio": {"file_id": "f", "file_name": "memo"}}, "music/file_3.mp3", "file_3.mp3"),
+        ],
+        ids=["voice-note", "named-audio", "unnamed-audio", "name-without-extension"],
+    )
+    def test_audio_reaches_the_engine_under_a_name_that_matches_its_bytes(
+        self, tmp_path: Path, message: dict[str, Any], file_path: str, expected: str
+    ) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.audio import VoiceRefused
+        from airlie.serve.telegram.handler import Handler
+
+        names: list[str] = []
+
+        class FakeBot:
+            async def send_message(self, chat_id, text, reply_markup=None):
+                return None
+
+            async def get_file(self, file_id):
+                return {"file_path": file_path}
+
+            async def download_file(self, path):
+                return b"audio-bytes"
+
+        class FakeVoice:
+            def configured(self) -> bool:
+                return True
+
+            async def transcribe(self, audio: bytes, *, name: str):
+                names.append(name)
+                raise VoiceRefused("the name is all this test wants")
+
+        update = parse_update({"message": {"from": {"id": 111}, "chat": {"id": 222}, **message}})
+        assert update is not None
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(bot=FakeBot(), airlie=None, store=state, voice=FakeVoice())
+
+        asyncio.run(handler.handle(update))
+
+        assert names == [expected]
+        state.close()
+
+    def test_both_transports_hand_the_voice_path_the_key_from_telegram_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A key that lives only in telegram.env has to reach VoiceNotes from the webhook and from polling."""
+        import asyncio
+
+        from airlie.serve.telegram import app as app_module
+        from airlie.serve.telegram import session
+
+        dotenv = tmp_path / "telegram.env"
+        dotenv.write_text(f"AIRLIE_TELEGRAM_BOT_TOKEN={BOT}\nAIRLIE_TELEGRAM_AUDIO_API_KEY=file-key\n")
+        dotenv.chmod(0o600)
+        monkeypatch.setattr(session, "telegram_dotenv_path", lambda: dotenv)
+        monkeypatch.delenv("AIRLIE_TELEGRAM_AUDIO_API_KEY", raising=False)
+        keys: list[str | None] = []
+
+        def voice_notes(spec, env=None):
+            keys.append((env or {}).get(spec.api_key_env))
+
+        async def no_updates(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(app_module, "VoiceNotes", voice_notes)
+        monkeypatch.setattr(app_module, "poll_updates", no_updates)
+        config = make_cfg(tmp_path, public_url="", state_file=tmp_path / "tg.sqlite")
+
+        state = TelegramStore(tmp_path / "webhook.sqlite")
+        create_app(config, store=state, with_webhook=False)
+        asyncio.run(app_module.run_polling(config))
+
+        assert keys == ["file-key", "file-key"]
         state.close()
 
     def test_a_turn_sends_the_stream_text_back(self, tmp_path: Path) -> None:

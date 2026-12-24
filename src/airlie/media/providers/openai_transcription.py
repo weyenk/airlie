@@ -7,13 +7,15 @@ every deployment. The endpoint, key and model travel on the request rather than 
 ``airlie.media.providers`` binds one adapter per provider name at import time, so an instance cannot
 hold a per-deployment URL. See ``TranscriptionRequest``.
 
-Every other adapter in this package is still a structural placeholder that returns mock bytes (see
+Every other adapter in this package is still a structural placeholder (see
 PROVIDER_ADAPTERS_VERIFICATION_REPORT.md). This one is real because Telegram voice notes are turned into
-the model's next message by it, and a fabricated transcript is worse than a refused call.
+the model's next message by it, and a fabricated transcript is worse than a refused call — which is why
+the other transcription adapters raise ``NotImplementedError`` rather than return mock text.
 """
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Any
 
 import httpx
@@ -29,9 +31,24 @@ from airlie.media.types import (
     SpeechResult,
     TranscriptionRequest,
     TranscriptionResult,
+    UnusableReply,
     VideoRequest,
     VideoResult,
 )
+
+_MIME_BY_SUFFIX = {
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".mp3": "audio/mpeg",
+    ".mpga": "audio/mpeg",
+    ".mpeg": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".wav": "audio/wav",
+    ".webm": "audio/webm",
+    ".flac": "audio/flac",
+}
 
 
 def _transcriptions_url(base_url: str) -> str:
@@ -51,25 +68,35 @@ def _transcriptions_url(base_url: str) -> str:
 def _file_part(req: TranscriptionRequest) -> dict[str, tuple[str, bytes, str]]:
     """The audio as the ``file`` part. Its name carries the format for servers that sniff the extension."""
     name = req.filename.strip() or "voice.ogg"
-    mime = "audio/ogg" if name.endswith((".ogg", ".opus")) else "application/octet-stream"
+    mime = _MIME_BY_SUFFIX.get(PurePosixPath(name).suffix.lower(), "application/octet-stream")
     return {"file": (name, req.audio, mime)}
 
 
 def _result_of(response: httpx.Response, req: TranscriptionRequest) -> TranscriptionResult:
-    """The transcript out of the reply. Fields a ``json`` reply omits stay absent, not invented."""
+    """The transcript out of the reply. Fields a ``json`` reply omits stay absent, not invented.
+
+    Some local engines answer with the bare transcript whatever ``response_format`` asks for, so a JSON
+    string or a ``text/plain`` body counts as one. Any other body (a proxy's HTML page, a JSON list) is
+    refused: it would otherwise be read as what the speaker said.
+    """
+    media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
     body: Any
     try:
         body = response.json()
     except ValueError:
-        # Some local engines answer with the bare transcript whatever response_format asks for.
         body = None
+    if isinstance(body, str):
+        return TranscriptionResult(text=body.strip(), language=req.language)
     if not isinstance(body, dict):
+        if media_type != "text/plain":
+            raise UnusableReply(f"the engine's reply is not a transcript ({media_type or 'no content type'})")
         return TranscriptionResult(text=response.text.strip(), language=req.language)
+    text = body.get("text")
     language = body.get("language")
     duration = body.get("duration")
     segments = body.get("segments")
     return TranscriptionResult(
-        text=str(body.get("text", "")),
+        text=text if isinstance(text, str) else "",
         language=language if isinstance(language, str) else req.language,
         duration_seconds=float(duration) if isinstance(duration, (int, float)) else None,
         segments=segments if isinstance(segments, list) else [],
@@ -85,7 +112,7 @@ class OpenAITranscriptionEngine:
         kinds=frozenset({"transcription"}),
         async_generation=False,  # one POST, one transcript back — no job to poll
         # ogg/opus first: the voice notes Telegram sends are OGG/Opus.
-        supported_formats=("ogg", "opus", "mp3", "mp4", "mpeg", "mpga", "wav", "webm", "flac"),
+        supported_formats=("ogg", "opus", "mp3", "mp4", "m4a", "mpeg", "mpga", "wav", "webm", "flac"),
     )
 
     def __init__(

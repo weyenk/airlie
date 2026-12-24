@@ -12,6 +12,7 @@ import logging
 import shlex
 import uuid
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any
 
 from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramBot
@@ -54,6 +55,7 @@ class Update:
     callback_data: str = ""
     photo_file_id: str = ""
     voice_file_id: str = ""
+    voice_name: str = ""
     document_file_id: str = ""
     document_name: str = ""
 
@@ -314,9 +316,14 @@ class Handler:
         name = update.document_name or ("voice.ogg" if update.voice_file_id else "photo.jpg")
         file_info = await self.bot.get_file(file_id)
         assert isinstance(file_info, dict)
-        data = await self.bot.download_file(str(file_info["file_path"]))
+        file_path = str(file_info["file_path"])
+        data = await self.bot.download_file(file_path)
         if update.voice_file_id:
-            text = await self._transcribe_voice(data, update)
+            # Engines read the format off the extension, so a name without one gives way to the name
+            # Telegram stored the file under.
+            named = PurePosixPath(update.voice_name).suffix
+            voice_name = update.voice_name if named else PurePosixPath(file_path).name
+            text = await self._transcribe_voice(data, update, voice_name)
             if text is None:
                 return
             await self._turn(update, account, text)
@@ -341,7 +348,7 @@ class Handler:
             ],
         )
 
-    async def _transcribe_voice(self, data: bytes, update: Update) -> str | None:
+    async def _transcribe_voice(self, data: bytes, update: Update, name: str) -> str | None:
         if self.voice is None or not self.voice.configured():
             await self.bot.send_message(
                 update.chat_id,
@@ -350,7 +357,7 @@ class Handler:
             )
             return None
         try:
-            transcript = await self.voice.transcribe(data, name="voice.ogg")
+            transcript = await self.voice.transcribe(data, name=name)
         except RuntimeError as e:
             await self.bot.send_message(update.chat_id, str(e))
             return None
