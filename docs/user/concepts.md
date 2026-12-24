@@ -14,7 +14,7 @@ A **role** is a named prompt that defines what an agent does. Each role has:
 ### Example roles
 
 - **`chief`** — A generalist that scopes requests into plans and routes work to specialists
-- **`coder`** — Writes code, runs tests, fixes bugs
+- **`architect`** — Plans and builds code, runs tests, and fixes bugs
 - **`reviewer`** — Reviews code and returns verdicts
 - **`ux`** — Designs user interfaces
 - **`research`** — Investigates APIs and feasibility
@@ -24,13 +24,13 @@ A **role** is a named prompt that defines what an agent does. Each role has:
 Roles live in [`config/roles.yaml`](../../config/roles.yaml). Each role specifies:
 
 ```yaml
-coder:
-  model: qwen3-32b
-  prompt: src/airlie/prompts/coder.md
-  tools: [file_read, file_write, shell, test_run]
+architect:
+  model: Qwen3.8-27B-oQ4e-mtp
+  prompt: prompts/roles/architect.md
+  tools: [read_file, write_file, edit_file, list_dir, grep, shell, run_tests, git, compute]
   sampling:
-    temperature: 0.2
-    max_tokens: 4096
+    temperature: 0.3
+    max_tokens: 12288
 ```
 
 ### Addressing a role in chat
@@ -40,42 +40,18 @@ Type `@role-name` in a chat message to ask that role a question. The role is add
 Example:
 
 ```
-@coder Can you refactor the login function to use async/await?
+@architect Can you refactor the login function to use async/await?
 ```
 
-The chief model will see the `@coder` mention, put the coder role in its prompt, and delegate the question.
+The chat model will see the `@architect` mention, put the architect role in its prompt, and delegate the question.
 
 ## Workflows
 
 A **workflow** is a directed graph of steps. Each step is a node (WORK, ROUND_ROBIN, SUPERVISOR_WORKERS, K_INDEPENDENT_TEAMS) connected by edges.
 
-### The built-in `story` workflow
-
-The `story` workflow is for development work. It moves a story through:
-
-1. **Planning** — Scope the work, break it into subtasks
-2. **Build** — Write code, run tests
-3. **Review** — Check for issues, fix rounds
-4. **Done** — Merge, publish
-
 ### Defining your own workflow
 
-Workflows live under [`config/workflows/`](../../config/workflows/). Each workflow is a YAML file:
-
-```yaml
-name: my-workflow
-description: What this workflow does
-nodes:
-  - id: plan
-    kind: WORK
-    prompt: Plan the work
-  - id: build
-    kind: WORK
-    prompt: Build it
-edges:
-  - from: plan
-    to: build
-```
+Production ships no workflow YAML files. Add your own under [`config/workflows/`](../../config/workflows/) and include that glob from `airlie.yaml`; see [`config/workflows/README.md`](../../config/workflows/README.md). The test-only [`story.yaml`](../../tests/fixtures/workflows/story.yaml) shows the schema.
 
 ### Running a workflow
 
@@ -85,20 +61,13 @@ From the CLI:
 task run -- my-workflow --repo /path/to/repo
 ```
 
-From the board: add a `workflow:my-workflow` label to a card and move it to Approved.
-
-From the API:
-
-```bash
-curl -X POST http://127.0.0.1:8090/v1/airlie/runs \
-  -d '{"goal": "Fix bug", "repo": "/path", "workflow": "my-workflow"}'
-```
+From the board: add a `workflow:my-workflow` label to a card and move it to **Approved**. The named workflow must be configured.
 
 ## Topologies
 
 A **topology** controls how agents are orchestrated. Think of it as the "shape" of the work.
 
-### `studio` (default)
+### `studio` (Studio and story runs)
 
 The studio topology is what the line and the web app run:
 
@@ -110,7 +79,7 @@ The studio topology is what the line and the web app run:
 
 This is the most robust topology for real work.
 
-### `single`
+### `single` (default for `task run` and `task eval`)
 
 One agent, no shared memory. Won the 2026-10-13 topology bench on wall-clock (matched K=3 on pass rate at 45% of the time).
 
@@ -139,7 +108,7 @@ task eval -- lang_detect --topology studio
 From the API:
 
 ```bash
-curl -X POST http://127.0.0.1:8090/v1/airlie/runs \
+curl -X POST http://127.0.0.1:8090/v1/airlie/run \
   -d '{"goal": "Fix bug", "repo": "/path", "topology": "studio"}'
 ```
 
@@ -168,7 +137,7 @@ Cards move through:
 ### Running work from the board
 
 1. Create a card (initiative, epic, story, or subtask)
-2. Add a `workflow:<name>` label (e.g., `workflow:story`)
+2. Add a `workflow:<name>` label for a configured workflow
 3. Move the card to **Approved**
 4. Airlie starts the workflow automatically
 
@@ -183,7 +152,7 @@ Chat turns can take a run slot ahead of queued board work. This means if you're 
 **Chat** is a conversational interface where you can:
 
 - Ask questions
-- Type `/` for commands (e.g., `/story`)
+- Type `/` for commands (e.g., `/review`)
 - Address agents by typing `@name`
 - Upload files and ask about them
 
@@ -269,7 +238,7 @@ runs:
 
 chat:
   max_steps: 10  # Max tool rounds in a chat turn
-  agents: [chief, coder, reviewer]  # Roles you can address
+  agents: [architect, reviewer, product, ux, design, docs, research, security]  # Roles you can address
 
 auth:
   session_days: 30  # How long a sign-in lasts

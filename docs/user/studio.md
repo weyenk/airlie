@@ -52,7 +52,6 @@ Ask questions, run commands, and address agents.
 
 Type `/` to see available commands. Examples:
 
-- `/story` — Start a story workflow
 - `/review` — Review local changes or a file
 - `/help` — Show help
 
@@ -76,7 +75,7 @@ When you address an agent:
 Example:
 
 ```
-@coder Can you refactor the login function to use async/await?
+@architect Can you refactor the login function to use async/await?
 ```
 
 #### The model dropdown
@@ -127,7 +126,7 @@ Cards move through:
 #### Running a workflow from the board
 
 1. Create a card
-2. Add a `workflow:<name>` label (e.g., `workflow:story`)
+2. Add a `workflow:<name>` label for a configured workflow
 3. Move the card to **Approved**
 4. Airlie starts the workflow automatically
 
@@ -165,7 +164,7 @@ See what the line is building right now.
 Click a workflow to see:
 
 - **Pipeline stages** — What stages it went through
-- **The coder's build input and output** — What was given and what was produced
+- **The architect's build input and output** — What was given and what was produced
 - **Routing decisions** — Which roles were assigned to which subtasks
 
 ### Agents
@@ -201,7 +200,7 @@ curl -X POST http://127.0.0.1:8090/v1/squads \
 
 # Add a member
 curl -X POST http://127.0.0.1:8090/v1/squads/my-squad/members \
-  -d '{"role": "coder"}'
+  -d '{"role": "architect"}'
 
 # Add a task
 curl -X POST http://127.0.0.1:8090/v1/squads/my-squad/tasks \
