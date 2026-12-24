@@ -137,6 +137,7 @@ telegram:
 | `/squad run <name> <brief>` | One run now |
 | `/squad delete <name>` | Delete it (asks first) |
 | `/topic` | This chat's forum topics; `new <name>` / `rename <id> <name>` manage them |
+| `/managedbot` | The bot this adapter manages for you: list, `rotate`, `access on\|off`, `send … yes` |
 | `/business rights` | The business connections and rights this bot was granted |
 | `/miniapp menu` | Point the chat menu button at the configured Mini App |
 | `/chat` | Back to plain chat |
@@ -217,6 +218,26 @@ the client's `initData` (HMAC-SHA-256 over the sorted field string, constant-tim
 coming back from a Mini App button (`web_app_data`) is untrusted client input: only the three exact
 strings `/help`, `/me` and `/agents` are answered, anything else gets a notice — the data never runs
 a command or reaches a shell. `/miniapp menu` points the chat menu button at the app.
+
+## Bot-to-bot communication
+
+Turn bot-to-bot mode on in BotFather so this bot can see other bots' messages, then list the bots
+you want answered in `telegram.bot2bot.allowed_bots`. A message from anyone else — including any
+bot at all while the list is empty — gets **silence**, because an error reply would hand the other
+bot something to answer. An allowed sender is answered through a bounded exchange: its message id
+is remembered so a replay never answers twice, its sender gets a replies-per-hour window, and the
+chat's exchange depth is capped, with a human speaking in the chat resetting the chain. The reply
+runs as the bot sender's own linked airlie person, never a shared key.
+
+## Managed bots
+
+Turn bot management on in BotFather and `telegram.managed.enabled`, then `/managedbot` offers the
+button that places a bot under this adapter's management; the `managed_bot` update brings the token
+back, which is stored only in the `0600` state file, never logged and never echoed. `/managedbot`
+lists the row, `rotate` replaces the token (the old one stops working), `access on|off` sets who may
+use the managed bot, and `/managedbot send --chat-id <id> --text <text> yes` speaks as it — behind
+the enabled flag and the literal confirmation, with the token riding a temporary client that is
+closed right after.
 
 ## Voice notes
 
