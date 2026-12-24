@@ -138,9 +138,10 @@ shipping audio to somebody else's API. The key is read from `api_key_env` when a
 container supplies it through its environment like every other secret here.
 
 When it goes wrong the sender gets the reason rather than a silence or a stack trace: the engine's status
-plus the head of its answer for a refused call (a `400` is usually a `model` the engine does not serve),
-`could not be reached` when the endpoint is down, and `returned nothing` when it answers empty — an empty
-transcript is never passed to the model as though the person had said nothing.
+plus the head of its answer for a refused call (a `400`/`404` that names a model is a `model` the engine
+does not serve, and omlx answers `404` with the list of what it does serve), `could not be reached` when
+the endpoint is down, and `returned nothing` when it answers empty — an empty transcript is never passed to
+the model as though the person had said nothing.
 
 ## Revoking access
 
