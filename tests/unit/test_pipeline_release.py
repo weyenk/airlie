@@ -579,7 +579,7 @@ def test_the_nightly_merges_nine_shards_and_uploads_the_survivors() -> None:
 
 
 def test_the_docs_name_the_nightly_sweep_and_the_weekly_mac_run_not_the_old_workflow() -> None:
-    readme = (ROOT / "README.dev.md").read_text()
+    readme = (ROOT / "README.agents.md").read_text()
     story = (ROOT / "docs" / "integrations" / "story.md").read_text()
     for doc in (readme, story):
         assert "mutation-weekly.yml" not in doc and "5 shards" not in doc
