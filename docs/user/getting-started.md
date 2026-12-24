@@ -96,17 +96,16 @@ Go to the **Chat** tab and type:
 What is airlie and what can it do?
 ```
 
-The chief agent will answer using its prompt and the context it has.
+The chat agent will answer using its prompt and the context it has.
 
-### Run a simple workflow
+### Explore the board
 
 1. Go to the **Board** tab
 2. Click **Create** → **Story**
 3. Fill in a title like "Fix the login bug"
-4. Add a label: `workflow:story`
-5. Move the card to **Approved**
+4. Open the card to see its acceptance criteria and comments
 
-Airlie will start the story workflow. Watch it move through Doing → Review → Done.
+To run a workflow, you first need a configured workflow; production ships no workflow YAML files. See [core concepts](concepts.md#defining-your-own-workflow).
 
 ### Check the metrics
 

@@ -22,7 +22,7 @@ These docs are for **users** — people who want to understand, install, and use
 
 For **agent-facing** documentation (how AI agents should interact with the codebase), see [`AGENTS.md`](../../AGENTS.md) at the repository root.
 
-For the **deep technical reference** (API routes, topology internals, full task table), see [`README.dev.md`](../../README.dev.md) (when available).
+For the **deep technical reference** (API routes, topology internals, full task table), see [`README.dev.md`](../../README.dev.md).
 
 ## Installation and setup
 
@@ -74,7 +74,7 @@ The Studio runs at `http://127.0.0.1:8090`.
 
 ### Roles
 
-Roles are named prompts that define what an agent does. Examples: `chief` (generalist), `coder`, `reviewer`, `ux`. Each role has its own model, sampling settings, and tools.
+Roles are named prompts that define what an agent does. Examples: `chief` (generalist), `architect` (implementation), `reviewer`, and `ux`. Each role has its own model, sampling settings, and tools.
 
 ### Board
 
@@ -82,7 +82,7 @@ The board is a Kanban-style task tracker: initiative → epic → story → subt
 
 ### Workflows
 
-Workflows are directed graphs of steps. Airlie ships with the `story` workflow for development work, but you can define your own under `config/workflows/`.
+Workflows are directed graphs of steps. Production ships no workflow YAML files; add your own under `config/workflows/` and include them from `airlie.yaml`.
 
 ### Topologies
 
@@ -121,10 +121,12 @@ See [`docs/integrations/sign-in.md`](../integrations/sign-in.md) for passkeys, T
 
 ## Running workflows
 
+Production ships no workflow YAML files. Add and include a workflow first; see [`config/workflows/README.md`](../../config/workflows/README.md).
+
 ### From the board
 
 1. Create a card (initiative, epic, story, or subtask)
-2. Add a `workflow:<name>` label (e.g., `workflow:story`)
+2. Add a `workflow:<name>` label for a configured workflow
 3. Move the card to **Approved**
 4. Airlie starts the workflow automatically
 
@@ -133,22 +135,10 @@ At most `runs.max_concurrent` (default 2) board runs go at once. Extra Approved 
 ### From the CLI
 
 ```bash
-task run -- --repo /path/to/repo
-```
-
-This runs the default `story` workflow. Specify a different workflow:
-
-```bash
 task run -- my-workflow --repo /path/to/repo
 ```
 
-### From the API
-
-```bash
-curl -X POST http://127.0.0.1:8090/v1/airlie/runs \
-  -H "Content-Type: application/json" \
-  -d '{"goal": "Fix the login bug", "repo": "/path/to/repo", "k": 3}'
-```
+This runs the named configured workflow. See [`README.dev.md`](../../README.dev.md) for the generic workflow runner and API routes.
 
 ## Configuration
 
@@ -226,7 +216,7 @@ Airlie's `hub/` directory provides a Job Bus API (Vercel). The Mac bridge (`task
 
 ## Getting help
 
-- **Read the deep reference**: [`README.dev.md`](../../README.dev.md) (when available)
+- **Read the deep reference**: [`README.dev.md`](../../README.dev.md)
 - **Check agent-facing docs**: [`AGENTS.md`](../../AGENTS.md)
 - **Look at existing docs**: [`docs/integrations/`](../integrations/), [`docs/wiki/`](../wiki/)
 - **Search the codebase**: The source is well-commented and organized
