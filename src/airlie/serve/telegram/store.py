@@ -50,6 +50,7 @@ create table if not exists topic_chats (
     message_thread_id text not null,
     kind text not null,
     selection text not null default '',
+    name text not null default '',
     updated real not null,
     unique (telegram_user_id, chat_id, message_thread_id));
 create table if not exists bot2bot_seen (
@@ -113,6 +114,8 @@ class TopicChatRow:
     message_thread_id: str
     kind: str
     selection: str
+    name: str = ""
+    """The topic's display name as Telegram last told us, so /topic list can show it."""
 
 
 @dataclass(frozen=True)
@@ -265,19 +268,20 @@ class TelegramStore:
     # ---- topic chats (a shared chat runs one thread per forum topic) ----
     def topic_chat(self, telegram_user_id: str, chat_id: str, message_thread_id: str) -> TopicChatRow | None:
         row = self.conn.execute(
-            "select thread_id, telegram_user_id, chat_id, message_thread_id, kind, selection "
+            "select thread_id, telegram_user_id, chat_id, message_thread_id, kind, selection, name "
             "from topic_chats where telegram_user_id = ? and chat_id = ? and message_thread_id = ?",
             (telegram_user_id, chat_id, message_thread_id),
         ).fetchone()
-        return None if row is None else TopicChatRow(row[0], row[1], row[2], row[3], row[4], row[5])
+        return None if row is None else TopicChatRow(row[0], row[1], row[2], row[3], row[4], row[5], row[6])
 
     def save_topic_chat(self, row: TopicChatRow) -> None:
         self.conn.execute(
             "insert into topic_chats (thread_id, telegram_user_id, chat_id, message_thread_id, kind, "
-            "selection, updated) values (?, ?, ?, ?, ?, ?, ?) "
+            "selection, name, updated) values (?, ?, ?, ?, ?, ?, ?, ?) "
             "on conflict (thread_id) do update set telegram_user_id = excluded.telegram_user_id, "
             "chat_id = excluded.chat_id, message_thread_id = excluded.message_thread_id, "
-            "kind = excluded.kind, selection = excluded.selection, updated = excluded.updated",
+            "kind = excluded.kind, selection = excluded.selection, name = excluded.name, "
+            "updated = excluded.updated",
             (
                 row.thread_id,
                 row.telegram_user_id,
@@ -285,6 +289,7 @@ class TelegramStore:
                 row.message_thread_id,
                 row.kind,
                 row.selection,
+                row.name,
                 self._now(),
             ),
         )
@@ -293,7 +298,26 @@ class TelegramStore:
         """What the topic acts on next: '' for plain chat, 'agent:<name>' or 'squad:<name>'."""
         self.save_topic_chat(
             TopicChatRow(
-                row.thread_id, row.telegram_user_id, row.chat_id, row.message_thread_id, row.kind, selection
+                row.thread_id,
+                row.telegram_user_id,
+                row.chat_id,
+                row.message_thread_id,
+                row.kind,
+                selection,
+                row.name,
+            )
+        )
+
+    def rename_topic(self, row: TopicChatRow, name: str) -> None:
+        self.save_topic_chat(
+            TopicChatRow(
+                row.thread_id,
+                row.telegram_user_id,
+                row.chat_id,
+                row.message_thread_id,
+                row.kind,
+                row.selection,
+                name,
             )
         )
 
