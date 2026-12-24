@@ -17,7 +17,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
@@ -86,6 +86,8 @@ class TurnHandle:
 
     def __init__(self) -> None:
         self.stopped = False
+        self.unread = False
+        """The client left before the turn's first chunk: it runs as one whose client went away."""
         self._driver: asyncio.Task[None] | None = None
         self._settled = False
 
@@ -308,6 +310,9 @@ class _Run:
     replay: Replay | None = None
     """Every chunk of this turn, mirrored here so a client that comes back can read it from its start."""
     prompt_saved: bool = False  # the person's message is in the thread before the turn's first word
+    slot: Callable[[], AbstractAsyncContextManager[Any]] | None = None
+    """One of the system's run slots, entered before all else the turn holds and left after it. The wait for
+    it is the turn's, not the client's: a client that leaves meanwhile loses neither message nor reply."""
     around: Callable[[], AbstractAsyncContextManager[Any]] | None = None
     """Entered before the engine hold and left after the turn is saved: a repository chat's VM."""
     around_status: str | None = None
@@ -718,6 +723,16 @@ class _Run:
         except ThreadNotFound:  # the save at the turn's end is the one that reports it, as ever
             log.debug("chat thread %s cannot be written before its turn", self.req.thread.id)
 
+    def replay_resumed(self) -> None:
+        """A turn that goes on with a stored message sends only what it adds, under that message's id. A
+        client that comes back rebuilds the message from the replay alone, so its stored parts go first."""
+        if self.replay is None or self.req.resumes is None:
+            return
+        for m in self.req.thread.messages:
+            if m.id == self.req.resumes:
+                for chunk in self.w.saved(m.parts):
+                    self.replay.append(chunk)
+
     async def drive(self) -> None:
         interrupted = failed = False
         stack = AsyncExitStack()
@@ -726,8 +741,11 @@ class _Run:
             self.emit(
                 self.w.start()
             )  # first, so a Stop before the turn began still ends a stream that opened
+            self.replay_resumed()
             if self.handle is not None and self.handle.stopped:
                 raise asyncio.CancelledError
+            if self.slot is not None:
+                await stack.enter_async_context(self.slot())
             if self.around is not None:
                 await self.enter_relayed(stack, self.around(), self.around_status, quiet_ready=True)
             await self.enter_hold(stack)
@@ -765,8 +783,10 @@ class _Run:
             try:
                 await self.persist(interrupted=interrupted, failed=failed)
             finally:
-                await stack.aclose()
-                self.out.put_nowait(None)
+                try:
+                    await stack.aclose()
+                finally:  # also when a release failed: the reader waits for this
+                    self.out.put_nowait(None)
 
     async def _attempt(self) -> None:
         """One pass of the tool loop to its end: the loop, the story, the finish chunk. The overflow retry
@@ -831,10 +851,11 @@ async def run_turn(
     status: Callable[[], list[Status]],
     handle: TurnHandle | None = None,
     replay: Replay | None = None,
+    slot: Callable[[], AbstractAsyncContextManager[Any]] | None = None,
     around: Callable[[], AbstractAsyncContextManager[Any]] | None = None,
     around_status: str | None = None,
     role_name: str = "chat",
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     """The turn's SSE strings. `req.ctx` is already prepared (the route ran `session_start` and `before_turn`
     first, so a refusal is an HTTP error before the first byte)."""
     out: asyncio.Queue[str | None] = asyncio.Queue()
@@ -858,7 +879,9 @@ async def run_turn(
         run.message_id = req.resumes
         run.w = StreamWriter(req.resumes)
     run.handle = handle
+    run.gone = handle is not None and handle.unread
     run.replay = replay
+    run.slot = slot
     run.around = around
     run.around_status = around_status
     driver = asyncio.create_task(run.drive())

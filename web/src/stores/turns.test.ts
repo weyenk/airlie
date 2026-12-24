@@ -240,6 +240,59 @@ test("a chat opened while its turn still runs goes back onto that turn's stream"
   expect(turns.status(ROW.id)).toBe("ready");
 });
 
+test("a chat opened while an answered prompt's turn runs keeps what the message already said", async () => {
+  const before = [
+    { type: "text", text: "Ready to push." },
+    { type: "tool-push_branch", toolCallId: "c1", input: {}, state: "approval-requested", errorText: "waiting", approval: { id: "ap1" } },
+    { type: "data-approval", id: "ap1", data: { id: "ap1", tool: "push_branch", arguments: {} } },
+  ] as StoredMessage["parts"];
+  serve({
+    history: () => detail(ROW, [user("u1", "push it"), assistant("a1", before)], { running: true }),
+    // the server replays the stored parts first: the SDK empties the message it already has on `start`
+    resume: () =>
+      streamResponse(
+        turnChunks("a1", [
+          ...textChunks("a1-saved-0", "Ready to push."),
+          { type: "tool-input-start", toolCallId: "c1", toolName: "push_branch" },
+          { type: "tool-input-available", toolCallId: "c1", toolName: "push_branch", input: {} },
+          { type: "tool-output-error", toolCallId: "c1", errorText: "waiting" },
+          { type: "tool-approval-request", approvalId: "ap1", toolCallId: "c1" },
+          { type: "data-approval", id: "ap1", data: { id: "ap1", tool: "push_branch", arguments: {} } },
+          { type: "finish-step" },
+          { type: "start-step" },
+          { type: "data-approval", id: "ap1", data: { id: "ap1", tool: "push_branch", arguments: {}, answer: "approved" } },
+          ...textChunks("t1", "Pushed."),
+        ]),
+      ),
+  });
+  const chat = useTurns().chatFor(ROW);
+
+  await vi.waitFor(() => expect(textOf(chat.messages[1] ?? { parts: [] })).toBe("Ready to push.Pushed."));
+  expect(chat.messages.map((m) => m.id)).toEqual(["u1", "a1"]);
+  const prompts = chat.messages[1].parts.filter((p) => p.type === "data-approval") as { data: { answer?: string } }[];
+  expect(prompts.map((p) => p.data.answer)).toEqual(["approved"]); // the one prompt, now answered
+});
+
+test("a turn that ends before it said a word is no cut to a page that came back to it", async () => {
+  const whole = [user("u1", "do it"), assistant("a1", [{ type: "text", text: "a whole reply" }])];
+  let saved = detail(ROW, whole, { running: true });
+  const server = serve({
+    history: () => saved,
+    resume: () => {
+      saved = detail(ROW, whole); // refused before it began: the thread is free, with nothing new in it
+      return new Response("", { status: 200, headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const turns = useTurns();
+  const chat = turns.chatFor(ROW);
+
+  await vi.waitFor(() => expect(server.resumes()).toHaveLength(1));
+  await vi.waitFor(() => expect(turns.running(ROW.id)).toBe(false));
+  await vi.waitFor(() => expect(turns.settling(ROW.id)).toBe(false));
+  expect(turns.cut(ROW.id)).toBe(false);
+  expect(chat.messages[1].metadata?.interrupted).not.toBe(true);
+});
+
 test("a turn that ended while the page was away is read from the thread, with no cut to explain", async () => {
   let saved = detail(ROW, [user("u1", "do it")], { running: true });
   serve({ history: () => saved, resume: () => new Response(null, { status: 204 }) }); // nothing left to attach to

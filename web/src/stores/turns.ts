@@ -174,12 +174,17 @@ export const useTurns = defineStore("turns", () => {
         const [read, passed] = response.body.tee();
         s.scan = (async () => {
           let done = false;
+          let empty = true;
           try {
-            for await (const event of sseEvents(read)) if (event === "[DONE]") done = true;
+            for await (const event of sseEvents(read)) {
+              empty = false;
+              if (event === "[DONE]") done = true;
+            }
           } catch {
-            // the connection failed: no [DONE]
+            return done; // the connection failed: no [DONE]
           }
-          return done;
+          // coming back (the one GET) to a turn that ended before it said a word: nothing was cut
+          return done || (empty && init?.method === "GET");
         })();
         return new Response(passed, { status: response.status, headers: response.headers });
       },
@@ -249,7 +254,8 @@ export const useTurns = defineStore("turns", () => {
       .then((detail) => {
         // the server still runs a turn this page never saw (a reload, another tab, another device): the way
         // back onto it is its stream, not a thread that looks like it stopped
-        if (detail?.running) void resume(session.id);
+        // (unless its Chat was dropped while the read was on its way: a sign-out, a deleted chat)
+        if (detail?.running && chats.get(session.id) === chat) void resume(session.id);
       })
       .catch((e: unknown) => {
         s.loadError = e instanceof Error ? e : new Error(String(e));

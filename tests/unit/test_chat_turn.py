@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -192,11 +192,13 @@ class Rig:
         *,
         skill: str = "",
         replay: Replay | None = None,
+        resumes: str | None = None,
+        slot: Callable[[], AbstractAsyncContextManager[Any]] | None = None,
     ) -> AsyncIterator[str]:
-        user = StoredMessage("u-1", "user", [{"type": "text", "text": user_text}], 1.0)
+        user = None if resumes else StoredMessage("u-1", "user", [{"type": "text", "text": user_text}], 1.0)
         ctx = TurnContext("t1", "u1", "plain", USER, system_prompt="SYSTEM")
         return run_turn(
-            TurnRequest(self.thread, user, ctx, skill=skill),
+            TurnRequest(self.thread, user, ctx, skill=skill, resumes=resumes),
             engine=self.engine,
             engine_name="chat-engine",
             holder=self.holder,
@@ -210,6 +212,7 @@ class Rig:
             status=self.status,
             handle=handle,
             replay=replay,
+            slot=slot,
         )
 
     def saved(self) -> list[StoredMessage]:
@@ -722,6 +725,79 @@ async def test_the_replay_holds_the_turn_its_client_missed(tmp_path: Path, role:
     assert DONE not in reader.got and seen[-1] == DONE  # it never saw the turn's end; the replay holds it
     assert types(seen)[0] == "start"
     assert "".join(c["delta"] for c in parse(seen) if c["type"] == "text-delta") == "the whole answer"
+
+
+async def test_the_replay_of_a_resumed_turn_holds_the_message_it_goes_on_with(
+    tmp_path: Path, role: RoleSpec
+) -> None:
+    """The turn after a permission answer adds to a stored message, under its id. The client that answered has
+    the message and gets the new chunks alone; one that comes back gets the message, then the new chunks."""
+    rig = Rig(tmp_path, role, [Step(reply("and after"), words("and |after"))])
+    rig.store.append("t1", StoredMessage("u-1", "user", [{"type": "text", "text": "go"}], 1.0))
+    rig.store.append("t1", StoredMessage("a-1", "assistant", [{"type": "text", "text": "before"}], 2.0))
+    rig.thread = rig.store.get("t1", "u1")
+    replay = Replay()
+
+    sent = parse(await collect(rig.turn(replay=replay, resumes="a-1")))
+    replay.close()
+    kept = parse([c async for c in replay.follow()])
+
+    def said(chunks: list[dict[str, Any]]) -> str:
+        return "".join(c["delta"] for c in chunks if c["type"] == "text-delta")
+
+    assert (said(sent), said(kept)) == ("and after", "beforeand after")
+    assert kept[0] == sent[0] == {"type": "start", "messageId": "a-1"}
+    assert kept[-len(sent[2:]) :] == sent[2:]  # and from there on, chunk for chunk what the client got
+
+
+async def test_a_client_that_leaves_while_the_turn_waits_for_its_slot_loses_nothing(
+    tmp_path: Path, role: RoleSpec
+) -> None:
+    rig = Rig(tmp_path, role, [Step(reply("the answer"), words("the |answer"))])
+    free = asyncio.Event()
+    held: list[str] = []
+
+    @asynccontextmanager
+    async def slot() -> AsyncIterator[None]:
+        await free.wait()
+        held.append("taken")
+        try:
+            yield
+        finally:
+            held.append(f"given back after {rig.holder.events[-1][0]}")
+
+    stream = rig.turn(slot=slot)
+    await anext(stream)
+    assert [m.role for m in rig.saved()] == ["user"] and held == []  # saved while it still waits
+
+    leaving = asyncio.create_task(stream.aclose())  # type: ignore[attr-defined]
+    await asyncio.sleep(0)
+    free.set()
+    await asyncio.wait_for(leaving, 5)
+
+    assert [m.role for m in rig.saved()] == ["user", "assistant"]
+    assert rig.finished[0].disconnected and not rig.finished[0].interrupted
+    assert held == ["taken", "given back after release"]  # the slot outlives the engine hold
+
+
+async def test_a_stop_while_the_turn_waits_for_its_slot_ends_it(tmp_path: Path, role: RoleSpec) -> None:
+    rig = Rig(tmp_path, role, [])
+    handle = TurnHandle()
+
+    @asynccontextmanager
+    async def never() -> AsyncIterator[None]:
+        await asyncio.Event().wait()
+        yield
+
+    reader = Reader(rig.turn(handle=handle, slot=never), 1)
+    task = asyncio.create_task(reader.run())
+    await reader.reached.wait()
+
+    handle.stop()
+    await asyncio.wait_for(task, 5)
+
+    assert reader.got[-1] == DONE and rig.finished[0].interrupted
+    assert [m.role for m in rig.saved()] == ["user"] and rig.engine.requests == []
 
 
 async def test_the_message_is_in_the_thread_before_the_turns_first_chunk(
