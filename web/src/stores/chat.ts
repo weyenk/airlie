@@ -41,7 +41,7 @@ export type ChatItem = {
 
 export type SendOptions = {
   text: string;
-  /** The text without the /skill word, when it had one. */
+  /** The text the turn sends: what was typed, or for /why the diagnosis in front of it. */
   sent?: string;
   skill?: { name: string; action: string };
   attachments?: Attachment[];

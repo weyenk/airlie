@@ -152,8 +152,8 @@ async function submit(): Promise<void> {
   chat.setDraft("");
   let signedOut = false;
   try {
-    const rest = hit ? hit.rest : text;
-    const sent = hit?.skill.action === "why" ? await chat.withDiagnosis(rest) : rest;
+    // The bubble shows what was typed, slash command included. /why still puts the diagnosis before that text.
+    const sent = hit?.skill.action === "why" ? await chat.withDiagnosis(text) : text;
     await turns.send(props.session.id, {
       text,
       sent,
