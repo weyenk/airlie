@@ -364,17 +364,25 @@ class AirlieClient:
         """POST that answers as an SSE stream: each `data:` line is one JSON event. The stream ends at
         `[DONE]`; a connection cut mid-stream ends it without one (the caller treats that as a cut)."""
         headers = {"Authorization": f"Bearer {token}", "Accept": "text/event-stream"}
-        async with self._client.stream("POST", path, json=body, headers=headers) as response:
-            if response.status_code >= 400:
-                text = (await response.aread()).decode("utf-8", errors="replace")
-                raise AirlieHTTP(response.status_code, text)
-            async for line in response.aiter_lines():
-                if not line.startswith("data:"):
-                    continue
-                payload = line[5:].strip()
-                if payload == "[DONE]":
-                    return
-                yield json.loads(payload)
+        # A cut connection or a malformed event is the seam's failure, not the caller's: both become
+        # AirlieHTTP so every turn path that catches it degrades the same way.
+        try:
+            async with self._client.stream("POST", path, json=body, headers=headers) as response:
+                if response.status_code >= 400:
+                    text = (await response.aread()).decode("utf-8", errors="replace")
+                    raise AirlieHTTP(response.status_code, text)
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == "[DONE]":
+                        return
+                    try:
+                        yield json.loads(payload)
+                    except ValueError as e:
+                        raise AirlieHTTP(response.status_code, f"malformed SSE line: {line[:80]}") from e
+        except httpx.HTTPError as e:
+            raise AirlieHTTP(0, f"{type(e).__name__}: stream cut") from e
 
     async def close(self) -> None:
         await self._client.aclose()

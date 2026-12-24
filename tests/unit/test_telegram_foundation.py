@@ -27,7 +27,7 @@ from airlie.config.schema import (
     TelegramTopicsSpec,
 )
 from airlie.serve.telegram.app import parse_update
-from airlie.serve.telegram.clients import TelegramBot
+from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramBot
 from airlie.serve.telegram.handler import Update
 from airlie.serve.telegram.store import BusinessConnection, ManagedBot, TelegramStore, TopicChatRow
 
@@ -729,3 +729,43 @@ def test_a_full_config_accepts_the_new_keys_and_still_rejects_typos(tmp_path: Pa
     path.write_text(yaml.safe_dump(data))
     with pytest.raises(ConfigError):
         load_config(path)
+
+
+# ---- AirlieClient.stream: the seam's failures are the seam's ----
+
+
+def _streaming_client(body: str | Exception) -> AirlieClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if isinstance(body, Exception):
+            raise body
+        return httpx.Response(200, text=body, headers={"Content-Type": "text/event-stream"})
+
+    return AirlieClient("http://serve.test", transport=httpx.MockTransport(handler))
+
+
+def test_a_malformed_sse_line_becomes_airlie_http() -> None:
+    client = _streaming_client('data: {"type": "text-delta"}\n\ndata: {not json\n\ndata: [DONE]\n\n')
+
+    async def pull() -> list[dict[str, Any]]:
+        return [event async for event in client.stream("/v1/airlie/chat/turn", "tok", {})]
+
+    try:
+        with pytest.raises(AirlieHTTP) as raised:
+            asyncio.run(pull())
+        assert "malformed SSE" in str(raised.value)
+    finally:
+        asyncio.run(client.close())
+
+
+def test_a_cut_stream_becomes_airlie_http() -> None:
+    client = _streaming_client(httpx.ReadError("connection lost mid-stream"))
+
+    async def pull() -> list[dict[str, Any]]:
+        return [event async for event in client.stream("/v1/airlie/chat/turn", "tok", {})]
+
+    try:
+        with pytest.raises(AirlieHTTP) as raised:
+            asyncio.run(pull())
+        assert raised.value.status == 0
+    finally:
+        asyncio.run(client.close())

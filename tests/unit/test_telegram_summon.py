@@ -107,8 +107,9 @@ def test_the_article_carries_the_telegram_key_names() -> None:
 
 
 def test_the_results_button_is_one_web_app_button() -> None:
+    # The API documents InlineQueryResultsButton as text/web_app/start_parameter only; a `type` tag
+    # belongs to menu buttons, so sending one risks a refusal for a field that was never accepted.
     assert results_button("https://airlie.test/studio") == {
-        "type": "web_app",
         "text": "Open airlie",
         "web_app": {"url": "https://airlie.test/studio"},
     }

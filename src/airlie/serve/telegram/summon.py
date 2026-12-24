@@ -134,5 +134,6 @@ async def handle_chosen(update: Update) -> None:
 
 
 def results_button(url: str) -> dict[str, Any]:
-    """The InlineQueryResultsButton opening airlie as a Web App, for a dispatcher to attach above results."""
-    return {"type": "web_app", "text": "Open airlie", "web_app": {"url": url}}
+    """The InlineQueryResultsButton opening airlie as a Web App, for a dispatcher to attach above results.
+    The API documents only text/web_app/start_parameter here — the `type` tag belongs to menu buttons."""
+    return {"text": "Open airlie", "web_app": {"url": url}}
