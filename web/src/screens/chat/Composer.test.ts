@@ -228,7 +228,7 @@ test("/clear opens a fresh chat of the same repository and drops what was attach
   expect(turnBodies()).toEqual([]);
 });
 
-test("a skill command sends its name and only its request; a bare one asks what for", async () => {
+test("a skill command sends its name and the typed command; a bare one asks what for", async () => {
   const { w } = await open();
   await box(w).setValue("/story");
   await box(w).trigger("keydown", { key: "Enter" });
@@ -239,7 +239,7 @@ test("a skill command sends its name and only its request; a bare one asks what 
   await flushPromises();
   const [body] = turnBodies();
   expect(body).toMatchObject({ skill: "story", id: "chat-1", kind: "repository", repo: "acme/api" });
-  expect(sentTexts(body)).toEqual(["a button"]);
+  expect(sentTexts(body)).toEqual(["/story a button"]);
 });
 
 test("a reply that failed to send says why", async () => {

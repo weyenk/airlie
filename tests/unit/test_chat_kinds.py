@@ -86,6 +86,7 @@ def test_plain_registry_leaves_out_skill_when_superpowers_is_disabled(
 ) -> None:
     off = cfg.model_copy(deep=True)
     off.chat.superpowers.enabled = False
+    off.chat.studio_stack.enabled = False
 
     disabled = registry_for("plain", off, library=library, todos=TodoList(), ctx=CTX, web=WEB)
     no_library = registry_for("plain", cfg, library=None, todos=TodoList(), ctx=CTX, web=WEB)

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from airlie.auth.principal import Principal
 from airlie.chat.kinds import ChatKind
-from airlie.chat.superpowers import SuperpowersLibrary
+from airlie.chat.studio_stack import SkillLibrary
 from airlie.config.schema import AirlieConfig
 from airlie.engine.types import ToolCall
 from airlie.skills.library import Skill, prompt_text
@@ -194,7 +194,7 @@ def agent_section(cfg: AirlieConfig, addressed: Sequence[str], stored: Sequence[
 def build_system_prompt(
     cfg: AirlieConfig,
     kind: ChatKind,
-    library: SuperpowersLibrary | None,
+    library: SkillLibrary | None,
     chat_skills: Mapping[str, Skill],
     *,
     addressed: Sequence[str] = (),
@@ -207,7 +207,8 @@ def build_system_prompt(
     so a prefix cache keeps the most across turns and skills. Rebuilt every turn and never stored; the same
     inputs give the same bytes."""
     parts: list[str] = []
-    if library is not None and cfg.chat.superpowers.enabled and not subagent:
+    skills_on = cfg.chat.superpowers.enabled or cfg.chat.studio_stack.enabled
+    if library is not None and skills_on and not subagent:
         parts.append(library.bootstrap().rstrip())
         parts.append(f"## Skills\n\n{library.listing()}")
     if kind == "plain":
@@ -226,7 +227,7 @@ def build_system_prompt(
 
 def default_hooks(
     cfg: AirlieConfig,
-    library: SuperpowersLibrary | None,
+    library: SkillLibrary | None,
     *,
     chat_skills: Mapping[str, Skill],
     uploads_limit: int,

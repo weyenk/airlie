@@ -305,6 +305,14 @@ class SuperpowersSpec(Strict):
     )
 
 
+class StudioStackSpec(Strict):
+    enabled: bool = False
+    path: Path = Field(
+        default=Path("skills/studio-stack"),
+        description="Studio Stack pack (skills/ and airlie-tools.md)",
+    )
+
+
 class ChatKindSpec(Strict):
     tools: list[str]
     ask_first: list[str] = Field(
@@ -374,6 +382,7 @@ class ChatTaskSpec(Strict):
 class ChatSpec(Strict):
     attachments: AttachmentsSpec = Field(default_factory=AttachmentsSpec)
     superpowers: SuperpowersSpec = Field(default_factory=SuperpowersSpec)
+    studio_stack: StudioStackSpec = Field(default_factory=StudioStackSpec)
     kinds: ChatKindsSpec = Field(default_factory=ChatKindsSpec)
     task: ChatTaskSpec = Field(default_factory=ChatTaskSpec)
     max_steps: int = Field(default=12, ge=1, description="model turns a chat message may take (tool rounds)")

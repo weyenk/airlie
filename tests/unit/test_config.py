@@ -360,9 +360,10 @@ def test_the_committed_config_loads_under_every_topology_and_profile() -> None:
 
 def test_the_thinking_roles_of_the_committed_config_have_8192_tokens_to_answer_with() -> None:
     cfg = load_config(ROOT / "airlie.yaml", NO_LOCAL, topology="studio")
-    for name in ("chief", "research"):
-        role = cfg.roles[name]
-        assert (role.thinking, role.thinking_budget, role.max_tokens) == (True, 8192, 16384), name
+    chief = cfg.roles["chief"]
+    assert (chief.thinking, chief.thinking_budget, chief.max_tokens) == (True, None, 65536)
+    research = cfg.roles["research"]
+    assert (research.thinking, research.thinking_budget, research.max_tokens) == (True, 8192, 16384)
     architect = cfg.roles["architect"]
     assert (architect.thinking, architect.thinking_budget, architect.max_tokens) == (True, 4096, 12288)
     assert (architect.answer_after_cuts, architect.last_turn_thinking) == (3, False)
@@ -1537,6 +1538,14 @@ def test_superpowers_defaults(tmp_path: Path) -> None:
     assert off.chat.superpowers.enabled is False and off.chat.superpowers.path == (tmp_path / "sp").resolve()
 
 
+def test_studio_stack_defaults(tmp_path: Path) -> None:
+    cfg = load_config(write(tmp_path, MINIMAL))
+    assert cfg.chat.studio_stack.enabled is False
+    assert cfg.chat.studio_stack.path == (tmp_path / "skills" / "studio-stack").resolve()
+    on = load_config(_chat(tmp_path, {"studio_stack": {"enabled": True, "path": "pack"}}))
+    assert on.chat.studio_stack.enabled is True and on.chat.studio_stack.path == (tmp_path / "pack").resolve()
+
+
 def test_chat_task_defaults(tmp_path: Path) -> None:
     data = {
         **MINIMAL,
@@ -1618,12 +1627,14 @@ def test_the_committed_config_lists_github_app_as_the_chat_source() -> None:
 def test_committed_catalog_uses_upstream_ids() -> None:
     cfg = load_config(ROOT / "airlie.yaml", NO_LOCAL)
     assert set(cfg.models) >= {
-        "Qwen3.8-Flash-Next-oQ4e-mtp",
-        "Qwen3.8-27B-oQ4e-mtp",
-        "Qwen3.5-9B-MLX-4bit",
+        "Qwen3.8-Flash-Next-oQ3h-mtp",
+        "Qwen4-35B-A3B-oQ4e-mtp",
+        "Qwen3-4B-Instruct-2507-4bit",
+        "Inkling-2-Mini-oQ3h-mtp",
     }
     assert "fast" not in cfg.models
-    assert "Qwen4-35B-A3B-oQ4e-mtp" in cfg.models
+    assert "Qwen3.8-27B-oQ4e-mtp" not in cfg.models
+    assert "Qwen3.5-9B-MLX-4bit" not in cfg.models
     assert cfg.roles["chat"].model == "Qwen4-35B-A3B-oQ4e-mtp"
     assert cfg.chat.kinds.plain.tools == [
         "web_search",
@@ -1634,5 +1645,5 @@ def test_committed_catalog_uses_upstream_ids() -> None:
         "review",
     ]
     assert cfg.chat.kinds.repository.tools == _REPO_TOOLS
-    assert cfg.roles["architect"].model == "Qwen3.8-27B-oQ4e-mtp"
+    assert cfg.roles["architect"].model == "Qwen4-35B-A3B-oQ4e-mtp"
     assert cfg.engines["workflow"].passthru == {}

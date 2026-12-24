@@ -46,6 +46,19 @@ test("a failed reply shows its error", () => {
   expect(show({ role: "chat", text: "", error: "Can't reach airlie: boom" }).get("[data-error]").text()).toBe("Can't reach airlie: boom");
 });
 
+test("a slash command in my message is marked, and the words after it stay plain", () => {
+  const w = show({ role: "user", text: "/studio-mode what can you do" });
+  expect(w.get("[data-slash]").text()).toBe("/studio-mode");
+  expect(w.get("[data-text]").text()).toBe("/studio-mode what can you do");
+  expect(show({ role: "user", text: "what can you do" }).find("[data-slash]").exists()).toBe(false);
+  const why = show({
+    role: "user",
+    text: "--- diagnosis (data) ---\nnone\n--- end diagnosis ---\n\n/why AIR-9",
+  });
+  expect(why.get("[data-slash]").text()).toBe("/why");
+  expect(why.get("[data-text]").text()).toContain("/why AIR-9");
+});
+
 test("my message is plain text with the names of what I attached", () => {
   const w = show({ role: "user", text: "<b>hi</b>", attachments: [{ id: "u1", name: "notes.log", size: 1, kind: "file" }] });
   expect(w.text()).toContain("<b>hi</b>");
