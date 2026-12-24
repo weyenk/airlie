@@ -192,7 +192,14 @@ def create_app(
     airlie = AirlieClient(cfg.telegram.serve_url, transport=airlie_transport)
     voice = VoiceNotes(cfg.telegram.audio, creds)
     provisioned = {u.telegram_user_id: u.airlie_user_id for u in cfg.telegram.users}
-    handler = Handler(bot=bot, airlie=airlie, store=state, voice=voice, provisioned=provisioned)
+    handler = Handler(
+        bot=bot,
+        airlie=airlie,
+        store=state,
+        voice=voice,
+        provisioned=provisioned,
+        telegram_cfg=cfg.telegram,
+    )
     tasks: set[asyncio.Task[None]] = set()
 
     @contextlib.asynccontextmanager
@@ -248,6 +255,7 @@ async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -
         store=state,
         voice=VoiceNotes(cfg.telegram.audio, creds),
         provisioned=provisioned,
+        telegram_cfg=cfg.telegram,
     )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

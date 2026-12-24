@@ -103,7 +103,13 @@ class TelegramBot:
             return await self.call("sendMessage", **plain)
 
     async def send_message_draft(
-        self, chat_id: int | str, *, draft_id: int, text: str, can_stop: bool = False
+        self,
+        chat_id: int | str,
+        *,
+        draft_id: int,
+        text: str,
+        can_stop: bool = False,
+        message_thread_id: int | None = None,
     ) -> None:
         """One streamed preview of a reply that is still being written.
 
@@ -120,6 +126,8 @@ class TelegramBot:
         payload: dict[str, Any] = {"chat_id": chat_id, "draft_id": draft_id, "text": text[:4096]}
         if can_stop:
             payload["can_stop"] = True
+        if message_thread_id:
+            payload["message_thread_id"] = message_thread_id
         await self.call("sendMessageDraft", **payload)
 
     async def send_chat_action(self, chat_id: int | str, action: str = "typing") -> None:

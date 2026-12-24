@@ -321,7 +321,9 @@ class TestWebhookApp:
             async def send_chat_action(self, chat_id, action="typing"):
                 return None
 
-            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
                 return None
 
         class FakeAirlie:
@@ -386,7 +388,9 @@ class TestWebhookApp:
             async def send_chat_action(self, chat_id, action="typing"):
                 return None
 
-            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
                 return None
 
         class FakeAirlie:
@@ -532,7 +536,9 @@ class TestWebhookApp:
             async def send_chat_action(self, chat_id, action="typing"):
                 return None
 
-            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
                 return None
 
         class FakeAirlie:
@@ -706,7 +712,9 @@ class TestPolling:
             async def send_chat_action(self, chat_id, action="typing"):
                 return None
 
-            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
                 return None
 
             async def close(self):
@@ -860,7 +868,9 @@ class TestStreamingReplies:
         async def send_message(self, chat_id, text, reply_markup=None):
             self.sent.append(text)
 
-        async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+        async def send_message_draft(
+            self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+        ):
             if self._refuse:
                 raise TelegramAPI("telegram sendMessageDraft failed: Bad Request: chat not found")
             self.drafts.append((draft_id, text))
@@ -1057,3 +1067,70 @@ class TestStreamingReplies:
         assert seen[0]["draft_id"] == 4
         assert seen[0]["can_stop"] is True
         assert "parse_mode" not in seen[0]
+
+
+class TestRichFinalReplies:
+    """The final copy when telegram.rich is enabled: blocks when the API takes them, the plain send
+    when it refuses — the answer never rides on the rich path."""
+
+    class _Bot:
+        def __init__(self, refuse_rich: bool) -> None:
+            self.rich: list[dict[str, Any]] = []
+            self.plain: list[tuple[str, str]] = []
+            self._refuse = refuse_rich
+
+        async def send_message(self, chat_id, text, reply_markup=None, **kw):
+            self.plain.append((str(chat_id), text))
+            return {"message_id": 1}
+
+        async def send_rich_message(self, chat_id, rich_message, **kw):
+            if self._refuse:
+                raise TelegramAPI("telegram sendRichMessage failed: Bad Request: unsupported")
+            self.rich.append(rich_message)
+            return {"message_id": 2}
+
+        async def send_chat_action(self, chat_id, action="typing"):
+            return None
+
+        async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False, **kw):
+            return None
+
+    class _Airlie:
+        async def request(self, method, path, token, body=None):
+            return {}
+
+        async def stream(self, path, token, body):
+            yield {"type": "text-delta", "delta": "hello"}
+
+    def _run(self, tmp_path: Path, refuse_rich: bool) -> TestRichFinalReplies._Bot:
+        import asyncio
+
+        from airlie.config.schema import TelegramRichSpec, TelegramSpec
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        bot = TestRichFinalReplies._Bot(refuse_rich)
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(
+            bot=bot,
+            airlie=TestRichFinalReplies._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(rich=TelegramRichSpec(enabled=True)),
+        )
+        try:
+            asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi")))
+        finally:
+            state.close()
+        return bot
+
+    def test_an_accepted_rich_reply_is_the_copy_the_person_keeps(self, tmp_path: Path) -> None:
+        bot = self._run(tmp_path, refuse_rich=False)
+        assert len(bot.rich) == 1
+        assert any("hello" in block.get("text", "") for block in bot.rich[0]["blocks"]), bot.rich
+        assert bot.plain == []
+
+    def test_a_refused_rich_reply_falls_back_to_plain_without_losing_the_text(self, tmp_path: Path) -> None:
+        bot = self._run(tmp_path, refuse_rich=True)
+        assert bot.rich == []
+        assert bot.plain == [("222", "hello")]

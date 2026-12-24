@@ -681,7 +681,8 @@ def test_the_new_telegram_sections_load_with_their_defaults() -> None:
     assert spec.miniapp == TelegramMiniAppSpec()
     # the documented defaults, spelled out
     assert spec.topics.enabled is True
-    assert spec.rich.enabled is True
+    # rich changes the send path of every reply, so it is an opt-in, not a default
+    assert spec.rich.enabled is False
     assert spec.bot2bot.enabled is True
     assert spec.bot2bot.allowed_bots == []
     assert spec.bot2bot.max_replies_per_hour == 60

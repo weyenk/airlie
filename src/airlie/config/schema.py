@@ -608,9 +608,12 @@ class TelegramTopicsSpec(Strict):
 
 
 class TelegramRichSpec(Strict):
-    """Rich messages: replies may use Telegram's rich message blocks, not plain text only."""
+    """Rich messages: replies may use Telegram's rich message blocks, not plain text only.
 
-    enabled: bool = True
+    Off by default on purpose: it changes the send path of every reply, so it is an operator opt-in.
+    A rich refusal always falls back to the plain send, so enabling it cannot cost an answer."""
+
+    enabled: bool = False
 
 
 class TelegramBot2BotSpec(Strict):

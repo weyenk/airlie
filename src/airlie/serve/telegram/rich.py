@@ -160,8 +160,8 @@ async def reply(
     """Answer an update with a rich message; True when the rich path worked.
 
     The thread follows the update's own topic unless the caller pins one, so a reply lands where the
-    question was asked. On a refusal the same text goes out as plain sendMessage: the person never
-    loses an answer to a rich-message problem, even though the plain copy may land outside the topic.
+    question was asked. On a refusal the same text goes out as plain sendMessage, in the same topic:
+    the person never loses an answer to a rich-message problem, nor a reply's place in a thread.
     """
     thread = thread_id if thread_id is not None else update.message_thread_id
     if await send_rich(
@@ -173,5 +173,8 @@ async def reply(
         business_connection_id=business_connection_id,
     ):
         return True
-    await bot.send_message(update.chat_id, text)
+    if thread:
+        await bot.send_message(update.chat_id, text, message_thread_id=thread)
+    else:
+        await bot.send_message(update.chat_id, text)
     return False
