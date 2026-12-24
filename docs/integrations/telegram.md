@@ -94,6 +94,33 @@ task telegram            # polls; no listener
 
 Stop with Ctrl-C. A restart resumes from the last acknowledged update, so nothing is replayed.
 
+### 5. AI-agent features (optional)
+
+Each feature is its own switch; the defaults keep the adapter exactly as it behaved before them.
+BotFather-side modes (guest mode, `/setinline`, secretary mode, topic mode) are prerequisites for
+the ones that need them — the adapter only answers what Telegram actually delivers.
+
+```yaml
+telegram:
+  topics:
+    enabled: true            # one airlie thread per forum topic of a shared chat
+  rich:
+    enabled: false           # opt-in: the final copy as a rich message, plain fallback on refusal
+  bot2bot:
+    enabled: true            # act on messages from other bots…
+    allowed_bots: []         # …only these usernames; empty means no bot sender is ever acted on
+    max_replies_per_hour: 60
+    max_depth: 4
+  managed:
+    enabled: false           # managed-bot lifecycle: request, token, access settings
+  business:
+    enabled: false           # business connections and rights-enforced messaging
+    mutation_actions: []     # e.g. ["delete"]; empty allows no mutation at all
+  miniapp:
+    enabled: false           # serves the Mini App page on the webhook transport
+    url: ""                  # its HTTPS origin
+```
+
 ## What the bot answers
 
 | Message | Does |
@@ -109,6 +136,9 @@ Stop with Ctrl-C. A restart resumes from the last acknowledged update, so nothin
 | `/squad members <name>` | Its members and tasks |
 | `/squad run <name> <brief>` | One run now |
 | `/squad delete <name>` | Delete it (asks first) |
+| `/topic` | This chat's forum topics; `new <name>` / `rename <id> <name>` manage them |
+| `/business rights` | The business connections and rights this bot was granted |
+| `/miniapp menu` | Point the chat menu button at the configured Mini App |
 | `/chat` | Back to plain chat |
 | a photo, voice note or document | Rides along as an attachment |
 
@@ -136,6 +166,57 @@ cancelled, the partial reply is stored as *interrupted*, and what the model had 
 a message ending in `(stopped)` — the preview itself disappears, so that message is the copy kept. Text
 that arrives after the press is dropped. `allowed_updates` is an allowlist, so
 `stopped_message_generation` has to be requested by name; a type left out is silently never delivered.
+
+## Topics in private chats
+
+Turn topic mode on in BotFather (or `setMySettings`) — `has_topics_enabled`,
+`allows_users_to_create_topics`, `has_topic_sidebar` — and a shared chat can run one airlie thread
+per topic. The adapter maps each topic to its own thread (`topic_chats` in the state file) and every
+send — final message, preview, approval buttons, topic replies — carries `message_thread_id`, so the
+answer lands where the question was asked. Topic service messages (`forum_topic_created`,
+`forum_topic_edited`) name and rename the row; `/topic` lists, `/topic new <name>` creates,
+`/topic rename <id> <name>` renames. Agent and squad selection stays a chat-level act: picking an
+agent in one topic does not silently change the others.
+
+## Rich messages
+
+`telegram.rich.enabled` is opt-in, because it changes the send path of every reply. With it on, the
+finished copy goes out as `sendRichMessage` with blocks built from the answer (headings, bullet
+lists, fenced code, paragraphs); a refusal — an unsupported block, a client that does not render
+rich messages — falls back to the plain send **in the same topic**, so the answer never rides on the
+rich path. Previews stay plain text either way.
+
+## Guest bots and inline mode
+
+Enable guest mode and `/setinline` in BotFather (or `setMySettings.supports_guest_queries` /
+`supports_inline_queries`). A `guest_message` — someone summoning the bot in a chat it is not a
+member of — is answered with `answerGuestQuery` and one generated article; an `inline_query` gets
+`answerInlineQuery` with a single article cached for 300 seconds. The caller must be provisioned and
+linked like any other sender; an unlinked summoner gets a polite refusal article instead of a turn.
+Telegram gives a guest bot no history and no participant list, so the reply uses only what the
+summoning message carries. `chosen_inline_result` is a receipt and is logged, never answered.
+
+## Business bots
+
+Enable secretary mode in BotFather (`can_connect_to_business`) and `telegram.business.enabled`.
+A `business_connection` update stores the rights the account owner granted; a `business_message`
+runs a turn as the linked person and replies **on the connection** only when `can_reply` was
+granted, marks it read when `can_read_messages` was, and deletion
+(`/business delete <connection> <ids…> yes`) additionally requires the delete right and
+`delete` in `telegram.business.mutation_actions`. `/business rights` lists what was granted. The
+account-mutating methods (name, bio, photo, gifts, stars, stories) are not part of this adapter:
+the integration is the messaging rights, and everything else stays in the account's own hands.
+
+## Mini apps
+
+`telegram.miniapp.enabled` with `telegram.miniapp.url` serves a small self-contained page on the
+**webhook** transport — a Mini App needs the HTTPS origin that hosting one requires, and polling has
+no server to hang routes on. `GET /v1/telegram/miniapp` is the page; `/me` and `/agents` validate
+the client's `initData` (HMAC-SHA-256 over the sorted field string, constant-time compare,
+`auth_date` within a day) and answer only as the linked person, with their own credential. Data
+coming back from a Mini App button (`web_app_data`) is untrusted client input: only the three exact
+strings `/help`, `/me` and `/agents` are answered, anything else gets a notice — the data never runs
+a command or reaches a shell. `/miniapp menu` points the chat menu button at the app.
 
 ## Voice notes
 
