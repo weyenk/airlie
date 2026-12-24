@@ -310,6 +310,9 @@ class TestWebhookApp:
             async def send_chat_action(self, chat_id, action="typing"):
                 return None
 
+            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+                return None
+
         class FakeAirlie:
             async def request(self, method, path, token, body=None):
                 return {}
@@ -348,6 +351,9 @@ class TestWebhookApp:
                 self.sent.append((str(chat_id), text))
 
             async def send_chat_action(self, chat_id, action="typing"):
+                return None
+
+            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
                 return None
 
         class FakeAirlie:
@@ -521,6 +527,9 @@ class TestPolling:
             async def send_chat_action(self, chat_id, action="typing"):
                 return None
 
+            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+                return None
+
             async def close(self):
                 await self.real.close()
 
@@ -614,3 +623,225 @@ class TestPolling:
         assert any("telegram.public_url needs a webhook secret" in p for p in bad.validate_references())
         good = make_cfg(tmp_path, webhook_secret="whs")
         assert not [p for p in good.validate_references() if "telegram" in p]
+
+
+def _delta(text: str) -> dict[str, Any]:
+    """One streamed token. The key is `delta`, which test_a_turn_sends_the_stream_text_back pins against
+    chat/stream.py's own StreamWriter, so these events stay honest without re-parsing SSE here."""
+    return {"type": "text-delta", "delta": text}
+
+
+class TestStreamingReplies:
+    """Telegram's draft mechanism: the person watches the answer appear instead of waiting for it.
+
+    A draft is a preview, not a message — it disappears after ~30 s or when a real message arrives, so
+    the finished text must still be sent, and a preview that cannot be drawn may never cost an answer.
+    """
+
+    class _Bot:
+        def __init__(self, *, refuse_drafts: bool = False) -> None:
+            self.drafts: list[tuple[int, str]] = []
+            self.sent: list[str] = []
+            self.typing = 0
+            self._refuse = refuse_drafts
+
+        async def send_message(self, chat_id, text, reply_markup=None):
+            self.sent.append(text)
+
+        async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+            if self._refuse:
+                raise TelegramAPI("telegram sendMessageDraft failed: Bad Request: chat not found")
+            self.drafts.append((draft_id, text))
+
+        async def send_chat_action(self, chat_id, action="typing"):
+            self.typing += 1
+
+    class _Airlie:
+        def __init__(self, events: list[dict[str, Any]]) -> None:
+            self.events = events
+            self.calls: list[tuple[str, str]] = []
+            self.thread_id = ""
+
+        async def request(self, method, path, token, body=None):
+            self.calls.append((method, path))
+            return {}
+
+        async def stream(self, path, token, body):
+            self.thread_id = str(body["id"])
+            for event in self.events:
+                yield event
+
+    @staticmethod
+    def _handler(tmp_path: Path, bot: Any, airlie: Any, clock: Any = None) -> Any:
+        from airlie.serve.telegram.handler import Handler
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        kwargs: dict[str, Any] = {"bot": bot, "airlie": airlie, "store": state, "provisioned": {"111": "u-1"}}
+        if clock is not None:
+            kwargs["clock"] = clock
+        return Handler(**kwargs)
+
+    def test_the_answer_streams_as_previews_then_arrives_whole(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.handler import Update
+
+        bot, airlie = self._Bot(), self._Airlie([_delta("Speak, "), _delta("friend "), _delta("— enter.")])
+        # The placeholder was drawn at t=0, so the first token lands inside the interval's shadow and the
+        # first preview comes with the second.
+        ticks = iter([0.5, 3.0, 8.0, 13.0])
+        handler = self._handler(tmp_path, bot, airlie, clock=lambda: next(ticks))
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi")))
+        # The empty draft is Telegram's "Thinking…", shown before the first token.
+        assert bot.drafts[0] == (1, "")
+        assert [text for _, text in bot.drafts[1:]] == ["Speak, friend ", "Speak, friend — enter."]
+        assert len({draft_id for draft_id, _ in bot.drafts}) == 1, "one reply is one animated draft"
+        assert bot.sent == ["Speak, friend — enter."], "the preview must still be sent to persist"
+        assert bot.typing == 0, "the preview replaces the typing indicator"
+        handler.store.close()
+
+    def test_previews_are_paced_and_a_skipped_one_costs_nothing(self, tmp_path: Path) -> None:
+        """Six tokens inside one second is six writes to a flood-limited API. The previews are dropped,
+        and the finished text is what the person keeps."""
+        import asyncio
+
+        from airlie.serve.telegram.handler import Update
+
+        words = ["alpha ", "bravo ", "charlie ", "delta ", "echo ", "foxtrot "]
+        bot, airlie = self._Bot(), self._Airlie([_delta(w) for w in words])
+        handler = self._handler(tmp_path, bot, airlie, clock=lambda: 0.0)
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="go")))
+        assert bot.drafts == [(1, "")], "nothing but the placeholder fits inside the interval"
+        assert bot.sent == ["alpha bravo charlie delta echo foxtrot"]
+        handler.store.close()
+
+    def test_a_refused_preview_does_not_cost_the_answer(self, tmp_path: Path) -> None:
+        """Drafts are private-chat only. A chat that refuses them falls back to the typing indicator
+        rather than answering twice or not at all."""
+        import asyncio
+
+        from airlie.serve.telegram.handler import Update
+
+        bot, airlie = self._Bot(refuse_drafts=True), self._Airlie([_delta("Here you go.")])
+        handler = self._handler(tmp_path, bot, airlie, clock=lambda: 0.0)
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi")))
+        assert bot.drafts == []
+        assert bot.typing == 1
+        assert bot.sent == ["Here you go."]
+        handler.store.close()
+
+    def test_the_stop_button_cancels_the_turn_on_serve(self, tmp_path: Path) -> None:
+        """Telegram's Stop button is an update of its own, and each update runs as its own task — so it
+        can reach a turn that is still streaming. serve holds the cancel; the adapter only asks."""
+        import asyncio
+
+        from airlie.serve.telegram.handler import Update
+
+        gate = asyncio.Event()
+        streamed = asyncio.Event()
+        bot = self._Bot()
+
+        class Airlie(TestStreamingReplies._Airlie):
+            async def stream(self, path, token, body):
+                self.thread_id = str(body["id"])
+                yield _delta("Once upon ")
+                streamed.set()
+                await gate.wait()
+                # A server that ignored the cancel would keep writing. None of this belongs in a reply
+                # the person already ended.
+                for n in range(20):
+                    yield _delta(f"tail{n} ")
+
+        airlie = Airlie([])
+        handler = self._handler(tmp_path, bot, airlie, clock=lambda: 0.0)
+
+        async def main() -> None:
+            turn = asyncio.create_task(
+                handler.handle(Update(telegram_user_id="111", chat_id="222", text="a story"))
+            )
+            await asyncio.wait_for(streamed.wait(), timeout=5)
+            (chat_id, draft_id) = next(iter(handler._drafts))
+            await handler.handle(Update(telegram_user_id="111", chat_id=chat_id, stopped_draft_id=draft_id))
+            gate.set()
+            await asyncio.wait_for(turn, timeout=5)
+
+        asyncio.run(main())
+        assert ("POST", f"/v1/airlie/chat/threads/{airlie.thread_id}/stop") in airlie.calls
+        assert bot.sent == ["Once upon\n\n(stopped)"], "the preview vanishes on stop; this is the copy kept"
+        assert handler._drafts == {}, "a finished reply holds no draft"
+        handler.store.close()
+
+    def test_a_stop_for_a_reply_that_already_finished_is_a_no_op(self, tmp_path: Path) -> None:
+        """A Stop can race the end of its own reply. serve answers 204 for a thread with no turn; the
+        adapter's part is to not invent a cancel for a draft it is not writing."""
+        import asyncio
+
+        from airlie.serve.telegram.handler import Update
+
+        bot, airlie = self._Bot(), self._Airlie([])
+        handler = self._handler(tmp_path, bot, airlie)
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", stopped_draft_id=77)))
+        assert airlie.calls == []
+        assert bot.sent == []
+        handler.store.close()
+
+    def test_parse_update_reads_a_stop_press(self) -> None:
+        from airlie.serve.telegram.app import parse_update
+
+        update = parse_update(
+            {"update_id": 5, "stopped_message_generation": {"chat": {"id": 84366671}, "draft_id": 3}}
+        )
+        assert update is not None
+        # No `from` on this update: drafts are private-chat only, so the chat is the person.
+        assert (update.telegram_user_id, update.chat_id, update.stopped_draft_id) == (
+            "84366671",
+            "84366671",
+            3,
+        )
+        no_draft_id = parse_update({"update_id": 6, "stopped_message_generation": {"chat": {"id": 1}}})
+        assert no_draft_id.stopped_draft_id == 0
+
+    def test_the_poller_asks_telegram_for_stop_updates(self) -> None:
+        """`allowed_updates` is an allowlist: press Stop without the type listed and Telegram simply
+        never tells the bot."""
+        import asyncio
+        import json
+
+        import httpx
+
+        seen: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, json={"ok": True, "result": []})
+
+        bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+        try:
+            asyncio.run(bot.get_updates(offset=1, timeout=30))
+        finally:
+            asyncio.run(bot.close())
+        assert "stopped_message_generation" in seen[0]["allowed_updates"]
+
+    def test_a_draft_is_sent_as_plain_text_with_its_stop_button(self) -> None:
+        """Half a MarkdownV2 message (an unclosed fence) is refused whole, so previews carry no parse
+        mode and the finished message is the one that gets formatting."""
+        import asyncio
+        import json
+
+        import httpx
+
+        seen: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, json={"ok": True, "result": True})
+
+        bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+        try:
+            asyncio.run(bot.send_message_draft(84366671, draft_id=4, text="```py\ndef", can_stop=True))
+        finally:
+            asyncio.run(bot.close())
+        assert seen[0]["draft_id"] == 4
+        assert seen[0]["can_stop"] is True
+        assert "parse_mode" not in seen[0]

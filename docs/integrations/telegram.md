@@ -115,6 +115,28 @@ Stop with Ctrl-C. A restart resumes from the last acknowledged update, so nothin
 A destructive action (unlink, squad delete) waits for a second tap. A tool that needs approval asks
 with **Approve** / **Deny** buttons; answering resumes the turn with the person's own credential.
 
+## Streaming replies
+
+A turn shows up while it is being written. The adapter opens a **draft** (`sendMessageDraft`) as the turn
+starts — an empty draft is Telegram's "Thinking…" — and refreshes it with everything the model has written
+so far, at most once every 2 seconds (`DRAFT_MIN_INTERVAL_S` in `handler.py`). When the turn finishes the
+answer is sent as an ordinary message, because that is what persists: a draft is a preview, gone after
+about 30 seconds or as soon as the bot sends anything.
+
+Two consequences of that:
+
+- **Previews are plain text.** Half a MarkdownV2 message — an unclosed code fence, a stray `_` — is refused
+  whole, and a preview is not worth losing an answer over. The finished message carries the formatting.
+- **Previews are private-chat only.** Wherever Telegram refuses a draft, the adapter logs it, keeps the
+  typing indicator, and answers in one message at the end — how every reply looked before drafts existed.
+
+Every draft carries a **Stop** button. Pressing it reaches the adapter as a `stopped_message_generation`
+update, which becomes `POST /v1/airlie/chat/threads/<id>/stop` sent as that person: generation is
+cancelled, the partial reply is stored as *interrupted*, and what the model had written by then is sent as
+a message ending in `(stopped)` — the preview itself disappears, so that message is the copy kept. Text
+that arrives after the press is dropped. `allowed_updates` is an allowlist, so
+`stopped_message_generation` has to be requested by name; a type left out is silently never delivered.
+
 ## Voice notes
 
 A voice note is downloaded, transcribed, and sent to the model as text like any typed message. Nothing
