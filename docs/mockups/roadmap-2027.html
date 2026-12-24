@@ -1,0 +1,302 @@
+<div class="wrap">
+  <h1>Airlie 2027 Roadmap</h1>
+  <p class="subtitle">Draft — every feature vetted against the current code · December 2026 · @airlie-product</p>
+
+  <div class="phase-nav">
+    <a href="#phase1" class="phase-link p1">Phase 1 — Core Experience</a>
+    <a href="#phase2" class="phase-link p2">Phase 2 — Extensibility &amp; Knowledge</a>
+    <a href="#phase3" class="phase-link p3">Phase 3 — Growth Features</a>
+    <a href="#sequence" class="phase-link seq">Sequence</a>
+    <a href="#open" class="phase-link oq">Open Questions</a>
+  </div>
+
+  <!-- PHASE 1 -->
+  <section id="phase1">
+    <h2>Phase 1 — Core Experience <span class="badge b1">ship first</span></h2>
+
+    <div class="feature">
+      <div class="feature-header">
+        <h3>1.1 Proactive Chat Compression</h3>
+        <span class="size">S · 2–4 days</span>
+      </div>
+      <p class="current"><strong>Current state:</strong> Reactive overflow recovery in <code>chat/turn.py</code> — catches a context-overflow <code>EngineError</code>, drops oldest exchanges (<code>COMPACT_KEEP=20</code>), inserts a <code>context-compacted</code> note, retries once. No proactive summarization, no user-visible state, no undo.</p>
+      <p class="why"><strong>Why:</strong> A long conversation that hits overflow loses early context silently. The user never sees what was dropped. Qwen Code's compression (V0.0.11) is proactive; airlie's is a last-resort retry.</p>
+
+      <h4>User flow</h4>
+      <ol>
+        <li>Thread exceeds a configurable token threshold (default: 80% of model's <code>max_context</code>).</li>
+        <li>Oldest exchanges are proactively summarized into a structured block (facts, decisions, open threads).</li>
+        <li>UI shows a collapsible "N earlier exchanges summarized" banner.</li>
+        <li>User can expand the summary or click "Show original" to see dropped exchanges read-only.</li>
+        <li>User can toggle "Don't compress this thread" to disable proactive compression.</li>
+      </ol>
+
+      <h4>Acceptance criteria</h4>
+      <ul class="ac">
+        <li>Thread exceeds <code>chat.compression.threshold_pct</code> → oldest exchanges replaced by summary <em>before</em> the engine call.</li>
+        <li>Compressed thread → banner reads "N earlier exchanges summarized — expand to read".</li>
+        <li>Expand → summary block visible (facts, decisions, open questions — not raw text).</li>
+        <li>"Show original" → stored exchanges shown read-only in modal; model still sees only summary.</li>
+        <li><code>chat.compression.enabled: false</code> → no proactive compression; reactive retry still works.</li>
+        <li>Thread under threshold → no compression, no banner.</li>
+        <li>Summary stored on thread (sqlite) so reload shows same state.</li>
+      </ul>
+
+      <p class="scope"><strong>Out of scope:</strong> Lossy semantic compression; cross-thread summarization; user-editable summaries (v1 read-only).</p>
+      <p class="risk"><strong>Risk:</strong> Summary model may hallucinate. Mitigate: factual extraction, always keep original stored.</p>
+    </div>
+
+    <div class="feature">
+      <div class="feature-header">
+        <h3>1.2 User-Controlled Personal Memory</h3>
+        <span class="size">M · 5–8 days</span>
+      </div>
+      <p class="current"><strong>Current state:</strong> <code>SharedMemoryBank</code> is team/run-scoped (LTS). No personal memory — no per-user fact store, no edit/delete, no provenance. The #1 pattern across all competitors scanned.</p>
+      <p class="why"><strong>Why:</strong> A personal assistant that forgets everything between sessions isn't personal. Users want airlie to remember preferences and context — and to inspect and correct what it remembered.</p>
+
+      <h4>User flow</h4>
+      <ol>
+        <li>User says "Remember that my staging URL is https://staging.example.com".</li>
+        <li>Stored as typed memory entry with provenance: source thread, timestamp, exact message.</li>
+        <li>Memory panel lists all entries grouped by type (fact, preference, project, reference).</li>
+        <li>User can edit text, delete, or change type.</li>
+        <li>Relevant memories injected into system prompt under <code>[User Memory]</code>, ranked by relevance.</li>
+        <li>Per-user, not per-thread. Same memories across devices.</li>
+      </ol>
+
+      <h4>Acceptance criteria</h4>
+      <ul class="ac">
+        <li>"Remember X" → memory entry with <code>text: X</code>, <code>type</code>, <code>source_thread</code>, <code>source_message</code>, <code>created_at</code>.</li>
+        <li>Memory panel → all entries listed with text, type, source (clickable to source thread).</li>
+        <li>Edit text → saved, next turn uses edited text.</li>
+        <li>Delete → gone from panel and future prompts.</li>
+        <li>New turn → <code>[User Memory]</code> section in system prompt, ranked by relevance.</li>
+        <li><code>chat.memory.enabled: false</code> → no injection, panel shows "memory is disabled".</li>
+        <li>Entries survive server restart (sqlite).</li>
+      </ul>
+
+      <p class="scope"><strong>Out of scope:</strong> Auto-extraction without user trigger (v2); cross-user sharing; embedding search (v1 BM25).</p>
+      <p class="risk"><strong>Risk:</strong> Prompt injection — malicious message plants false memory. Mitigate: explicit trigger only for v1, provenance visible.</p>
+    </div>
+
+    <div class="feature">
+      <div class="feature-header">
+        <h3>1.3 User-Enabled MCP Client</h3>
+        <span class="size">M · 5–8 days</span>
+      </div>
+      <p class="current"><strong>Current state:</strong> <code>MCPServerSpec</code> at <code>schema.py:632</code> with <code>command</code>, <code>args</code>, <code>env</code>, <code>enabled</code>. Root config <code>mcp:</code> at line 1456. <strong>No runtime consumer</strong> — <code>serve/mcp_server.py</code> exposes airlie <em>to</em> MCP clients, not connects airlie <em>to</em> external servers. Config is dead code.</p>
+      <p class="why"><strong>Why:</strong> MCP is the protocol that lets an agent use tools from any server. Airlie speaks it as a server; speaking it as a client makes airlie extensible without writing airlie code. Every competitor supports user-configurable MCP.</p>
+
+      <h4>User flow</h4>
+      <ol>
+        <li>Admin → MCP Servers (or Integrations tab). Add server: name, command, args, env.</li>
+        <li>Server disabled by default. User enables it.</li>
+        <li>Airlie starts process, MCP handshake, lists tools.</li>
+        <li>In chat, tools available alongside builtins, prefixed with server name.</li>
+        <li>User can disable a server; tools disappear from next turn.</li>
+      </ol>
+
+      <h4>Acceptance criteria</h4>
+      <ul class="ac">
+        <li>Enabled server → its tools available in chat turn, prefixed with server name.</li>
+        <li>Disabled server → tools not in model's tool list.</li>
+        <li>Server fails to start → turn proceeds without its tools, warning logged (turn doesn't fail).</li>
+        <li>Add <code>command: "npx"</code>, <code>args: ["-y", "@modelcontextprotocol/server-github"]</code> → server appears with its tools.</li>
+        <li>Secret env vars → stored in <code>airlie.local.yaml</code> or environment, never committed.</li>
+        <li><code>mcp.enabled: false</code> → no servers started, panel shows "MCP is disabled."</li>
+      </ul>
+
+      <p class="scope"><strong>Out of scope:</strong> Per-chat tool grants (v2); tool approval prompts (v2 — reuse <code>ask_first</code> / <code>NeedsApproval</code>); streaming results (v1 waits).</p>
+      <p class="risk"><strong>Risk:</strong> Malicious MCP server exfiltrates data. Mitigate: subprocess trust boundary, explicit enable, log all calls.</p>
+    </div>
+  </section>
+
+  <!-- PHASE 2 -->
+  <section id="phase2">
+    <h2>Phase 2 — Extensibility &amp; Knowledge <span class="badge b2">after Phase 1</span></h2>
+
+    <div class="feature">
+      <div class="feature-header">
+        <h3>2.1 Proper Extension System</h3>
+        <span class="size">L · 8–12 days</span>
+        <span class="dep">Depends on: 1.3 MCP client</span>
+      </div>
+      <p class="current"><strong>Current state:</strong> <code>skills/library.py</code> loads Markdown skills with <code>summary:</code> frontmatter. <code>SkillTool</code> reads skill text + siblings. <code>SuperpowersLibrary</code> loads vendored tree with manifest verification. <strong>No</strong> install/enable/disable lifecycle, no versioning, no dynamic loading, no scoped permissions.</p>
+      <p class="why"><strong>Why:</strong> Qwen Code's extension system (V0.8.0) lets users install plugins with lifecycle management. Airlie's skills are powerful but static — edit Markdown and restart. A lifecycle turns "skills" into a platform.</p>
+
+      <p class="decision"><strong>Design decision:</strong> Share the permission/approval model with MCP (1.3). An extension bundles: skills (Markdown), MCP servers (subprocess configs), and prompt overrides (rules/steering). One install, one toggle, one permission prompt.</p>
+
+      <h4>Acceptance criteria</h4>
+      <ul class="ac">
+        <li>Valid manifest (<code>airlie-extension.json</code> with <code>name</code>, <code>version</code>, <code>skills</code>, <code>mcp</code>, <code>prompts</code>) → installed, listed as "installed, disabled."</li>
+        <li>Enable → skills in chat options, MCP servers start, prompt files loaded.</li>
+        <li>Disable → skills, servers, prompts removed from next turn.</li>
+        <li>Broken manifest → install refused, error names missing field.</li>
+        <li>Uninstall → directory removed, servers stopped, gone from panel.</li>
+        <li><code>extensions.enabled: false</code> → panel shows "extensions are disabled."</li>
+      </ul>
+
+      <p class="scope"><strong>Out of scope:</strong> Auto-update registry (v2); signed extensions (v2); per-extension sandboxing (v2).</p>
+      <p class="risk"><strong>Risk:</strong> Extension prompts contradict existing rules. Mitigate: run <code>test_prompt_contradictions.py</code> gate against loaded extension prompts.</p>
+    </div>
+
+    <div class="feature">
+      <div class="feature-header">
+        <h3>2.2 Code Wiki</h3>
+        <span class="size">M · 5–8 days</span>
+      </div>
+      <p class="current"><strong>Current state:</strong> <code>docs/wiki/</code> exists (QA, ops, architecture). Bench case <code>evals/stories/wiki_oracle.py</code> tests a "Wiki screen" but <strong>no <code>Wiki.vue</code> or wiki route exists</strong> in <code>web/src/</code>. All code references are test fixtures.</p>
+      <p class="why"><strong>Why:</strong> Qwen Code lists "Code Wiki" as research. For airlie, a wiki is the natural home for generated knowledge: role prompts, QA guidelines, run reports, repository docs. Turns <code>docs/wiki/</code> from filesystem into product surface.</p>
+
+      <h4>Acceptance criteria</h4>
+      <ul class="ac">
+        <li>Wiki tab → list of pages with titles and topics from <code>docs/wiki/</code>.</li>
+        <li>Click page → rendered Markdown with TOC sidebar, source path shown.</li>
+        <li>Search → matching pages with highlighted terms.</li>
+        <li>Repository chat active → repo pages appear alongside global pages, grouped separately.</li>
+        <li>Source file changes → reload shows updated content.</li>
+        <li>No pages → "No wiki pages yet" with link to docs directory.</li>
+      </ul>
+
+      <p class="scope"><strong>Out of scope:</strong> User-authored pages (v2 — read-only from <code>docs/</code>); collaborative editing; version history.</p>
+      <p class="risk"><strong>Risk:</strong> Untrusted Markdown XSS. Mitigate: sanitize rendered HTML (same as chat).</p>
+    </div>
+  </section>
+
+  <!-- PHASE 3 -->
+  <section id="phase3">
+    <h2>Phase 3 — Growth Features <span class="badge b3">from competitive scan</span></h2>
+    <p class="phase-note">Listed with enough detail to prioritize but not yet fully specced. Each needs a PM pass before building.</p>
+
+    <div class="feature compact">
+      <h3>3.1 Proactive Event-Driven Automations</h3>
+      <p>User-owned cron, webhooks, standing intents ("every Monday, summarize blocked stories"). Airlie has event-driven dispatch and Web Push; this adds user triggers. <strong>High risk:</strong> needs approval gates, concurrency limits, quiet hours. The "never use a timer ticker" rule constrains design.</p>
+    </div>
+
+    <div class="feature compact">
+      <h3>3.2 One Messaging Channel Adapter</h3>
+      <p>Telegram or Slack/Discord so users talk to airlie from their phone's native app. Start with one channel. <strong>High risk:</strong> credential handling, account linking, multi-user trust boundaries.</p>
+    </div>
+
+    <div class="feature compact">
+      <h3>3.3 Guided Onboarding + Security Audit</h3>
+      <p>Verified setup flow (extend <code>task doctor</code> to check auth, notifications, MCP) plus a security audit command. <strong>Medium risk, high value</strong> for self-hosted installs.</p>
+    </div>
+
+    <div class="feature compact">
+      <h3>3.4 Document/Meeting Multimodal Assistant</h3>
+      <p>Upload document or transcript → summary, extracted tasks, action items. Media protocol exists but <code>PROVIDER_ADAPTERS_VERIFICATION_REPORT.md</code> says HTTP calls return mock data. <strong>Start with documents, not raw audio.</strong></p>
+    </div>
+
+    <div class="feature compact">
+      <h3>3.5 Shareable Conversations + Granular Privacy</h3>
+      <p>Share thread via link with role-based access. Default private, explicit sharing, ACL before public links. <strong>Needs auth model work.</strong></p>
+    </div>
+
+    <div class="feature compact">
+      <h3>3.6 Voice Mode</h3>
+      <p>Optional STT/TTS adapter. <strong>Depends on 3.4.</strong> Media scaffold is not a working voice product yet.</p>
+    </div>
+  </section>
+
+  <!-- SEQUENCE -->
+  <section id="sequence">
+    <h2>Recommended Sequence</h2>
+    <table>
+      <thead><tr><th>#</th><th>Feature</th><th>Phase</th><th>Size</th><th>Dependency</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>Proactive chat compression</td><td><span class="badge b1">1</span></td><td>S</td><td>None</td></tr>
+        <tr><td>2</td><td>User-controlled personal memory</td><td><span class="badge b1">1</span></td><td>M</td><td>None</td></tr>
+        <tr><td>3</td><td>User-enabled MCP client</td><td><span class="badge b1">1</span></td><td>M</td><td>None</td></tr>
+        <tr><td>4</td><td>Extension system</td><td><span class="badge b2">2</span></td><td>L</td><td>MCP client (#3)</td></tr>
+        <tr><td>5</td><td>Code wiki</td><td><span class="badge b2">2</span></td><td>M</td><td>None</td></tr>
+        <tr><td>6</td><td>Automations</td><td><span class="badge b3">3</span></td><td>?</td><td>Needs spec</td></tr>
+        <tr><td>7</td><td>Messaging channel</td><td><span class="badge b3">3</span></td><td>?</td><td>Needs spec</td></tr>
+        <tr><td>8</td><td>Onboarding + security audit</td><td><span class="badge b3">3</span></td><td>?</td><td>None</td></tr>
+        <tr><td>9</td><td>Document assistant</td><td><span class="badge b3">3</span></td><td>?</td><td>Provider work</td></tr>
+        <tr><td>10</td><td>Sharing + privacy</td><td><span class="badge b3">3</span></td><td>?</td><td>Auth work</td></tr>
+        <tr><td>11</td><td>Voice mode</td><td><span class="badge b3">3</span></td><td>?</td><td>Depends on #9</td></tr>
+      </tbody>
+    </table>
+    <p>Compression and memory can run in parallel (different code). MCP client unblocks extensions. Wiki is independent.</p>
+  </section>
+
+  <!-- EXCLUSIONS -->
+  <section>
+    <h2>What This Roadmap Does Not Cover</h2>
+    <ul class="exclusions">
+      <li><strong>In-app feedback dialog</strong> — low value for self-hosted; issue tracker is the channel.</li>
+      <li><strong>Chat export</strong> — <code>task board:export</code> exists; chat export is nice-to-have.</li>
+      <li><strong>LSP integration</strong> — VM-isolated model makes it complex; defer until clear need.</li>
+      <li><strong>Competitive mode / Pulse / Home Spotlight</strong> — Qwen research, no user demand signal.</li>
+    </ul>
+  </section>
+
+  <!-- OPEN QUESTIONS -->
+  <section id="open">
+    <h2>Open Questions</h2>
+    <ol class="oq-list">
+      <li><strong>Compression threshold:</strong> Is 80% of <code>max_context</code> the right default, or configurable per model?</li>
+      <li><strong>Memory extraction:</strong> Should v1 require explicit "Remember ..." or auto-extract (with review)?</li>
+      <li><strong>MCP trust model:</strong> Servers run as the serve user or in a restricted sandbox?</li>
+      <li><strong>Extension registry:</strong> Desired registry URL, or install-from-URL only?</li>
+      <li><strong>Wiki scope:</strong> Include generated run reports, or only hand-written <code>docs/wiki/</code>?</li>
+      <li><strong>Phase 3 priority:</strong> Which of the six matters most? I'll spec the top one next.</li>
+    </ol>
+  </section>
+</div>
+
+<style>
+  .wrap { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 880px; margin: 0 auto; padding: 24px 16px; color: #1a1a2e; line-height: 1.55; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .subtitle { color: #666; margin: 0 0 20px; font-size: 0.88rem; }
+  h2 { font-size: 1.15rem; margin: 32px 0 14px; padding-bottom: 6px; border-bottom: 2px solid #e0e0e0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  h3 { font-size: 1.02rem; margin: 0; }
+  h4 { font-size: 0.88rem; margin: 12px 0 4px; color: #444; text-transform: uppercase; letter-spacing: 0.04em; }
+  code { background: #f0f0f0; padding: 1px 5px; border-radius: 3px; font-size: 0.82rem; }
+  ol, ul { padding-left: 20px; font-size: 0.88rem; }
+  li { margin-bottom: 4px; }
+
+  .phase-nav { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 24px; }
+  .phase-link { padding: 6px 14px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; text-decoration: none; border: 1px solid #ddd; }
+  .phase-link.p1 { background: #d4edda; color: #155724; border-color: #a3d5b0; }
+  .phase-link.p2 { background: #cce5ff; color: #004085; border-color: #99caff; }
+  .phase-link.p3 { background: #fff3cd; color: #856404; border-color: #ffe08a; }
+  .phase-link.seq { background: #e2d9f3; color: #4a2d7a; border-color: #c4b5e0; }
+  .phase-link.oq { background: #f8d7da; color: #721c24; border-color: #f1aeb5; }
+
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+  .b1 { background: #d4edda; color: #155724; }
+  .b2 { background: #cce5ff; color: #004085; }
+  .b3 { background: #fff3cd; color: #856404; }
+
+  .feature { background: #f8f9fa; border: 1px solid #e0e0e0; border-radius: 8px; padding: 16px 18px; margin-bottom: 16px; }
+  .feature.compact { padding: 12px 16px; }
+  .feature.compact p { font-size: 0.88rem; margin: 4px 0 0; color: #444; }
+  .feature-header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .size { font-size: 0.75rem; font-weight: 600; color: #666; background: #e9ecef; padding: 2px 8px; border-radius: 4px; }
+  .dep { font-size: 0.75rem; font-weight: 600; color: #856404; background: #fff3cd; padding: 2px 8px; border-radius: 4px; }
+  .current, .why, .scope, .risk, .decision { font-size: 0.88rem; margin: 6px 0; }
+  .current { color: #555; }
+  .why { color: #1a1a2e; }
+  .scope { color: #666; font-style: italic; }
+  .risk { color: #721c24; }
+  .decision { color: #004085; background: #e7f1ff; padding: 8px 12px; border-radius: 6px; border-left: 3px solid #004085; }
+  .phase-note { font-size: 0.88rem; color: #666; margin-bottom: 12px; }
+
+  ul.ac { list-style: none; padding-left: 0; }
+  ul.ac li { padding: 4px 0 4px 22px; position: relative; font-size: 0.86rem; }
+  ul.ac li::before { content: "✓"; position: absolute; left: 0; color: #28a745; font-weight: 700; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin: 8px 0; }
+  th { text-align: left; padding: 8px 10px; background: #f5f5f5; border-bottom: 2px solid #ddd; font-weight: 600; }
+  td { padding: 8px 10px; border-bottom: 1px solid #eee; vertical-align: top; }
+  tr:hover td { background: #fafafa; }
+
+  .exclusions { font-size: 0.88rem; }
+  .oq-list { font-size: 0.9rem; }
+  .oq-list li { margin-bottom: 8px; }
+
+  section { overflow-x: auto; }
+  @media (max-width: 640px) { .feature-header { flex-direction: column; gap: 4px; } }
+</style>
