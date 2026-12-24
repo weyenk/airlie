@@ -46,6 +46,11 @@ reads `image.pull_digest` from it and deploys that digest.
    - `AIRLIE_TELEGRAM_AUDIO_API_KEY` — only if the transcription engine needs a key; one on the LAN
      usually does not. Leave it unset to mean "none".
 
+   **Put the same entries in a `.env` beside `docker-compose.yml`** (`chmod 600`).
+   `scripts/deploy_prod.py` runs `docker compose` over SSH, and that reads `.env` and the shell, never
+   Portainer's own Env entries: a variable set only in Portainer is blank in every container the
+   script recreates.
+
    The two `AIRLIE_WORKFLOW_*` entries are needed by the adapter container too, even though it never
    calls the engine: both containers load the same `airlie.yaml`, and an unexpanded `${VAR}` in an
    engine's `base_url` is a load error, not a warning.
@@ -77,9 +82,13 @@ reads `image.pull_digest` from it and deploys that digest.
      -H 'Content-Type: application/json' -d '{"user_id":"<that id>"}'
    ```
 
-   Then, in the Telegram chat with the new bot: `/link <code>`. Nothing else needs doing; the
-   credential lives in `telegram.sqlite` in the state volume, so it survives every redeploy. If you
-   retarget the box at a different bot, or clear that volume, people link again.
+   The adapter reads `telegram.users` once, at startup, so restart it after every edit:
+   `docker restart airlie-telegram`. Until then `/link` answers that the account is not in
+   `telegram.users`.
+
+   Then, in the Telegram chat with the new bot: `/link <code>`. The credential lives in
+   `telegram.sqlite` in the state volume, so it survives every redeploy, and a move to a different bot
+   too — it is kept by Telegram account, not by bot. Clear that volume and people link again.
 
 ## Deploying a release
 
@@ -92,18 +101,18 @@ python3 scripts/deploy_prod.py --digest sha256:<pull-digest> --host homenet
 # Or let CI do it: merge to main with release_image on, and deploy-prod.yml runs the same script.
 ```
 
-The script pulls the digest, points every `image:` line in the compose file at it, recreates both
-services, and checks serve's `/health`. On failure it rolls back to the digest that was running and
-recreates both again.
+The script pulls the digest, points every `image:` line in the compose file at it, recreates serve and
+checks its `/health`, then recreates the adapter. When serve does not come up — unhealthy, or a command
+on the way failed — it rolls back to the digest the file named before and recreates both on that.
 
 Both services take the same digest, because serve and the adapter are the same wheel: a stack running a
 new serve beside a stale adapter has shipped half a release. That also means the stack directory's
-`docker-compose.yml` must be the one from this release — a compose file that predates the `telegram`
-service makes the recreate fail with `no such service: telegram`, which the script reports rather than
-skips.
+`docker-compose.yml` must be the one from this release: the script refuses, before it changes anything,
+when that file does not define both services.
 
-The adapter holds no port, so there is no `/health` to poll for it. The script says whether
-`airlie-telegram` is running and does not gate the deploy on the answer: a release is judged on serve
+The adapter holds no port, so there is no `/health` to poll for it. The script watches
+`airlie-telegram` for a few seconds, says whether it stayed up without restarting, and does not gate
+the deploy on the answer: a release is judged on serve
 answering `/health`, and rolling a healthy serve back because the bot is down would trade a working
 product for a working bot. When that line reports it down: `docker logs airlie-telegram` on the NAS.
 

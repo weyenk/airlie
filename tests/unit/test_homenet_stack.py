@@ -56,7 +56,7 @@ def test_both_services_come_from_one_image_and_the_adapter_only_changes_the_comm
 def test_the_deploy_script_recreates_every_service_the_stack_defines() -> None:
     """The recreate names services rather than discovering them, so a service added to the stack and
     not to the script keeps running its old image forever."""
-    assert set(dp.SERVICES.split()) == set(compose()["services"])
+    assert set(dp.SERVICES) == set(compose()["services"])
 
 
 def test_the_adapter_publishes_nothing_because_it_only_calls_out() -> None:
@@ -72,8 +72,7 @@ def test_the_adapter_mounts_the_config_and_state_it_needs_to_survive_a_redeploy(
     mounts = set(adapter["volumes"])
     assert "./airlie.yaml:/etc/airlie/airlie.yaml:ro" in mounts
     assert "./prompts:/etc/airlie/prompts:ro" in mounts
-    # Its own store lives in the shared volume: a restart resumes at the last acknowledged update
-    # instead of replaying, and the per-person credentials survive the container.
+    # Its own store lives in the shared volume, so the per-person credentials survive the container.
     assert set(serve["volumes"]) <= mounts
 
 

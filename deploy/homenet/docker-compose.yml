@@ -75,6 +75,8 @@ services:
     restart: unless-stopped
     pull_policy: if_not_present
     command: ['airlie', 'telegram']
+    # A stop lets the turns already streaming finish. Docker's default of 10s would cut most of them.
+    stop_grace_period: 60s
     environment:
       # The same config serve reads, so the catalog, roles and the `telegram:` section stay in one
       # place. It also means the engine variables below are not decoration: config load expands
@@ -92,9 +94,9 @@ services:
       AIRLIE_TELEGRAM_AUDIO_API_KEY: ${AIRLIE_TELEGRAM_AUDIO_API_KEY:-}
     volumes:
       # The adapter keeps its own store here (telegram.sqlite: linked accounts, each person's own
-      # credential, the last acknowledged update) so a restart resumes where it left off instead of
-      # replaying. It is a different file from every database serve writes, which is what lets the two
-      # services share this volume.
+      # credential, which thread each chat is on) so a restart asks nobody to link again. It is a
+      # different file from every database serve writes, which is what lets the two services share this
+      # volume. Which updates were already handled is not in it: Telegram keeps that.
       - airlie-state:/home/airlie/.local/state/airlie
       - ./airlie.yaml:/etc/airlie/airlie.yaml:ro
       - ./prompts:/etc/airlie/prompts:ro
@@ -103,9 +105,8 @@ services:
       # service name, not 127.0.0.1, which is this container's own loopback.
       airlie:
         condition: service_healthy
-    # No healthcheck: a poller holds no port and answers nothing. Liveness is `docker inspect
-    # airlie-telegram` — deploy_prod.py reports it after every deploy — and the log is
-    # `docker logs airlie-telegram`.
+    # No healthcheck: a poller holds no port and answers nothing. deploy_prod.py reports after every
+    # deploy whether it stayed up without restarting, and the log is `docker logs airlie-telegram`.
 
 volumes:
   airlie-state:

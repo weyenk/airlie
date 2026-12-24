@@ -209,6 +209,17 @@ class TestAdapterStore:
         assert store.turn_running("t1") is False
         store.close()
 
+    def test_a_turn_cut_by_a_kill_does_not_hold_its_chat_after_the_restart(self, tmp_path: Path) -> None:
+        killed = TelegramStore(tmp_path / "tg.sqlite")
+        killed.save_account("111", "u-1", "raw")
+        killed.start_turn("t1", "111")
+        killed.conn.close()  # no end_turn: the process went away mid-stream
+
+        restarted = TelegramStore(tmp_path / "tg.sqlite")
+        assert restarted.turn_running("t1") is False
+        assert restarted.account("111") is not None, "only the turn goes; the link stays"
+        restarted.close()
+
 
 class TestSecrets:
     def test_env_wins_over_config_and_missing_is_an_error(self) -> None:
@@ -592,6 +603,39 @@ class TestPolling:
 
         asyncio.run(main())
         assert attempts["n"] >= 1
+
+    def test_a_stop_ends_an_idle_poll_at_once_and_lets_a_started_turn_finish(self) -> None:
+        """Docker kills a container that outlives its stop grace, and an idle long poll outlives it."""
+        import asyncio
+
+        from airlie.serve.telegram.polling import poll_updates
+
+        async def main() -> list[str]:
+            stop, idle, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+            finished: list[str] = []
+
+            class IdleAfterOne:
+                polls = 0
+
+                async def get_updates(self, *, offset=None, timeout=30):
+                    self.polls += 1
+                    if self.polls == 1:
+                        return [{"update_id": 1}]
+                    idle.set()
+                    await asyncio.Event().wait()  # Telegram holding the connection open
+
+            async def dispatch(body: dict[str, Any]) -> None:
+                await release.wait()
+                finished.append("turn")
+
+            task = asyncio.create_task(poll_updates(IdleAfterOne(), dispatch, stop=stop))  # type: ignore[arg-type]
+            await idle.wait()
+            stop.set()
+            release.set()
+            await asyncio.wait_for(task, timeout=5)
+            return finished
+
+        assert asyncio.run(main()) == ["turn"]
 
     def test_without_a_public_url_the_app_serves_no_webhook_route(self, tmp_path: Path) -> None:
         from fastapi.testclient import TestClient
