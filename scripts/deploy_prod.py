@@ -2,8 +2,12 @@
 """Deploy the airlie release image to the homenet NAS (the only prod environment).
 
 Pulls a pre-built image from the registry by digest, swaps it into the stack's compose file, and
-recreates the container. On a failed health check it rolls back to the digest that was running and
+recreates the containers. On a failed health check it rolls back to the digest that was running and
 recreates again, so a bad release never leaves the box down.
+
+Every service in the stack is released together — `airlie serve` and the Telegram adapter are the same
+wheel in the same image, so pinning one to a new digest and leaving the other on an old one would ship
+half a release.
 
 This is the apply step the update-channel runbook (docs/wiki/ops/deploying.md) describes: airlie
 itself never pulls or restarts its own runtime — a human or CI runs this against the stack. The
@@ -37,6 +41,11 @@ HEALTH_URL = "http://127.0.0.1:18090/health"
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 HEALTH_WAIT_S = 60  # the container needs a few seconds to boot before /health answers
 PULL_TIMEOUT_S = 1800  # a multi-GB image (torch included) can take well over 5 min to pull
+# Both services come from this image, so both are recreated on every deploy. The stack directory's
+# compose file must be the one from this release: a compose file that predates `telegram` makes the
+# recreate fail, which is reported rather than papered over.
+SERVICES = "airlie telegram"
+ADAPTER_CONTAINER = "airlie-telegram"
 
 
 def ssh(cmd: str, host: str, key: str, timeout: int = 300) -> str:
@@ -52,14 +61,47 @@ def ssh(cmd: str, host: str, key: str, timeout: int = 300) -> str:
 
 
 def current_image(host: str, key: str, stack_dir: str) -> str:
-    """The image reference the compose file currently names (the digest running now)."""
-    line = ssh(f"grep 'image:' {stack_dir}/{COMPOSE_FILE} | head -1", host, key)
+    """The image reference the compose file currently names (the digest running now).
+
+    Either service's line answers, because `set_image` gives every one of them the same reference.
+    """
+    line = ssh(f"grep -E '^[[:space:]]*image:' {stack_dir}/{COMPOSE_FILE} | head -1", host, key)
     return line.split("image:", 1)[1].strip().strip("\"'")
 
 
 def set_image(host: str, key: str, stack_dir: str, reference: str) -> None:
-    """Rewrite the compose file's image line to `reference`."""
-    ssh(f"sed -i 's|image:.*|image: {reference}|' {stack_dir}/{COMPOSE_FILE}", host, key)
+    """Point every ``image:`` line in the compose file at `reference`, keeping each line's indentation.
+
+    Rewriting all of them is the point: serve and the Telegram adapter are the same wheel in the same
+    image, and a stack that mixed a new serve with a stale adapter would have deployed half a release.
+    The pattern is anchored to the key at the start of a line — the file explains its own image choices
+    in comments, and prose must not be swept up with the pin.
+    """
+    ssh(
+        f"sed -i -E 's|^([[:space:]]*)image:.*|\\1image: {reference}|' {stack_dir}/{COMPOSE_FILE}",
+        host,
+        key,
+    )
+
+
+def adapter_running(host: str, key: str) -> bool:
+    """Whether the Telegram adapter container is up right now."""
+    state = ssh(f"docker inspect -f '{{{{.State.Running}}}}' {ADAPTER_CONTAINER} || echo false", host, key)
+    return state.endswith("true")
+
+
+def report_adapter(host: str, key: str) -> None:
+    """Say whether the bot came up. Reported, never fatal: a deploy is judged on serve answering
+    /health, and rolling a healthy serve back because the adapter is down would trade a working
+    product for a working bot."""
+    if adapter_running(host, key):
+        print(f"[deploy] {ADAPTER_CONTAINER} is running")
+    else:
+        print(
+            f"[deploy] WARNING: {ADAPTER_CONTAINER} is not running — on {host}: "
+            f"docker logs {ADAPTER_CONTAINER}",
+            file=sys.stderr,
+        )
 
 
 def health_ok(host: str, key: str) -> bool:
@@ -106,19 +148,21 @@ def main() -> int:
 
     print("[deploy] swapping the compose image and recreating ...")
     set_image(host, key, stack_dir, image)
-    ssh(f"cd {stack_dir} && docker compose up -d --no-deps airlie", host, key)
+    ssh(f"cd {stack_dir} && docker compose up -d --no-deps {SERVICES}", host, key)
 
     print("[deploy] health checking ...")
     if wait_healthy(host, key):
         print(f"[deploy] ok — {host} now runs {image}")
+        report_adapter(host, key)
         print(f"[deploy] previous was {previous}; roll back with: deploy_prod.py --digest <its digest>")
         return 0
 
     print("[deploy] health check failed — rolling back ...", file=sys.stderr)
     set_image(host, key, stack_dir, previous)
-    ssh(f"cd {stack_dir} && docker compose up -d --no-deps airlie", host, key)
+    ssh(f"cd {stack_dir} && docker compose up -d --no-deps {SERVICES}", host, key)
     if wait_healthy(host, key):
         print(f"[deploy] rolled back to {previous} and healthy", file=sys.stderr)
+        report_adapter(host, key)
     else:
         print(f"[deploy] ROLLBACK FAILED — {host} is not healthy; inspect manually", file=sys.stderr)
     return 1
