@@ -106,6 +106,7 @@ def test_a_managed_bot_update_names_the_owner_and_the_bot() -> None:
     assert update.kind == "managed_bot"
     assert update.telegram_user_id == "111"
     assert update.chat_id == ""
+    assert update.bot_username == "my_helper_bot"
 
 
 def test_a_business_connection_carries_id_user_and_rights() -> None:

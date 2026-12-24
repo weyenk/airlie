@@ -126,10 +126,12 @@ def parse_update(body: dict[str, Any]) -> Update | None:
     managed = body.get("managed_bot")
     if managed is not None:
         # The person who created the managed bot is the account it acts for; no chat until it speaks.
+        # The update's bot object carries its username, so the stored row names the bot it manages.
         return Update(
             kind="managed_bot",
             telegram_user_id=str((managed.get("user") or {}).get("id", "")),
             chat_id="",
+            bot_username=str((managed.get("bot") or {}).get("username", "")),
         )
     connection = body.get("business_connection")
     if connection is not None:

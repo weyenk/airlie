@@ -19,7 +19,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from airlie.config.schema import TelegramSpec
-from airlie.serve.telegram import business, miniapp, rich, summon, topics
+from airlie.serve.telegram import bot2bot, business, managed, miniapp, rich, summon, topics
 from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
 from airlie.serve.telegram.store import ChatRow, TelegramStore, TopicChatRow
 
@@ -43,6 +43,7 @@ HELP = (
     "/squad run <name> <brief> — one run now\n"
     "/squad delete <name> — delete it (asks first)\n"
     "/topic — list this chat's forum topics; new/rename manage them\n"
+    "/managedbot — the bot this adapter manages for you: list, rotate, access, send\n"
     "/chat — go back to plain chat\n"
     "/help — this text"
 )
@@ -97,6 +98,8 @@ class Update:
     reply_to_message_id: int = 0
     message_id: int = 0
     """The message's own id: the bot-to-bot dedupe key, so a replay never answers twice."""
+    bot_username: str = ""
+    """The managed bot's @username when a managed_bot update carried one."""
 
 
 @dataclass
@@ -136,6 +139,9 @@ class Handler:
     # ---- entry ----
     async def handle(self, update: Update) -> None:
         account = self.store.account(update.telegram_user_id)
+        if update.kind == "message" and not update.sender_is_bot:
+            # A human speaking in a chat breaks any bot-to-bot chain running in it.
+            await bot2bot.reset_for_human(self.store, update.chat_id)
         if update.stopped_draft_id:
             await self._stop_generation(update, account)
         elif update.kind == "message" and await topics.handle_service(update, self.bot, self.store):
@@ -156,6 +162,12 @@ class Handler:
             await summon.handle_chosen(update)
         elif update.web_app_data:
             await miniapp.handle_web_app_data(update, self.bot, self.store, account)
+        elif update.kind == "message" and update.sender_is_bot:
+            await bot2bot.handle(
+                update, self.bot, self.airlie, self.store, account, self.cfg.bot2bot, self._clock()
+            )
+        elif update.kind == "managed_bot" and self.cfg.managed.enabled:
+            await managed.handle_created(update, self.bot, self.store)
         elif update.callback_data:
             await self._callback(update, account)
         elif update.text.startswith("/"):
@@ -197,6 +209,9 @@ class Handler:
             elif command == "/business":
                 if not await business.command(update, account, args, self.bot, self.store, self.cfg.business):
                     await self.bot.send_message(update.chat_id, "Unknown /business subcommand.")
+            elif command == "/managedbot":
+                if not await managed.command(update, account, args, self.bot, self.store, self.cfg.managed):
+                    await self.bot.send_message(update.chat_id, "Unknown /managedbot subcommand.")
             elif command == "/miniapp":
                 if self.cfg.miniapp.enabled and self.cfg.miniapp.url and args[:1] == ["menu"]:
                     await self.bot.set_chat_menu_button(menu_button=miniapp.menu_button(self.cfg.miniapp.url))

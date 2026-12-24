@@ -4,9 +4,8 @@ Telegram lets a person connect a bot to theirs; the adapter asks for one with a 
 stores the token the API hands back, and afterwards acts for that bot on the owner's command. The
 token is a credential: it lives only in the store's 0600 state file, is never logged, and is never
 echoed in a message — `/managedbot send` is the only thing that puts it to work, behind the
-config's enabled flag and a literal "yes". One known gap: the managed_bot update carries no
-username for the bot — the parse never reads one — so the stored row shows "@(unknown)" until
-something else fills it.
+config's enabled flag and a literal "yes". The bot's username rides the managed_bot update; a row
+stored before the parse read one lists as "@(unknown)" until it is rotated.
 """
 
 from __future__ import annotations
@@ -51,8 +50,8 @@ async def request(update: Update, bot: TelegramBot, cfg: TelegramManagedSpec) ->
 async def handle_created(update: Update, bot: TelegramBot, store: TelegramStore) -> None:
     """Store the token of the managed bot a managed_bot update named, and tell the owner.
 
-    The bot's username is not on the Update — the parse never reads one — so the row stores an
-    empty username and /managedbot shows "@(unknown)". The confirmation never names the token."""
+    The username comes from the update's bot object; a row without one still lists, as "@(unknown)".
+    The confirmation never names the token."""
     owner = update.telegram_user_id
     if store.get_managed(owner) is not None:
         await bot.send_message(
@@ -60,7 +59,7 @@ async def handle_created(update: Update, bot: TelegramBot, store: TelegramStore)
         )
         return
     token = await bot.get_managed_bot_token(int(owner))
-    store.save_managed(owner, "", str(token))
+    store.save_managed(owner, update.bot_username, str(token))
     await bot.send_message(str(owner), "Managed bot stored; /managedbot lists it.")
 
 

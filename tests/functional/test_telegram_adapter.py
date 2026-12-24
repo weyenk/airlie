@@ -1297,3 +1297,159 @@ class TestDispatchedByKind:
             },
         )
         assert bot.sent == []
+
+
+class TestBot2BotAndManagedDispatch:
+    """The handler routes bot senders to the loop guards and managed_bot updates to the lifecycle."""
+
+    class _Bot:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, str]] = []
+
+        async def send_message(self, chat_id, text, reply_markup=None, **kw):
+            self.sent.append((str(chat_id), text))
+            return {"message_id": 1}
+
+        async def get_managed_bot_token(self, user_id):
+            return "managed-token"
+
+        async def send_chat_action(self, chat_id, action="typing"):
+            return None
+
+        async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False, **kw):
+            return None
+
+    class _Airlie:
+        async def request(self, method, path, token, body=None):
+            return {}
+
+        async def stream(self, path, token, body):
+            yield {"type": "text-delta", "delta": "pong"}
+
+    def _handler(self, tmp_path: Path, bot, **cfg_over: Any):
+        from airlie.config.schema import TelegramSpec
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("555", "u-5", "raw-5")
+        state.save_account("111", "u-1", "raw-1")
+        handler = Handler(
+            bot=bot,
+            airlie=TestBot2BotAndManagedDispatch._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(**cfg_over),
+        )
+        return handler, state
+
+    def test_an_unallowlisted_bot_message_gets_silence(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.app import parse_update
+
+        bot = TestBot2BotAndManagedDispatch._Bot()
+        handler, state = self._handler(tmp_path, bot)
+        update = parse_update(
+            {
+                "message": {
+                    "message_id": 1,
+                    "from": {"id": 555, "is_bot": True, "username": "helper"},
+                    "chat": {"id": 222},
+                    "text": "ping",
+                }
+            }
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+        finally:
+            state.close()
+        assert bot.sent == []
+
+    def test_an_allowlisted_bot_message_gets_the_turns_reply(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.config.schema import TelegramBot2BotSpec, TelegramSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        bot = TestBot2BotAndManagedDispatch._Bot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("555", "u-5", "raw-5")
+        handler = Handler(
+            bot=bot,
+            airlie=TestBot2BotAndManagedDispatch._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(bot2bot=TelegramBot2BotSpec(allowed_bots=["helper"])),
+        )
+        update = parse_update(
+            {
+                "message": {
+                    "message_id": 1,
+                    "from": {"id": 555, "is_bot": True, "username": "helper"},
+                    "chat": {"id": 222},
+                    "text": "ping",
+                }
+            }
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+        finally:
+            state.close()
+        assert ("222", "pong") in bot.sent
+
+    def test_a_human_message_resets_the_depth_chain(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.app import parse_update
+
+        bot = TestBot2BotAndManagedDispatch._Bot()
+        handler, state = self._handler(tmp_path, bot)
+        state.bump_depth("222")
+        update = parse_update(
+            {"message": {"message_id": 2, "from": {"id": 111}, "chat": {"id": 222}, "text": "hi"}}
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+            assert state.depth_of("222") == 0
+        finally:
+            state.close()
+
+    def test_a_managed_bot_update_stores_the_token_and_username(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.config.schema import TelegramManagedSpec, TelegramSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        bot = TestBot2BotAndManagedDispatch._Bot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw-1")
+        handler = Handler(
+            bot=bot,
+            airlie=TestBot2BotAndManagedDispatch._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(managed=TelegramManagedSpec(enabled=True)),
+        )
+        update = parse_update(
+            {
+                "managed_bot": {
+                    "user": {"id": 111},
+                    "bot": {"id": 999, "username": "helper_bot"},
+                }
+            }
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+        finally:
+            stored = state.get_managed("111")
+            state.close()
+        assert stored is not None
+        assert stored.token == "managed-token"
+        assert stored.bot_username == "helper_bot"
+        assert any(text.startswith("Managed bot stored") for _, text in bot.sent)
