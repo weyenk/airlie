@@ -671,6 +671,141 @@ async def test_a_disconnect_lets_the_turn_finish_save_and_free_the_thread(tmp_pa
         ).status_code == 200  # thread freed
 
 
+# --- a client that comes back -------------------------------------------------------------------------------
+
+
+async def test_a_client_that_comes_back_reads_the_running_turn_from_its_start(tmp_path: Path) -> None:
+    """The chat a reload finds: the message that started the turn is already in the thread, and the turn it
+    missed is readable from its very first chunk and follows to the same end."""
+    manager, _ = managed(tmp_path)
+    release = asyncio.Event()
+    app = app_for(tmp_path, ScriptedUpstream(Hang("partial", then=release)), manager=manager)
+    turn = ASGIClient(app, "/v1/airlie/chat/turn", turn_body("the prompt"))
+    await turn.until(b"partial")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, client=LOOPBACK), base_url="http://t"
+    ) as c:
+        t = (await c.get("/v1/airlie/chat/threads/t1")).json()
+        assert t["running"] is True  # the thread says so, which is what tells a client to attach
+        assert [m["role"] for m in t["messages"]] == ["user"]  # its answer is still being written
+        reading = asyncio.create_task(c.get("/v1/airlie/chat/threads/t1/stream"))
+        await let_the_loop_run()
+        release.set()
+        r = await asyncio.wait_for(reading, 5)
+        assert r.status_code == 200 and r.headers["x-vercel-ai-ui-message-stream"] == "v1"
+        assert kinds(r.text)[:2] == ["start", "start-step"]  # from the turn's first chunk, not from now
+        assert text_of(r.text) == "partial done"
+        assert r.text.rstrip().endswith("data: [DONE]")  # to its end, like the stream it stands in for
+        await let_the_loop_run()
+        assert (await c.get("/v1/airlie/chat/threads/t1")).json()["running"] is False
+
+
+async def test_the_stream_a_client_comes_back_to_is_only_its_own(tmp_path: Path) -> None:
+    """Asked signed out, or for a thread that is not yours, it says nothing — not even whether a turn runs.
+    Once the turn is over there is nothing to attach to, and 204 says so."""
+    store = AuthStore(tmp_path / "auth.sqlite")
+    pat, sam = store.add_user("Pat", "member"), store.add_user("Sam", "member")
+    as_pat = {"Cookie": f"{SESSION_COOKIE}={store.make_session(pat.id, 30)}"}
+    as_sam = {"Cookie": f"{SESSION_COOKIE}={store.make_session(sam.id, 30)}"}
+    app = app_for(tmp_path, ScriptedUpstream(Text("hi")), auth_store=store)
+    stream = "/v1/airlie/chat/threads/t1/stream"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, client=ELSEWHERE), base_url="http://t"
+    ) as c:
+        assert (await c.post("/v1/airlie/chat/turn", json=turn_body(), headers=as_pat)).status_code == 200
+        assert (await c.get(stream)).status_code == 401
+        assert (await c.get(stream, headers=as_sam)).status_code == 404
+        assert (await c.get("/v1/airlie/chat/threads/ghost/stream", headers=as_pat)).status_code == 404
+        assert (await c.get(stream, headers=as_pat)).status_code == 204  # the turn is over: read the thread
+
+
+async def test_a_message_sent_while_every_run_slot_is_taken_survives_its_client_leaving(
+    tmp_path: Path,
+) -> None:
+    """Chats hold every slot, so the turn waits. The person's message is in the thread meanwhile, and leaving
+    the page takes neither it nor the reply along."""
+    cfg = chat_cfg(tmp_path)
+    slots = cfg.runs.max_concurrent
+    done = asyncio.Event()
+    up = ScriptedUpstream(*(Hang(then=done) for _ in range(slots)), Text("the reply"))
+    app = create_app(cfg, transport=httpx.MockTransport(up))
+    holders = [
+        ASGIClient(app, "/v1/airlie/chat/turn", {**turn_body(), "id": f"holder-{n}"}) for n in range(slots)
+    ]
+    for holder in holders:
+        await holder.until(b"text-delta")
+    waiting = ASGIClient(app, "/v1/airlie/chat/turn", turn_body("still here"))
+    await waiting.until(b'"start"')
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, client=LOOPBACK), base_url="http://t"
+    ) as c:
+        t = (await c.get("/v1/airlie/chat/threads/t1")).json()
+        assert t["running"] is True and [m["role"] for m in t["messages"]] == ["user"]
+        waiting.disconnect()
+        await let_the_loop_run()
+        done.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(waiting.task, 5)
+        for holder in holders:
+            await asyncio.wait_for(holder.task, 5)
+        t = (await c.get("/v1/airlie/chat/threads/t1")).json()
+        assert t["running"] is False
+        assert [m["parts"][0]["text"] for m in t["messages"]] == ["still here", "the reply"]
+    assert app.state.dispatcher._leases == []
+
+
+async def test_a_client_that_leaves_before_the_stream_opens_still_gets_its_turn(tmp_path: Path) -> None:
+    """What comes before the first byte (the engine's probe, a repository's session) can take a while too."""
+    app = app_for(tmp_path, ScriptedUpstream(Text("the reply")))
+    reached, go = asyncio.Event(), asyncio.Event()
+    finished: list[Any] = []
+
+    async def slow_start(_ctx: Any) -> None:
+        reached.set()
+        await go.wait()
+
+    async def on_finish(summary: Any) -> None:
+        finished.append(summary)
+
+    app.state.chat_hooks.on("before_turn", slow_start)
+    app.state.chat_hooks.on("on_finish", on_finish)
+    turn = ASGIClient(app, "/v1/airlie/chat/turn", turn_body("still here"))
+    await asyncio.wait_for(reached.wait(), 5)
+    turn.disconnect()
+    go.set()
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.wait_for(turn.task, 5)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, client=LOOPBACK), base_url="http://t"
+    ) as c:
+        t = (await c.get("/v1/airlie/chat/threads/t1")).json()
+    assert t["running"] is False
+    assert [m["parts"][0]["text"] for m in t["messages"]] == ["still here", "the reply"]
+    assert [s.disconnected for s in finished] == [True]  # so the person hears that it replied
+
+
+async def test_a_client_reading_a_thread_that_is_deleted_is_let_go(tmp_path: Path) -> None:
+    app = app_for(tmp_path, ScriptedUpstream(Text("hi")))
+    deleting, go = asyncio.Event(), asyncio.Event()
+
+    async def slow_delete(_thread: Any) -> None:  # a VM that takes its time to go
+        deleting.set()
+        await go.wait()
+
+    app.state.chat_threads.on_delete(slow_delete)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, client=LOOPBACK), base_url="http://t"
+    ) as c:
+        await c.post("/v1/airlie/chat/turn", json=turn_body())
+        gone = asyncio.create_task(c.delete("/v1/airlie/chat/threads/t1"))
+        await asyncio.wait_for(deleting.wait(), 5)
+        reading = asyncio.create_task(c.get("/v1/airlie/chat/threads/t1/stream"))
+        await let_the_loop_run()
+        go.set()
+        assert (await asyncio.wait_for(gone, 5)).status_code == 204
+        assert (await asyncio.wait_for(reading, 5)).text == ""
+
+
 # --- the thread routes --------------------------------------------------------------------------------------
 
 

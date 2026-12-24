@@ -5,7 +5,7 @@ One part (text or reasoning) is open at a time; a tool call, a step boundary and
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 STREAM_HEADERS: dict[str, str] = {
@@ -85,6 +85,47 @@ class StreamWriter:
         if transient:
             chunk["transient"] = True
         return [sse(chunk)]
+
+    def tool_approval_response(self, approval_id: str, approved: bool) -> list[str]:
+        """The person's answer to that request, on the call that waited for it."""
+        return [sse({"type": "tool-approval-response", "approvalId": approval_id, "approved": approved})]
+
+    def saved(self, parts: Sequence[Mapping[str, Any]]) -> list[str]:
+        """The stored `parts` of a message this stream goes on with, as the chunks that rebuild them, then a
+        new step. Only a reader that starts from nothing needs them; who sent the turn has the parts."""
+        out: list[str] = []
+        for i, part in enumerate(parts):
+            kind = str(part.get("type") or "")
+            if kind in ("text", "reasoning"):
+                part_id = f"{self._message_id}-saved-{i}"
+                out.append(sse({"type": f"{kind}-start", "id": part_id}))
+                out.append(
+                    sse({"type": f"{kind}-delta", "id": part_id, "delta": str(part.get("text") or "")})
+                )
+                out.append(sse({"type": f"{kind}-end", "id": part_id}))
+            elif kind == "step-start":
+                out.extend(self.next_step())
+            elif kind.startswith("data-"):
+                out.extend(self.data(kind.removeprefix("data-"), part.get("data"), part_id=part.get("id")))
+            elif kind.startswith("tool-"):
+                out.extend(self._saved_call(kind.removeprefix("tool-"), part))
+        return [*out, *self.next_step()] if out else []
+
+    def _saved_call(self, name: str, part: Mapping[str, Any]) -> list[str]:
+        call_id, error = str(part["toolCallId"]), part.get("errorText")
+        if "input" not in part:  # its arguments did not parse: it never ran
+            return self.tool_input_error(call_id, name, str(part.get("rawInput") or ""), str(error or ""))
+        out = self.tool_call(call_id, name, json.dumps(part["input"]))
+        if error is not None:
+            out.extend(self.tool_result(call_id, str(error), False))
+        elif "output" in part:
+            out.extend(self.tool_result(call_id, part["output"], True))
+        approval = part.get("approval")
+        if isinstance(approval, Mapping):  # after the result, as it was first sent: the call ends as asked
+            out.extend(self.tool_approval_request(str(approval["id"]), call_id))
+            if "approved" in approval:
+                out.extend(self.tool_approval_response(str(approval["id"]), bool(approval["approved"])))
+        return out
 
     def next_step(self) -> list[str]:
         return [*self._close(), sse({"type": "finish-step"}), sse({"type": "start-step"})]
