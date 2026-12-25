@@ -76,17 +76,19 @@ async def command(
 
     `account` rides the signature for the dispatch's symmetry: these commands act as the owner's
     Telegram identity, not as an airlie person, so nothing reads it. The token is never printed —
-    only used. The store keeps one row per owner, so the bare command lists the caller's own."""
+    only used. The store keeps one row per owner: the bare command lists the caller's own, and with
+    nothing stored it offers the create button instead, because a dead end is the one answer that
+    leaves the person with nowhere to go."""
     owner = update.telegram_user_id
     if not args:
         managed = store.get_managed(owner)
         if managed is None:
-            await bot.send_message(update.chat_id, NO_STORED)
-        else:
-            await bot.send_message(
-                update.chat_id,
-                f"owner {managed.telegram_user_id} bot @{managed.bot_username or '(unknown)'}",
-            )
+            await request(update, bot, cfg)
+            return True
+        await bot.send_message(
+            update.chat_id,
+            f"owner {managed.telegram_user_id} bot @{managed.bot_username or '(unknown)'}",
+        )
         return True
     sub = args[0].lower()
     if sub == "rotate":

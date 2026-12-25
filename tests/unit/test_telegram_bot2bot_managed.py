@@ -352,12 +352,25 @@ def test_managedbot_lists_the_username_when_known(store: TelegramStore) -> None:
     assert text == telegram_markdown("owner 111 bot @helper_bot")
 
 
-def test_managedbot_says_none_when_nothing_is_stored(store: TelegramStore) -> None:
+def test_managedbot_offers_the_create_button_when_nothing_is_stored(store: TelegramStore) -> None:
+    """A bare /managedbot with no row is the entry point to the flow, not a dead end: the reply
+    carries the request_managed_bot button."""
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
         handled = asyncio.run(command(update, None, [], bot, store, _managed()))
     assert handled is True
-    assert json.loads(seen[0].content)["text"] == telegram_markdown("No managed bot stored yet.")
+    payload = json.loads(seen[0].content)
+    assert "request_managed_bot" in json.loads(payload["reply_markup"])
+
+
+def test_managedbot_says_none_when_the_feature_is_off(store: TelegramStore) -> None:
+    update = Update(telegram_user_id="111", chat_id="222")
+    with _recording() as (seen, bot):
+        handled = asyncio.run(command(update, None, [], bot, store, _managed(enabled=False)))
+    assert handled is True
+    assert json.loads(seen[0].content)["text"] == telegram_markdown(
+        "Managed bots are not enabled on this adapter."
+    )
 
 
 # ---- command: rotate ----
