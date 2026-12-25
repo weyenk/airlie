@@ -302,7 +302,12 @@ async def dispatch_raw(handler: Handler, body: dict[str, Any]) -> None:
 
 
 async def _handled(handler: Handler, update: Update) -> None:
-    """One update, to its end: a failure is logged, never raised into the task set."""
+    """One update, to its end: a failure is logged, never raised into the task set.
+
+    The kind and chats ride along at info level: a command that answers, or a handler that sends
+    nothing on purpose, leaves no other trace, and a person reporting "nothing happened" needs the
+    log to say what arrived and where."""
+    log.info("update kind=%s chat=%s user=%s", update.kind, update.chat_id, update.telegram_user_id)
     try:
         await handler.handle(update)
     except Exception:
