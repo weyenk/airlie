@@ -22,7 +22,7 @@ These docs are for **users** — people who want to understand, install, and use
 
 For **agent-facing** documentation (how AI agents should interact with the codebase), see [`AGENTS.md`](../../AGENTS.md) at the repository root.
 
-For the **deep technical reference** (API routes, topology internals, full task table), see [`README.agents.md`](../../README.agents.md).
+For the **deep technical reference** (API routes, topology internals, full task table), see [`README.dev.md`](../../README.dev.md).
 
 ## Installation and setup
 
@@ -138,7 +138,7 @@ At most `runs.max_concurrent` (default 2) board runs go at once. Extra Approved 
 task run -- my-workflow --repo /path/to/repo
 ```
 
-This runs the named configured workflow. See [`README.agents.md`](../../README.agents.md) for the generic workflow runner and API routes.
+This runs the named configured workflow. See [`README.dev.md`](../../README.dev.md) for the generic workflow runner and API routes.
 
 ## Configuration
 
@@ -216,7 +216,7 @@ Airlie's `hub/` directory provides a Job Bus API (Vercel). The Mac bridge (`task
 
 ## Getting help
 
-- **Read the deep reference**: [`README.agents.md`](../../README.agents.md)
+- **Read the deep reference**: [`README.dev.md`](../../README.dev.md)
 - **Check agent-facing docs**: [`AGENTS.md`](../../AGENTS.md)
 - **Look at existing docs**: [`docs/integrations/`](../integrations/), [`docs/wiki/`](../wiki/)
 - **Search the codebase**: The source is well-commented and organized
