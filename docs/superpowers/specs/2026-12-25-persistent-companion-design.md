@@ -1,7 +1,10 @@
-# The persistent companion — design (slice 1)
+# The persistent companion — design (slice 1–2)
 
-Status: slice 1 landed. Name undecided (dots / muse / duets were candidates); the code uses the
-neutral `persistent` until a name is chosen.
+Status: slice 1 landed; slice 2's adapter wiring is landed in code (Telegram bind/unbind through
+`PersistentStore`, gated by `telegram.users` only for the first link). The NAS cutover — deploying
+a release with `persistent.enabled`, proving a logged successful bind, then stopping the old
+`qwen-telegram` containers — is still operator work. Name undecided (dots / muse / duets were
+candidates); the code uses the neutral `persistent` until a name is chosen.
 
 ## What was here before
 
@@ -41,17 +44,24 @@ The store and its deployment, nothing that changes a live bot's behaviour:
   `postgres:16` rides out releases untouched; the persistent service is recreated before serve.
 - Design location for future work: slice 2, below. No Telegram adapter behaviour changed.
 
-## Slice 2 (next)
+## Slice 2 (landed in code; cutover pending)
 
 Telegram as one consumer of the store:
 
-- Bind/unbind in the adapter goes through `PersistentStore` identities with `channel="telegram"`
-  instead of the config-provisioned map, keeping the 0600 SQLite file for per-user credentials and
-  turn state only.
-- Cutover: stop the `qwen-telegram` stack's bot containers (`apple-bridge`, `qwen-telegram`) once
-  the airlie adapter proves live against the new `persistent` service; keep `apple-db` read-only
-  until a migration script has copied `memory` rows into the new store (health samples are not
-  migrated by default — they need an ingest path, slice 3).
+- Bind/unbind in the adapter goes through `PersistentStore` identities with `channel="telegram"`,
+  keeping the 0600 SQLite file for per-user credentials and turn state only. `create_app` and
+  `run_polling` open the store from `persistent:` config (injected in tests); bind/unbind run via
+  `asyncio.to_thread` because the store is synchronous psycopg. A failed bind logs and does not
+  undo a link serve already accepted.
+- The config-provisioned `telegram.users` map gates the first link; once an identity row exists,
+  `/link` resolves through the store, so the map is dropped from the hot path.
+- Cutover (operator, not done): deploy a release with `persistent.enabled` and a DSN in stack Env,
+  prove a logged successful bind against the new `persistent` service, then stop the
+  `qwen-telegram` stack's bot containers (`apple-bridge`, `qwen-telegram`); keep `apple-db`
+  read-only until a migration script has copied `memory` rows into the new store (health samples
+  are not migrated by default — they need an ingest path, slice 3). A real-Postgres integration
+  test (`tests/integration/test_persistent_store.py`) runs only when `AIRLIE_PERSISTENT_TEST_DSN`
+  is set against a throwaway database.
 
 ## Slice 3 (later)
 
