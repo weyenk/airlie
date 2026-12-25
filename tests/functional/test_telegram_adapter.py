@@ -309,7 +309,7 @@ class TestWebhookApp:
             def __init__(self) -> None:
                 self.sent: list[tuple[str, str]] = []
 
-            async def send_message(self, chat_id, text, reply_markup=None):
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
                 self.sent.append((str(chat_id), text))
 
             async def get_file(self, file_id):
@@ -318,7 +318,7 @@ class TestWebhookApp:
             async def download_file(self, path):
                 return b"ogg-bytes"
 
-            async def send_chat_action(self, chat_id, action="typing"):
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
                 return None
 
             async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
@@ -374,7 +374,7 @@ class TestWebhookApp:
             def __init__(self) -> None:
                 self.sent: list[tuple[str, str]] = []
 
-            async def send_message(self, chat_id, text, reply_markup=None):
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
                 self.sent.append((str(chat_id), text))
 
             async def get_file(self, file_id):
@@ -383,7 +383,7 @@ class TestWebhookApp:
             async def download_file(self, path):
                 return b"OggS\x00\x02opus-bytes"
 
-            async def send_chat_action(self, chat_id, action="typing"):
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
                 return None
 
             async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
@@ -447,7 +447,7 @@ class TestWebhookApp:
         names: list[str] = []
 
         class FakeBot:
-            async def send_message(self, chat_id, text, reply_markup=None):
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
                 return None
 
             async def get_file(self, file_id):
@@ -526,10 +526,10 @@ class TestWebhookApp:
             def __init__(self) -> None:
                 self.sent: list[tuple[str, str]] = []
 
-            async def send_message(self, chat_id, text, reply_markup=None):
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
                 self.sent.append((str(chat_id), text))
 
-            async def send_chat_action(self, chat_id, action="typing"):
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
                 return None
 
             async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
@@ -700,10 +700,10 @@ class TestPolling:
             async def get_updates(self, *, offset=None, timeout=30):
                 return await self.real.get_updates(offset=offset, timeout=timeout)
 
-            async def send_message(self, chat_id, text, reply_markup=None):
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
                 sent.append(text)
 
-            async def send_chat_action(self, chat_id, action="typing"):
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
                 return None
 
             async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
@@ -857,7 +857,7 @@ class TestStreamingReplies:
             self.typing = 0
             self._refuse = refuse_drafts
 
-        async def send_message(self, chat_id, text, reply_markup=None):
+        async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
             self.sent.append(text)
 
         async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
@@ -865,7 +865,7 @@ class TestStreamingReplies:
                 raise TelegramAPI("telegram sendMessageDraft failed: Bad Request: chat not found")
             self.drafts.append((draft_id, text))
 
-        async def send_chat_action(self, chat_id, action="typing"):
+        async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
             self.typing += 1
 
     class _Airlie:
@@ -1057,3 +1057,222 @@ class TestStreamingReplies:
         assert seen[0]["draft_id"] == 4
         assert seen[0]["can_stop"] is True
         assert "parse_mode" not in seen[0]
+
+
+class TestForumTopics:
+    """A forum post's replies must land back in the topic the person wrote in, not General."""
+
+    def test_parse_update_reads_the_thread_id_from_messages_and_callbacks(self) -> None:
+        message = parse_update(
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": 222, "type": "supergroup"},
+                    "text": "hi",
+                    "message_thread_id": 7,
+                }
+            }
+        )
+        assert message is not None
+        assert message.message_thread_id == 7
+
+        plain = parse_update({"message": {"from": {"id": 111}, "chat": {"id": 222}, "text": "hi"}})
+        assert plain is not None
+        assert plain.message_thread_id == 0
+
+        callback = parse_update(
+            {
+                "callback_query": {
+                    "id": "c1",
+                    "from": {"id": 111},
+                    "message": {"chat": {"id": 222}, "message_thread_id": 9},
+                    "data": "approve:tok",
+                }
+            }
+        )
+        assert callback is not None
+        assert callback.message_thread_id == 9
+
+    def test_send_message_carries_the_thread_id_only_when_set(self) -> None:
+        import asyncio
+        import json
+
+        import httpx
+
+        seen: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, json={"ok": True, "result": True})
+
+        bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+        try:
+            asyncio.run(bot.send_message(222, "in the topic", message_thread_id=7))
+            asyncio.run(bot.send_message(222, "general"))
+        finally:
+            asyncio.run(bot.close())
+        assert seen[0]["message_thread_id"] == 7
+        assert "message_thread_id" not in seen[1]
+
+    def test_a_topic_message_is_answered_in_its_own_topic(self, tmp_path: Path) -> None:
+        """The handler routes every reply through the thread id the update carried."""
+        import asyncio
+
+        from airlie.serve.telegram.handler import Handler, Update
+
+        sent: list[tuple[str, int]] = []
+
+        class FakeBot:
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                sent.append((str(chat_id), message_thread_id))
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+                return None
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                return {}
+
+            async def stream(self, path, token, body):
+                yield _delta("hi there")
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(bot=FakeBot(), airlie=FakeAirlie(), store=state, provisioned={"111": "u-1"})
+        asyncio.run(
+            handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi", message_thread_id=7))
+        )
+        # The typing indicator never fires (drafts cover it), and both the answer and the draft
+        # preview target the topic: the answer's send carries the id.
+        assert ("222", 7) in sent
+        state.close()
+
+    def test_send_chat_action_carries_the_thread_id_only_when_set(self) -> None:
+        import asyncio
+        import json
+
+        import httpx
+
+        seen: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, json={"ok": True, "result": True})
+
+        bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+        try:
+            asyncio.run(bot.send_chat_action(222, message_thread_id=7))
+            asyncio.run(bot.send_chat_action(222))
+        finally:
+            asyncio.run(bot.close())
+        assert seen[0]["message_thread_id"] == 7
+        assert "message_thread_id" not in seen[1]
+
+
+class TestModelCommand:
+    """/model picks the model this chat's turns run on; an unset chat keeps the role default."""
+
+    def _fakes(self):
+        sent: list[str] = []
+        turns: list[dict[str, Any]] = []
+
+        class FakeBot:
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                sent.append(text)
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+                return None
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                if path == "/v1/airlie/chat/options":
+                    return {"models": [{"id": "gpt-x", "label": "GPT X"}], "agents": []}
+                return {}
+
+            async def stream(self, path, token, body):
+                turns.append(body)
+                yield _delta("done")
+
+        return FakeBot(), FakeAirlie(), sent, turns
+
+    def test_model_sets_the_stored_model_and_the_next_turn_carries_it(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.handler import Handler, Update
+
+        bot, airlie, sent, turns = self._fakes()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(bot=bot, airlie=airlie, store=state, provisioned={"111": "u-1"})
+
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/model gpt-x")))
+        row = state.chat("111", "222")
+        assert row is not None and row.model == "gpt-x"
+        assert any("gpt-x" in text for text in sent)
+
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="go")))
+        assert turns and turns[-1].get("model") == "gpt-x"
+        state.close()
+
+    def test_without_a_model_the_turn_body_omits_the_key(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.handler import Handler, Update
+
+        bot, airlie, sent, turns = self._fakes()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(bot=bot, airlie=airlie, store=state, provisioned={"111": "u-1"})
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="go")))
+        assert turns and "model" not in turns[-1]
+        state.close()
+
+    def test_bare_model_lists_the_current_model_and_the_options(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.handler import Handler, Update
+
+        bot, airlie, sent, turns = self._fakes()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(bot=bot, airlie=airlie, store=state, provisioned={"111": "u-1"})
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/model")))
+        assert any("(chat role default)" in text and "gpt-x" in text for text in sent)
+        state.close()
+
+
+class TestChatsModelMigration:
+    def test_an_existing_database_gains_the_model_column(self, tmp_path: Path) -> None:
+        """A store created before /model keeps its rows: the migration adds the column and the old
+        chats read back with the empty model the role default is."""
+        import sqlite3
+
+        path = tmp_path / "tg.sqlite"
+        old = sqlite3.connect(path, isolation_level=None)
+        old.executescript(
+            """
+            create table chats (
+                thread_id text primary key,
+                telegram_user_id text not null,
+                chat_id text not null,
+                kind text not null,
+                selection text not null default '',
+                updated real not null,
+                unique (telegram_user_id, chat_id));
+            """
+        )
+        old.execute("insert into chats values ('t1', '111', '222', 'plain', '', 1.0)")
+        old.close()
+
+        store = TelegramStore(path)
+        row = store.chat("111", "222")
+        assert row is not None and row.model == ""
+        store.set_model(row, "gpt-x")
+        assert store.chat("111", "222").model == "gpt-x"
+        store.close()

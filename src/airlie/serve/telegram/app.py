@@ -60,6 +60,7 @@ def parse_update(body: dict[str, Any]) -> Update | None:
             chat_id=str((message.get("chat") or {}).get("id", "")),
             callback_id=str(callback.get("id", "")),
             callback_data=str(callback.get("data", "")),
+            message_thread_id=int(message.get("message_thread_id", 0) or 0),
         )
     if message is None:
         return None
@@ -80,6 +81,8 @@ def parse_update(body: dict[str, Any]) -> Update | None:
         voice_name="voice.ogg" if voice else str(audio.get("file_name", "")),
         document_file_id=str((document or {}).get("file_id", "")),
         document_name=str((document or {}).get("file_name", "")),
+        # A forum topic's messages carry their topic id; the reply must land back in the same topic.
+        message_thread_id=int(message.get("message_thread_id", 0) or 0),
     )
 
 

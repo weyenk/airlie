@@ -25,6 +25,7 @@ create table if not exists chats (
     chat_id text not null,
     kind text not null,
     selection text not null default '',
+    model text not null default '',
     updated real not null,
     unique (telegram_user_id, chat_id));
 create table if not exists approvals (
@@ -62,6 +63,7 @@ class ChatRow:
     chat_id: str
     kind: str
     selection: str
+    model: str = ""
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,11 @@ class TelegramStore:
         self.conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.conn.execute("pragma journal_mode=wal")
         self.conn.executescript(SCHEMA)
+        # Migration for databases created before the chats.model column: `create table if not exists`
+        # keeps the old shape, so add the column when a table without it survives an upgrade.
+        columns = {row[1] for row in self.conn.execute("pragma table_info(chats)")}
+        if "model" not in columns:
+            self.conn.execute("alter table chats add column model text not null default ''")
         # A turn lives in the process that started it. One left here belongs to a process that was
         # killed mid-turn, and keeping it would answer "a turn is running" in that chat forever.
         self.conn.execute("delete from turns")
@@ -122,25 +129,41 @@ class TelegramStore:
     # ---- chats ----
     def chat(self, telegram_user_id: str, chat_id: str) -> ChatRow | None:
         row = self.conn.execute(
-            "select thread_id, telegram_user_id, chat_id, kind, selection from chats "
+            "select thread_id, telegram_user_id, chat_id, kind, selection, model from chats "
             "where telegram_user_id = ? and chat_id = ?",
             (telegram_user_id, chat_id),
         ).fetchone()
-        return None if row is None else ChatRow(row[0], row[1], row[2], row[3], row[4])
+        return None if row is None else ChatRow(row[0], row[1], row[2], row[3], row[4], row[5])
 
     def save_chat(self, row: ChatRow) -> None:
         self.conn.execute(
-            "insert into chats (thread_id, telegram_user_id, chat_id, kind, selection, updated) "
-            "values (?, ?, ?, ?, ?, ?) "
+            "insert into chats (thread_id, telegram_user_id, chat_id, kind, selection, model, updated) "
+            "values (?, ?, ?, ?, ?, ?, ?) "
             "on conflict (thread_id) do update set telegram_user_id = excluded.telegram_user_id, "
             "chat_id = excluded.chat_id, kind = excluded.kind, selection = excluded.selection, "
-            "updated = excluded.updated",
-            (row.thread_id, row.telegram_user_id, row.chat_id, row.kind, row.selection, self._now()),
+            "model = excluded.model, updated = excluded.updated",
+            (
+                row.thread_id,
+                row.telegram_user_id,
+                row.chat_id,
+                row.kind,
+                row.selection,
+                row.model,
+                self._now(),
+            ),
         )
 
     def set_selection(self, row: ChatRow, selection: str) -> None:
         """What the chat acts on next: '' for plain chat, 'agent:<name>' or 'squad:<name>'."""
-        self.save_chat(ChatRow(row.thread_id, row.telegram_user_id, row.chat_id, row.kind, selection))
+        self.save_chat(
+            ChatRow(row.thread_id, row.telegram_user_id, row.chat_id, row.kind, selection, row.model)
+        )
+
+    def set_model(self, row: ChatRow, model: str) -> None:
+        """The model this chat's turns run on; '' is the chat role's own default."""
+        self.save_chat(
+            ChatRow(row.thread_id, row.telegram_user_id, row.chat_id, row.kind, row.selection, model)
+        )
 
     def new_thread_id(self) -> str:
         return f"tg-{uuid.uuid4().hex}"
