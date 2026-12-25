@@ -95,6 +95,18 @@ def test_a_chosen_inline_result_names_who_chose() -> None:
     assert update.chat_id == ""
 
 
+def test_the_polling_logging_pins_the_token_bearing_loggers() -> None:
+    """A Bot API URL carries the token, and httpx logs URLs at INFO: the adapter pins httpx and
+    httpcore to WARNING so the token never reaches the daemon log."""
+    from airlie.serve.telegram.app import _configure_logging
+
+    logging.getLogger("httpx").setLevel(logging.INFO)
+    logging.getLogger("httpcore").setLevel(logging.INFO)
+    _configure_logging()
+    assert logging.getLogger("httpx").level == logging.WARNING
+    assert logging.getLogger("httpcore").level == logging.WARNING
+
+
 def test_a_managed_bot_update_names_the_owner_and_the_bot() -> None:
     update = parse_update(
         {

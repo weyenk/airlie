@@ -268,11 +268,19 @@ def create_app(
     return app
 
 
+def _configure_logging() -> None:
+    """The adapter is a daemon: its log is the only window into what updates arrived and what each
+    became, so the level is set here rather than left to whoever launches the process. httpx and
+    httpcore log request URLs at INFO, and a Bot API URL carries the token: their level is pinned
+    to WARNING so the token never reaches the log."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
 async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -> None:
     """The polling process: no listener, no public URL, outbound `getUpdates` only."""
-    # The adapter is a daemon: its log is the only window into what updates arrived and what each
-    # became, so the level is set here rather than left to whoever launches the process.
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    _configure_logging()
     creds = credential_env(cfg.telegram, env)
     token = bot_token(cfg.telegram, creds)
     state = TelegramStore(state_path(cfg))
