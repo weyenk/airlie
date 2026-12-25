@@ -20,9 +20,9 @@ from airlie.config.schema import TelegramBot2BotSpec, TelegramManagedSpec
 from airlie.serve.telegram.bot2bot import guard, handle, reset_for_human
 from airlie.serve.telegram.clients import AirlieClient, TelegramBot
 from airlie.serve.telegram.handler import Update
-from airlie.serve.telegram.managed import command, handle_created, request
+from airlie.serve.telegram.managed import answer_owner, command, handle_created, request
 from airlie.serve.telegram.markdown import telegram_markdown
-from airlie.serve.telegram.store import Account, TelegramStore
+from airlie.serve.telegram.store import Account, ManagedBot, TelegramStore
 
 BOT = "123:fake-adapter-token"
 MANAGED = "999:fake-managed-token"
@@ -31,8 +31,12 @@ MANAGED = "999:fake-managed-token"
 @pytest.fixture()
 def store(tmp_path: Path) -> Iterator[TelegramStore]:
     s = TelegramStore(tmp_path / "tg.sqlite")
+    s.save_account("111", "u-owner", "owner-token")  # the managed-bot owner is a linked person
     yield s
     s.close()
+
+
+OWNER = Account("111", "u-owner", "owner-token")
 
 
 def _bot_message(message_id: int = 10, **fields: Any) -> Update:
@@ -424,7 +428,7 @@ def test_managedbot_lists_the_owner_row_without_a_username(store: TelegramStore)
     store.save_managed("111", "", MANAGED)
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
-        handled = asyncio.run(command(update, None, [], bot, store, _managed()))
+        handled = asyncio.run(command(update, OWNER, [], bot, store, _managed()))
     assert handled is True
     text = json.loads(seen[0].content)["text"]
     assert text == telegram_markdown("owner 111 bot @(unknown)")
@@ -435,7 +439,7 @@ def test_managedbot_lists_the_username_when_known(store: TelegramStore) -> None:
     store.save_managed("111", "helper_bot", MANAGED)
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
-        handled = asyncio.run(command(update, None, [], bot, store, _managed()))
+        handled = asyncio.run(command(update, OWNER, [], bot, store, _managed()))
     assert handled is True
     text = json.loads(seen[0].content)["text"]
     assert text == telegram_markdown("owner 111 bot @helper_bot")
@@ -446,7 +450,7 @@ def test_managedbot_offers_the_create_button_when_nothing_is_stored(store: Teleg
     carries the request_managed_bot button."""
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
-        handled = asyncio.run(command(update, None, [], bot, store, _managed()))
+        handled = asyncio.run(command(update, OWNER, [], bot, store, _managed()))
     assert handled is True
     payload = json.loads(seen[0].content)
     markup = json.loads(payload["reply_markup"])
@@ -458,7 +462,7 @@ def test_managedbot_offers_the_create_button_when_nothing_is_stored(store: Teleg
 def test_managedbot_says_none_when_the_feature_is_off(store: TelegramStore) -> None:
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
-        handled = asyncio.run(command(update, None, [], bot, store, _managed(enabled=False)))
+        handled = asyncio.run(command(update, OWNER, [], bot, store, _managed(enabled=False)))
     assert handled is True
     assert json.loads(seen[0].content)["text"] == telegram_markdown(
         "Managed bots are not enabled on this adapter."
@@ -472,7 +476,7 @@ def test_rotate_needs_the_feature_enabled(store: TelegramStore) -> None:
     store.save_managed("111", "", "old-token")
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
-        handled = asyncio.run(command(update, None, ["rotate"], bot, store, _managed(enabled=False)))
+        handled = asyncio.run(command(update, OWNER, ["rotate"], bot, store, _managed(enabled=False)))
     assert handled is True
     methods = {method for method, _ in _calls(seen)}
     assert "replaceManagedBotToken" not in methods
@@ -485,7 +489,7 @@ def test_rotate_replaces_the_stored_token(store: TelegramStore, caplog: pytest.L
     store.save_managed("111", "helper_bot", "old-token", 999)
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording(result="999:fresh-token") as (seen, bot), caplog.at_level(logging.DEBUG):
-        handled = asyncio.run(command(update, None, ["rotate"], bot, store, _managed()))
+        handled = asyncio.run(command(update, OWNER, ["rotate"], bot, store, _managed()))
     assert handled is True
     replace, payload = _call(seen[0])
     assert replace == "replaceManagedBotToken"
@@ -502,7 +506,7 @@ def test_rotate_replaces_the_stored_token(store: TelegramStore, caplog: pytest.L
 def test_rotate_without_a_stored_bot_says_so(store: TelegramStore) -> None:
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
-        handled = asyncio.run(command(update, None, ["rotate"], bot, store, _managed()))
+        handled = asyncio.run(command(update, OWNER, ["rotate"], bot, store, _managed()))
     assert handled is True
     methods = {method for method, _ in _calls(seen)}
     assert methods == {"sendMessage"}
@@ -515,8 +519,8 @@ def test_access_sets_the_restriction(store: TelegramStore) -> None:
     store.save_managed("111", "", MANAGED, 999)
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
-        handled_on = asyncio.run(command(update, None, ["access", "on"], bot, store, _managed()))
-        handled_off = asyncio.run(command(update, None, ["access", "off"], bot, store, _managed()))
+        handled_on = asyncio.run(command(update, OWNER, ["access", "on"], bot, store, _managed()))
+        handled_off = asyncio.run(command(update, OWNER, ["access", "off"], bot, store, _managed()))
     assert (handled_on, handled_off) == (True, True)
     on_method, on_payload = _call(seen[0])
     off_method, off_payload = _call(seen[2])
@@ -530,10 +534,10 @@ def test_access_usage_and_missing_row(store: TelegramStore) -> None:
     store.save_managed("111", "", MANAGED)
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
-        asyncio.run(command(update, None, ["access"], bot, store, _managed()))
-        asyncio.run(command(update, None, ["access", "maybe"], bot, store, _managed()))
-        store.drop_managed("111")
-        asyncio.run(command(update, None, ["access", "on"], bot, store, _managed()))
+        asyncio.run(command(update, OWNER, ["access"], bot, store, _managed()))
+        asyncio.run(command(update, OWNER, ["access", "maybe"], bot, store, _managed()))
+        store.conn.execute("delete from managed_bots")
+        asyncio.run(command(update, OWNER, ["access", "on"], bot, store, _managed()))
     texts = [json.loads(request.content)["text"] for request in seen]
     assert texts[0] == telegram_markdown("Usage: /managedbot access on|off")
     assert texts[1] == texts[0]
@@ -551,7 +555,7 @@ def test_send_needs_the_feature_enabled(store: TelegramStore, monkeypatch: pytes
         handled = asyncio.run(
             command(
                 update,
-                None,
+                OWNER,
                 ["send", "--chat-id", "333", "--text", "hi", "yes"],
                 bot,
                 store,
@@ -570,7 +574,9 @@ def test_send_needs_a_stored_token(store: TelegramStore, monkeypatch: pytest.Mon
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
         handled = asyncio.run(
-            command(update, None, ["send", "--chat-id", "333", "--text", "hi", "yes"], bot, store, _managed())
+            command(
+                update, OWNER, ["send", "--chat-id", "333", "--text", "hi", "yes"], bot, store, _managed()
+            )
         )
     assert handled is True
     assert built == []
@@ -583,10 +589,10 @@ def test_send_without_the_yes_is_a_usage_hint(store: TelegramStore, monkeypatch:
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
         handled = asyncio.run(
-            command(update, None, ["send", "--chat-id", "333", "--text", "hi"], bot, store, _managed())
+            command(update, OWNER, ["send", "--chat-id", "333", "--text", "hi"], bot, store, _managed())
         )
         asyncio.run(
-            command(update, None, ["yes", "--chat-id", "333", "--text", "hi"], bot, store, _managed())
+            command(update, OWNER, ["yes", "--chat-id", "333", "--text", "hi"], bot, store, _managed())
         )
     assert handled is True
     assert built == [], "no send happens without the trailing yes"
@@ -605,7 +611,7 @@ def test_send_uses_a_temporary_bot_and_never_logs_the_token(
         handled = asyncio.run(
             command(
                 update,
-                None,
+                OWNER,
                 ["send", "--chat-id", "333", "--text", "hello", "yes"],
                 bot,
                 store,
@@ -644,7 +650,7 @@ def test_send_joins_every_word_after_text(store: TelegramStore, monkeypatch: pyt
         handled = asyncio.run(
             command(
                 update,
-                None,
+                OWNER,
                 ["send", "--chat-id", "333", "--text", "hello", "world", "again", "yes"],
                 bot,
                 store,
@@ -662,6 +668,50 @@ def test_send_joins_every_word_after_text(store: TelegramStore, monkeypatch: pyt
 def test_an_unhandled_subcommand_returns_false(store: TelegramStore) -> None:
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
-        handled = asyncio.run(command(update, None, ["bogus"], bot, store, _managed()))
+        handled = asyncio.run(command(update, OWNER, ["bogus"], bot, store, _managed()))
     assert handled is False
     assert seen == [], "an unhandled subcommand answers nothing"
+
+
+def test_managedbot_refuses_an_unlinked_account(store: TelegramStore) -> None:
+    update = Update(telegram_user_id="999", chat_id="222")
+    with _recording() as (seen, bot):
+        asyncio.run(command(update, None, [], bot, store, _managed()))
+        asyncio.run(
+            handle_created(
+                Update(kind="managed_bot", telegram_user_id="999", chat_id="", managed_bot_id=5), bot, store
+            )
+        )
+    assert "not linked" in seen[0].content.decode()
+    assert len(seen) == 1 and store.get_managed("999") is None
+
+
+def test_a_token_change_update_refetches_and_the_receipt_does_not(store: TelegramStore) -> None:
+    store.save_managed("111", "helper_bot", "old-token", 999)
+    with _recording(result=MANAGED) as (seen, bot):
+        for kind in ("managed_bot_created", "managed_bot"):
+            update = Update(kind=kind, telegram_user_id="111", chat_id="", managed_bot_id=999)
+            asyncio.run(handle_created(update, bot, store))
+    assert [method for method, _ in _calls(seen)] == ["getManagedBotToken"]
+    row = store.get_managed("111")
+    assert row is not None and row.token == MANAGED
+
+
+@pytest.mark.parametrize("sender", [111, 222])
+def test_a_managed_bot_answers_only_its_owner(store: TelegramStore, sender: int) -> None:
+    body = {"message": {"from": {"id": sender}, "chat": {"id": sender, "type": "private"}, "text": "hi"}}
+    row = ManagedBot("111", "helper_bot", MANAGED, 999)
+    with _recording() as (seen, bot), _airlie(reply="pong") as (turns, airlie):
+        asyncio.run(answer_owner(body, row, bot, airlie, store))
+    assert len(seen) == len(turns) == int(sender == 111)
+
+
+def test_an_idle_bot_chain_starts_over(tmp_path: Path) -> None:
+    now = [1000.0]
+    s = TelegramStore(tmp_path / "idle.sqlite", now=lambda: now[0])
+    cfg = _b2b(max_depth=1, depth_idle_s=60.0)
+    s.bump_depth("222")
+    assert asyncio.run(guard(s, _bot_message(message_id=1), cfg, now[0]))[1] == "depth"
+    now[0] += 61.0
+    assert asyncio.run(guard(s, _bot_message(message_id=2), cfg, now[0]))[0] is True
+    s.close()

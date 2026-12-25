@@ -608,12 +608,23 @@ class TelegramTopicsSpec(Strict):
 
 
 class TelegramRichSpec(Strict):
-    """Rich messages: replies may use Telegram's rich message blocks, not plain text only.
+    """Rich messages: replies go out as Telegram rich messages, so headings, tables and emphasis render.
 
-    Off by default on purpose: it changes the send path of every reply, so it is an operator opt-in.
-    A rich refusal always falls back to the plain send, so enabling it cannot cost an answer."""
+    A rich refusal always falls back to the plain send, so leaving it on cannot cost an answer."""
 
-    enabled: bool = False
+    enabled: bool = True
+
+
+class TelegramGuestSpec(Strict):
+    """Guest mode: answering a mention in a chat the bot is not a member of."""
+
+    enabled: bool = True
+
+
+class TelegramInlineSpec(Strict):
+    """Inline mode: answering `@bot question` typed in any chat."""
+
+    enabled: bool = True
 
 
 class TelegramBot2BotSpec(Strict):
@@ -626,18 +637,25 @@ class TelegramBot2BotSpec(Strict):
     )
     max_replies_per_hour: int = 60
     max_depth: int = 4
+    depth_idle_s: float = Field(
+        default=600.0, ge=0.0, description="a bot-to-bot chain idle this long starts over; 0 never"
+    )
 
 
 class TelegramManagedSpec(Strict):
-    """Managed bots: bots a person places under this bot's management."""
+    """Managed bots: bots a linked person places under this bot's management; each answers its owner."""
 
-    enabled: bool = False
+    enabled: bool = True
 
 
 class TelegramBusinessSpec(Strict):
     """Business chats: the bot connected to a business account, answering on its behalf."""
 
     enabled: bool = False
+    auto_reply: bool = Field(
+        default=False,
+        description="send replies to customers without the owner approving each draft (default: ask first)",
+    )
     mutation_actions: list[str] = Field(
         default_factory=list,
         description="business mutation actions the bot may take on the account's behalf; empty (the "
@@ -685,6 +703,8 @@ class TelegramSpec(Strict):
     audio: TelegramAudioSpec = Field(default_factory=TelegramAudioSpec)
     topics: TelegramTopicsSpec = Field(default_factory=TelegramTopicsSpec)
     rich: TelegramRichSpec = Field(default_factory=TelegramRichSpec)
+    guest: TelegramGuestSpec = Field(default_factory=TelegramGuestSpec)
+    inline: TelegramInlineSpec = Field(default_factory=TelegramInlineSpec)
     bot2bot: TelegramBot2BotSpec = Field(default_factory=TelegramBot2BotSpec)
     managed: TelegramManagedSpec = Field(default_factory=TelegramManagedSpec)
     business: TelegramBusinessSpec = Field(default_factory=TelegramBusinessSpec)

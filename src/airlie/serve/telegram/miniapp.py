@@ -1,5 +1,4 @@
-"""The Mini App seam: the page a bot's menu button opens, the two endpoints it calls, and the
-allowlist for what a Mini App may send back.
+"""The Mini App seam: the page a bot's menu button opens and the two endpoints it calls.
 
 The page carries no secret: it reads `Telegram.WebApp.initData` at run time and POSTs it to the
 backend — in the request body, never a query parameter, which every access log between here and
@@ -7,8 +6,6 @@ Telegram would record, and initData carries a hash valid for a day. The backend 
 the bot token with Telegram's own algorithm (core.telegram.org/bots/webapps) before answering — the
 hash compared in constant time, `auth_date` refused past a day. initData and every token stay out
 of logs, responses and the page: a refusal names a reason, never the data.
-What a Mini App sends back (`web_app_data`) is arbitrary client text, so it selects one of three
-canned answers and never runs a command, reaches a shell, or carries anything the adapter acts on.
 """
 
 from __future__ import annotations
@@ -19,7 +16,6 @@ import json
 import logging
 import time
 import urllib.parse
-import uuid
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -28,22 +24,13 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP
 
-if TYPE_CHECKING:  # the handler owns Update; importing it at run time would close the loop once
-    from airlie.serve.telegram.clients import TelegramBot
-    from airlie.serve.telegram.handler import Update  # the dispatcher wires this module into handler
-    from airlie.serve.telegram.store import Account, TelegramStore
+if TYPE_CHECKING:
+    from airlie.serve.telegram.store import TelegramStore
 
 log = logging.getLogger("airlie.telegram.miniapp")
 
 AUTH_MAX_AGE_S = 86400
 """Telegram's own freshness window for initData: an auth_date older than a day is refused."""
-
-WEB_APP_NOTICE = "The mini app accepts only /help, /me and /agents."
-
-_serve: AirlieClient | None = None
-"""The loopback client `mount` installed: the routes and `handle_web_app_data` list agents through
-it, so the account token and the fake-transport injection travel together. None before a mount:
-nothing is fetched from an address nobody configured."""
 
 
 def validate_init_data(bot_token: str, raw_query: str) -> tuple[bool, dict[str, str], str]:
@@ -76,14 +63,16 @@ def validate_init_data(bot_token: str, raw_query: str) -> tuple[bool, dict[str, 
 
 
 def page_html() -> str:
-    """The Mini App page itself: one self-contained document — inline CSS, no external assets, no
-    embedded secret. It reads `Telegram.WebApp.initData` at run time and sends it to the two checked
+    """The Mini App page itself: one document — inline CSS, no embedded secret, and one external asset,
+    Telegram's own script, without which `window.Telegram` and so initData do not exist. It reads
+    `Telegram.WebApp.initData` at run time and sends it to the two checked
     endpoints; what comes back is the person's own identity and agent names, rendered in place."""
     return """<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <title>airlie mini app</title>
 <style>
   :root { color-scheme: light dark; }
@@ -156,9 +145,7 @@ def mount(
     `bot_token` signs the initData checks and never leaves this module; `state` answers "is this
     person linked"; `serve_url` is where `/v1/agents` is fetched from, as the linked person (their
     own token, never a shared key). `transport` injects a fake for tests, as `create_app` does."""
-    global _serve
     client = AirlieClient(serve_url, transport=transport)
-    _serve = client
 
     @app.get("/v1/telegram/miniapp")
     async def miniapp_page() -> HTMLResponse:
@@ -217,61 +204,3 @@ def _user_id(fields: dict[str, str]) -> str | None:
         return None
     user_id = data.get("id")
     return str(user_id) if user_id is not None else None
-
-
-async def handle_web_app_data(
-    update: Update, bot: TelegramBot, store: TelegramStore, account: Account | None
-) -> None:
-    """A `web_app_data` message: arbitrary text the Mini App's button sent. Only the three exact
-    strings are accepted — the data selects one of three canned answers; it never runs a command,
-    reaches a shell, or carries anything the adapter acts on. Everything else gets the notice."""
-    data = update.web_app_data
-    if data == "/help":
-        await bot.send_message(
-            update.chat_id, "airlie mini app\n\nThe mini app answers /help, /me and /agents."
-        )
-        return
-    if data == "/me":
-        who = store.account(update.telegram_user_id)
-        if who is None:
-            await bot.send_message(update.chat_id, "This account is not linked.")
-        else:
-            await bot.send_message(
-                update.chat_id,
-                f"Acting as {who.airlie_user_id} (Telegram {who.telegram_user_id}).",
-            )
-        return
-    if data == "/agents":
-        if account is None:
-            await bot.send_message(update.chat_id, "This account is not linked.")
-            return
-        client = _serve
-        if client is None:
-            await bot.send_message(update.chat_id, "The mini app is not configured on this adapter.")
-            return
-        try:
-            rows = await client.request("GET", "/v1/agents", account.airlie_token)
-        except AirlieHTTP as e:
-            await bot.send_message(update.chat_id, f"airlie said {e.status}: {e.body[:300]}")
-            return
-        assert isinstance(rows, list)
-        names = [str(row.get("name", "")) for row in rows]
-        await bot.send_message(update.chat_id, f"Agents: {', '.join(names) if names else 'none yet.'}")
-        return
-    await bot.send_message(update.chat_id, WEB_APP_NOTICE)
-
-
-def prepared_inline(user_id: int, text: str) -> dict[str, Any]:
-    """A `savePreparedInlineMessage` request body. The article result uses the key names
-    core.telegram.org/bots/api gives: type/id/title/input_message_content, and the text content's
-    key is `message_text` — the type the docs now call InputTextMessageContent, once named
-    InputMessageText."""
-    return {
-        "user_id": user_id,
-        "result": {
-            "type": "article",
-            "id": uuid.uuid4().hex,
-            "title": "airlie",
-            "input_message_content": {"message_text": text},
-        },
-    }

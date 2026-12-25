@@ -10,14 +10,24 @@ stored before the parse read one lists as "@(unknown)" until it is rotated.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import asyncio
+import contextlib
+import logging
+from typing import TYPE_CHECKING, Any
 
 from airlie.config.schema import TelegramManagedSpec
-from airlie.serve.telegram.clients import TelegramBot
-from airlie.serve.telegram.store import Account, TelegramStore
+from airlie.serve.telegram import summon
+from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
+from airlie.serve.telegram.polling import poll_updates
+from airlie.serve.telegram.store import Account, ManagedBot, TelegramStore
 
 if TYPE_CHECKING:
     from airlie.serve.telegram.handler import Update
+
+log = logging.getLogger("airlie.telegram.managed")
+
+RECONCILE_S = 5.0
+"""How often the set of answering bots is matched to the stored rows."""
 
 NOT_ENABLED = "Managed bots are not enabled on this adapter."
 """The polite refusal every entry point gives while telegram.managed.enabled is false."""
@@ -64,10 +74,19 @@ async def handle_created(update: Update, bot: TelegramBot, store: TelegramStore)
     and say nothing — a second "already stored" receipt reads as an error for a creation that is
     fine. A row for a *different* bot is the one case worth telling the owner about."""
     owner = update.telegram_user_id
+    if store.account(owner) is None:
+        log.warning("managed bot ignored: telegram user %s is not linked", owner)
+        return
     existing = store.get_managed(owner)
     if existing is not None:
         if existing.bot_id and existing.bot_id == update.managed_bot_id:
-            return  # the same creation arriving twice: already stored, stay silent
+            # Telegram also sends `managed_bot` when the token changes, so take the current one; the
+            # `managed_bot_created` receipt is only ever a second copy of the creation.
+            if update.kind == "managed_bot":
+                token = await bot.get_managed_bot_token(existing.bot_id)
+                username = update.bot_username or existing.bot_username
+                store.save_managed(owner, username, str(token), existing.bot_id)
+            return
         await bot.send_message(
             str(owner), "You already have a managed bot stored; /managedbot rotate replaces its token."
         )
@@ -93,12 +112,15 @@ async def command(
     """/managedbot and its subcommands. True when this answered the message; False for anything
     else, so the caller's unknown-command path still gets its turn.
 
-    `account` rides the signature for the dispatch's symmetry: these commands act as the owner's
-    Telegram identity, not as an airlie person, so nothing reads it. The token is never printed —
-    only used. The store keeps one row per owner: the bare command lists the caller's own, and with
+    Only a linked account may use them: a stored bot answers its owner as that airlie person. The token
+    is never printed — only used. The store keeps one row per owner: the bare command lists the caller's
+    own, and with
     nothing stored it offers the create button instead, because a dead end is the one answer that
     leaves the person with nowhere to go."""
     owner = update.telegram_user_id
+    if account is None:
+        await bot.send_message(update.chat_id, "This account is not linked yet. Send /link <code> first.")
+        return True
     if not args:
         managed = store.get_managed(owner)
         if managed is None:
@@ -113,7 +135,7 @@ async def command(
     if sub == "rotate":
         return await _rotate(update, bot, store, cfg, owner)
     if sub == "access":
-        return await _access(update, bot, store, owner, args)
+        return await _access(update, bot, store, cfg, owner, args)
     if sub == "send":
         return await _send(update, bot, store, cfg, owner, args)
     return False
@@ -140,10 +162,18 @@ async def _rotate(
 
 
 async def _access(
-    update: Update, bot: TelegramBot, store: TelegramStore, owner: str, args: list[str]
+    update: Update,
+    bot: TelegramBot,
+    store: TelegramStore,
+    cfg: TelegramManagedSpec,
+    owner: str,
+    args: list[str],
 ) -> bool:
     """Set who may use the managed bot: the subcommand's word is the setting itself, so
     `access on` is is_access_restricted True and `access off` False."""
+    if not cfg.enabled:
+        await bot.send_message(update.chat_id, NOT_ENABLED)
+        return True
     managed = store.get_managed(owner)
     if managed is None:
         await bot.send_message(update.chat_id, NO_STORED)
@@ -214,3 +244,64 @@ async def _send(
         await sender.close()
     await bot.send_message(update.chat_id, "Sent as the managed bot.")
     return True
+
+
+async def answer_owner(
+    body: dict[str, Any],
+    managed: ManagedBot,
+    sender: TelegramBot,
+    airlie: AirlieClient,
+    store: TelegramStore,
+) -> None:
+    """One update sent to a managed bot. Only its owner, in the private chat, with text, is answered —
+    as the owner's airlie person, on one thread per bot so the conversation carries."""
+    message = body.get("message") or {}
+    chat = message.get("chat") or {}
+    text = str(message.get("text") or "")
+    if str((message.get("from") or {}).get("id", "")) != managed.telegram_user_id:
+        return
+    account = store.account(managed.telegram_user_id)
+    if account is None or chat.get("type") != "private" or not text:
+        return
+    thread_id = f"mgd-{managed.bot_id}-{managed.telegram_user_id}"
+    try:
+        reply = await summon.generate(airlie, account, text, thread_id=thread_id)
+        if reply:
+            await sender.send_message(chat["id"], reply)
+    except (AirlieHTTP, TelegramAPI) as e:
+        log.warning("managed bot %s could not answer: %s", managed.bot_id, e)
+
+
+async def _listen(managed: ManagedBot, airlie: AirlieClient, store: TelegramStore) -> None:
+    sender = TelegramBot(managed.token, timeout=45.0)
+    lock = asyncio.Lock()
+
+    async def dispatch(body: dict[str, Any]) -> None:
+        async with lock:  # one thread per bot, so one turn at a time
+            await answer_owner(body, managed, sender, airlie, store)
+
+    try:
+        await poll_updates(sender, dispatch)
+    finally:
+        await sender.close()
+
+
+async def serve(store: TelegramStore, airlie: AirlieClient, cfg: TelegramManagedSpec) -> None:
+    """Keep one long poll per stored managed bot until cancelled. A new, rotated or dropped row is
+    picked up on the next pass."""
+    if not cfg.enabled:
+        return
+    listening: dict[ManagedBot, asyncio.Task[None]] = {}
+    try:
+        while True:
+            wanted = {m for m in store.all_managed() if m.token and store.account(m.telegram_user_id)}
+            for gone in set(listening) - wanted:
+                listening.pop(gone).cancel()
+            for new in wanted - set(listening):
+                listening[new] = asyncio.create_task(_listen(new, airlie, store))
+            await asyncio.sleep(RECONCILE_S)
+    finally:
+        for task in listening.values():
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.gather(*listening.values(), return_exceptions=True)

@@ -10,12 +10,17 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import AsyncIterator
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
 
 log = logging.getLogger("airlie.telegram.clients")
 API_BASE = "https://api.telegram.org"
+
+REPLY_TOPIC: ContextVar[tuple[str, int] | None] = ContextVar("telegram_reply_topic", default=None)
+"""(chat id, forum topic) of the update being handled. A send to that chat that names no topic lands
+there, so no command module can answer outside the topic it was asked in."""
 
 
 class TelegramAPI(RuntimeError):
@@ -80,6 +85,9 @@ class TelegramBot:
 
         payload: dict[str, Any] = {"chat_id": chat_id, "text": telegram_markdown(text)[:4096]}
         payload["parse_mode"] = "MarkdownV2"
+        topic = REPLY_TOPIC.get()
+        if not message_thread_id and not business_connection_id and topic and topic[0] == str(chat_id):
+            message_thread_id = topic[1]
         if reply_markup is not None:
             payload["reply_markup"] = json.dumps(reply_markup)
         if message_thread_id:
@@ -205,36 +213,6 @@ class TelegramBot:
             payload["is_personal"] = is_personal
         return await self.call("answerInlineQuery", **payload)
 
-    async def save_prepared_inline_message(
-        self,
-        user_id: int,
-        result: dict[str, Any],
-        *,
-        allow_user_chats: bool | None = None,
-        allow_bot_chats: bool | None = None,
-        allow_group_chats: bool | None = None,
-        allow_channel_chats: bool | None = None,
-    ) -> Any:
-        """Store a message a Mini App user can send; returns a PreparedInlineMessage."""
-        payload: dict[str, Any] = {"user_id": user_id, "result": result}
-        if allow_user_chats is not None:
-            payload["allow_user_chats"] = allow_user_chats
-        if allow_bot_chats is not None:
-            payload["allow_bot_chats"] = allow_bot_chats
-        if allow_group_chats is not None:
-            payload["allow_group_chats"] = allow_group_chats
-        if allow_channel_chats is not None:
-            payload["allow_channel_chats"] = allow_channel_chats
-        return await self.call("savePreparedInlineMessage", **payload)
-
-    async def save_prepared_keyboard_button(self, user_id: int, button: dict[str, Any]) -> Any:
-        """Store a request button a Mini App can use; returns a PreparedKeyboardButton."""
-        return await self.call("savePreparedKeyboardButton", user_id=user_id, button=button)
-
-    async def answer_web_app_query(self, web_app_query_id: str, result: dict[str, Any]) -> Any:
-        """Set the result of a Mini App query and send it on behalf of the user."""
-        return await self.call("answerWebAppQuery", web_app_query_id=web_app_query_id, result=result)
-
     # ---- rich messages ----
 
     async def send_rich_message(
@@ -265,10 +243,6 @@ class TelegramBot:
     async def replace_managed_bot_token(self, user_id: int) -> Any:
         """Revoke a managed bot's token and return the new one, as a String."""
         return await self.call("replaceManagedBotToken", user_id=user_id)
-
-    async def get_managed_bot_access_settings(self, user_id: int) -> Any:
-        """Who may use the managed bot; returns a BotAccessSettings."""
-        return await self.call("getManagedBotAccessSettings", user_id=user_id)
 
     async def set_managed_bot_access_settings(
         self, user_id: int, *, is_access_restricted: bool, added_user_ids: list[int] | None = None
@@ -308,6 +282,22 @@ class TelegramBot:
         if menu_button is not None:
             payload["menu_button"] = menu_button
         return await self.call("setChatMenuButton", **payload)
+
+    async def get_me(self) -> dict[str, Any]:
+        result = await self.call("getMe")
+        return result if isinstance(result, dict) else {}
+
+    async def edit_inline_message(self, inline_message_id: str, text: str) -> None:
+        """Replace an inline or guest answer's text, as Markdown when Telegram will take it."""
+        try:
+            await self.call(
+                "editMessageText",
+                inline_message_id=inline_message_id,
+                rich_message={"markdown": text[:32768]},
+            )
+        except TelegramAPI as e:
+            log.warning("rich edit refused, editing as plain text: %s", e)
+            await self.call("editMessageText", inline_message_id=inline_message_id, text=text[:4096])
 
     async def get_updates(self, *, offset: int | None = None, timeout: int = 30) -> list[Any]:
         """One long-poll. `offset` acknowledges everything up to it, so a restart resumes rather than

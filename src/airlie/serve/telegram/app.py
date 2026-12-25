@@ -23,7 +23,7 @@ import uvicorn
 from fastapi import FastAPI, Request, Response
 
 from airlie.config.schema import AirlieConfig
-from airlie.serve.telegram import miniapp
+from airlie.serve.telegram import managed, miniapp
 from airlie.serve.telegram.audio import VoiceNotes
 from airlie.serve.telegram.clients import AirlieClient, TelegramBot
 from airlie.serve.telegram.errors import TelegramError
@@ -49,7 +49,7 @@ def _message_fields(message: dict[str, Any]) -> dict[str, Any]:
     audio = message.get("audio") or {}
     document = message.get("document")
     topic = message.get("forum_topic_created") or message.get("forum_topic_edited") or {}
-    web_app = message.get("web_app_data") or {}
+    replied = message.get("reply_to_message") or {}
     return {
         "telegram_user_id": str(user.get("id", "")),
         "chat_id": str(chat.get("id", "")),
@@ -63,11 +63,12 @@ def _message_fields(message: dict[str, Any]) -> dict[str, Any]:
         "message_thread_id": int(message.get("message_thread_id") or 0),
         "is_topic_message": bool(message.get("is_topic_message", False)),
         "topic_name": str(topic.get("name", "")),
-        "web_app_data": str(web_app.get("data", "")),
-        "web_app_button_text": str(web_app.get("button_text", "")),
+        "topic_service": "forum_topic_created" in message or "forum_topic_edited" in message,
         "sender_is_bot": bool(user.get("is_bot", False)),
         "sender_username": str(user.get("username", "")),
-        "reply_to_message_id": int((message.get("reply_to_message") or {}).get("message_id", 0) or 0),
+        "reply_to_message_id": int(replied.get("message_id", 0) or 0),
+        "via_bot": str((message.get("via_bot") or {}).get("username", "")),
+        "reply_to_text": str(replied.get("text") or replied.get("caption") or ""),
         "message_id": int(message.get("message_id") or 0),
         "business_connection_id": str(message.get("business_connection_id", "")),
     }
@@ -122,6 +123,8 @@ def parse_update(body: dict[str, Any]) -> Update | None:
             kind="chosen_inline_result",
             telegram_user_id=str((chosen.get("from") or {}).get("id", "")),
             chat_id="",
+            inline_message_id=str(chosen.get("inline_message_id", "")),
+            chosen_result_id=str(chosen.get("result_id", "")),
         )
     managed = body.get("managed_bot")
     if managed is not None:
@@ -145,6 +148,7 @@ def parse_update(body: dict[str, Any]) -> Update | None:
             chat_id="",
             business_connection_id=str(connection.get("id", "")),
             business_rights={str(name): bool(granted) for name, granted in rights.items()},
+            business_enabled=bool(connection.get("is_enabled", True)),
         )
     business = body.get("business_message")
     if business is not None:
@@ -172,6 +176,7 @@ def parse_update(body: dict[str, Any]) -> Update | None:
             callback_id=str(callback.get("id", "")),
             callback_data=str(callback.get("data", "")),
             message_thread_id=int(message.get("message_thread_id", 0) or 0),
+            inline_message_id=str(callback.get("inline_message_id", "")),
         )
     if message is None:
         return None
@@ -222,6 +227,7 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        tasks.add(asyncio.create_task(managed.serve(state, airlie, cfg.telegram.managed)))
         yield
         for task in tasks:
             task.cancel()
@@ -307,6 +313,7 @@ async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -
         len(provisioned),
         "" if len(provisioned) == 1 else "s",
     )
+    managing = asyncio.create_task(managed.serve(state, airlie, cfg.telegram.managed))
     try:
         await poll_updates(
             bot,
@@ -315,6 +322,8 @@ async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -
             stop=stop,
         )
     finally:
+        managing.cancel()
+        await asyncio.gather(managing, return_exceptions=True)
         await bot.close()
         await airlie.close()
         state.close()

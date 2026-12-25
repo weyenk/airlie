@@ -63,8 +63,10 @@ async def handle_service(update: Update, bot: TelegramBot, store: TelegramStore)
     only changes name. `bot` goes unused on purpose — nothing is sent: the person changed the topic
     in Telegram's own UI, not through the bot.
     """
-    if update.kind != "message" or not update.topic_name:
+    if update.kind != "message" or not (update.topic_name or update.topic_service):
         return False
+    if not update.topic_name:
+        return True  # an icon-only edit changes nothing the store keeps
     if store.topic_chat(update.telegram_user_id, update.chat_id, str(update.message_thread_id)) is None:
         await resolve_thread(
             store, update.telegram_user_id, update.chat_id, update.message_thread_id, name=update.topic_name

@@ -7,7 +7,7 @@ key comes from `AIRLIE_SERVE_API_KEY` or from `~/.config/airlie/bridge.env`.
     identify                          getMe: who am I, and which AI-agent modes are on
     probe --chat-id ID                outbound sendMessage + a streaming sendMessageDraft
     topic --chat-id ID --name NAME    createForumTopic in a private chat (topics mode)
-    link --serve-url URL --airlie-user-id ID --telegram-user-id ID
+    link --db PATH --serve-url URL --airlie-user-id ID --telegram-user-id ID
                                       mint a link code as admin and spend it for a Telegram account
     state --db PATH                   read back adapter state (tokens masked) for evidence
 
@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+
+from airlie.serve.telegram.store import TelegramStore
 
 API = "https://api.telegram.org"
 
@@ -128,9 +130,10 @@ def cmd_link(args: argparse.Namespace) -> None:
     )
     if spent.status_code != 201:
         _die(f"link spend: {spent.status_code} {spent.text[:200]}")
-    print(
-        f"linked telegram {args.telegram_user_id} to airlie {args.airlie_user_id} (token stored by adapter)"
-    )
+    store = TelegramStore(Path(args.db).expanduser())
+    store.save_account(args.telegram_user_id, args.airlie_user_id, str(spent.json()["token"]))
+    store.close()
+    print(f"linked telegram {args.telegram_user_id} to airlie {args.airlie_user_id}; stored in {args.db}")
 
 
 MASKED = {"airlie_token", "token"}
@@ -179,6 +182,7 @@ def main() -> None:
     link.add_argument("--serve-url", required=True)
     link.add_argument("--airlie-user-id", required=True)
     link.add_argument("--telegram-user-id", required=True)
+    link.add_argument("--db", required=True, help="adapter state file the token goes into")
     link.set_defaults(fn=cmd_link)
     state = sub.add_parser("state")
     state.add_argument("--db", required=True)

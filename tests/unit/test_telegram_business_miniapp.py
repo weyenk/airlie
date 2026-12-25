@@ -76,6 +76,9 @@ def _fresh_fields() -> dict[str, str]:
     return {"auth_date": str(int(time.time())), "user": json.dumps({"id": 111, "first_name": "Noah"})}
 
 
+CUSTOMER = "999"
+
+
 def _connection_update(**over: Any) -> Update:
     fields: dict[str, Any] = {
         "kind": "business_connection",
@@ -91,7 +94,7 @@ def _connection_update(**over: Any) -> Update:
 def _business_message(**over: Any) -> Update:
     fields: dict[str, Any] = {
         "kind": "business_message",
-        "telegram_user_id": USER,
+        "telegram_user_id": CUSTOMER,
         "chat_id": "222",
         "business_connection_id": "bc-1",
         "text": "what is the status?",
@@ -99,10 +102,6 @@ def _business_message(**over: Any) -> Update:
     }
     fields.update(over)
     return Update(**fields)
-
-
-def _web_app_update(data: str) -> Update:
-    return Update(kind="message", telegram_user_id=USER, chat_id="222", web_app_data=data)
 
 
 def _turn_airlie(delta: str, seen: list[httpx.Request] | None = None) -> AirlieClient:
@@ -202,17 +201,6 @@ def test_menu_button_is_the_web_app_shape_set_chat_menu_button_takes() -> None:
     }
 
 
-def test_prepared_inline_carries_the_save_prepared_inline_message_shape() -> None:
-    body = miniapp.prepared_inline(111, "hello")
-    assert body["user_id"] == 111
-    result = body["result"]
-    assert result["type"] == "article"
-    assert result["title"] == "airlie"
-    assert result["id"], "the article needs an id of its own"
-    assert result["input_message_content"] == {"message_text": "hello"}
-    assert miniapp.prepared_inline(111, "hello")["result"]["id"] != result["id"]
-
-
 # ---- the mounted endpoints ----
 
 
@@ -275,40 +263,6 @@ def test_agents_requires_a_link_and_asks_serve_as_the_person(tmp_path: Path) -> 
     (request,) = seen
     assert request.url.path == "/v1/agents"
     assert request.headers["Authorization"] == f"Bearer {ACCOUNT_TOKEN}", "the person's own token"
-    state.close()
-
-
-# ---- web_app_data ----
-
-
-async def test_web_app_data_answers_the_three_and_refuses_the_rest(tmp_path: Path) -> None:
-    seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(
-            200, json=[{"name": "research", "description": ""}, {"name": "writer", "description": ""}]
-        )
-
-    app, state = _mounted(tmp_path, serve_handler=handler)
-    state.save_account(USER, "u-1", ACCOUNT_TOKEN)
-    account = state.account(USER)
-    assert account is not None
-    bot_seen: list[httpx.Request] = []
-    bot = _recording_bot(bot_seen)
-
-    await miniapp.handle_web_app_data(_web_app_update("/me"), bot, state, account)
-    await miniapp.handle_web_app_data(_web_app_update("/agents"), bot, state, account)
-    await miniapp.handle_web_app_data(_web_app_update("/help"), bot, state, account)
-    await miniapp.handle_web_app_data(_web_app_update("rm -rf /"), bot, state, account)
-
-    texts = [_plain(json.loads(request.content)["text"]) for request in bot_seen]
-    assert texts[0] == f"Acting as u-1 (Telegram {USER})."
-    assert texts[1] == "Agents: research, writer"
-    assert "mini app" in texts[2]
-    assert texts[3] == miniapp.WEB_APP_NOTICE, "anything else gets the notice, and ran nothing"
-    (serve_request,) = seen
-    assert serve_request.headers["Authorization"] == f"Bearer {ACCOUNT_TOKEN}"
     state.close()
 
 
@@ -457,13 +411,14 @@ async def test_the_rights_command_lists_the_stored_connections(tmp_path: Path) -
 
 async def test_handle_connection_stores_the_rights_and_confirms_to_the_owner(tmp_path: Path) -> None:
     store = TelegramStore(tmp_path / "tg.sqlite")
+    store.save_account(USER, "u-1", ACCOUNT_TOKEN)
     seen: list[httpx.Request] = []
     bot = _recording_bot(seen)
-    await business.handle_connection(_connection_update(), bot, store)
+    await business.handle_connection(_connection_update(), bot, store, TelegramBusinessSpec(enabled=True))
     stored = store.get_business("bc-1")
     assert stored is not None
     assert stored.rights == {"can_reply": True, "can_read_messages": False, "can_edit_name": True}
-    assert stored.is_enabled is True, "the Update carries no is_enabled; the connection stores enabled"
+    assert stored.is_enabled is True, "an update that does not say otherwise is an enabled connection"
     ((method, payload),) = _calls(seen)
     assert method == "sendMessage"
     assert payload["chat_id"] == USER, "the confirmation goes to the owner, not to a chat"
@@ -479,7 +434,10 @@ async def test_handle_connection_never_raises_when_the_confirmation_fails(tmp_pa
 
     bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
     store = TelegramStore(tmp_path / "tg.sqlite")
-    await business.handle_connection(_connection_update(), bot, store)  # must not raise
+    store.save_account(USER, "u-1", ACCOUNT_TOKEN)
+    await business.handle_connection(
+        _connection_update(), bot, store, TelegramBusinessSpec(enabled=True)
+    )  # must not raise
     assert store.get_business("bc-1") is not None, "the rights are stored even when the DM fails"
 
 
@@ -492,7 +450,9 @@ async def test_a_business_message_runs_a_turn_and_replies_on_behalf(tmp_path: Pa
     turn_seen: list[httpx.Request] = []
     airlie = _turn_airlie("all good", turn_seen)
 
-    await business.handle_message(_business_message(), bot, airlie, store, TelegramBusinessSpec(enabled=True))
+    await business.handle_message(
+        _business_message(), bot, airlie, store, TelegramBusinessSpec(enabled=True, auto_reply=True)
+    )
 
     (turn,) = turn_seen
     body = json.loads(turn.content)
@@ -521,7 +481,7 @@ async def test_the_turn_uses_the_connection_owner_not_the_customer(tmp_path: Pat
     airlie = _turn_airlie("all good", turn_seen)
 
     await business.handle_message(
-        _business_message(telegram_user_id="999"),
+        _business_message(),
         bot,
         airlie,
         store,
@@ -603,3 +563,55 @@ async def test_a_deletion_update_is_logged_and_calls_nothing(caplog: pytest.LogC
             )
         )
     assert "bc-1" in caplog.text and "222" in caplog.text
+
+
+async def test_a_reply_waits_for_the_owner_by_default(tmp_path: Path) -> None:
+    store = TelegramStore(tmp_path / "tg.sqlite")
+    store.save_account(USER, "u-1", ACCOUNT_TOKEN)
+    store.save_business("bc-1", USER, {"can_reply": True}, True)
+    seen: list[httpx.Request] = []
+    bot = _recording_bot(seen)
+    cfg = TelegramBusinessSpec(enabled=True)
+    await business.handle_message(_business_message(), bot, _turn_airlie("all good"), store, cfg)
+    ((_, offer),) = _calls(seen)
+    assert offer["chat_id"] == USER and "business_connection_id" not in offer
+    token = json.loads(offer["reply_markup"])["inline_keyboard"][0][0]["callback_data"].partition(":")[2]
+    pending = store.confirmation(token)
+    assert pending is not None
+    await business.send_draft(pending.target, bot, store, cfg)
+    sent = [p for _, p in _calls(seen) if p.get("business_connection_id") == "bc-1"]
+    assert [p["chat_id"] for p in sent] == ["222"]
+
+
+@pytest.mark.parametrize("sender,enabled", [(USER, True), (CUSTOMER, False)])
+async def test_the_owner_and_a_revoked_connection_get_no_reply(
+    tmp_path: Path, sender: str, enabled: bool
+) -> None:
+    store = TelegramStore(tmp_path / "tg.sqlite")
+    store.save_account(USER, "u-1", ACCOUNT_TOKEN)
+    store.save_business("bc-1", USER, {"can_reply": True}, enabled)
+    seen: list[httpx.Request] = []
+    await business.handle_message(
+        _business_message(telegram_user_id=sender),
+        _recording_bot(seen),
+        _turn_airlie("hi"),
+        store,
+        TelegramBusinessSpec(enabled=True, auto_reply=True),
+    )
+    assert seen == []
+
+
+async def test_a_revocation_is_stored(tmp_path: Path) -> None:
+    store = TelegramStore(tmp_path / "tg.sqlite")
+    store.save_account(USER, "u-1", ACCOUNT_TOKEN)
+    cfg = TelegramBusinessSpec(enabled=True)
+    for enabled in (True, False):
+        update = _connection_update(business_enabled=enabled)
+        await business.handle_connection(update, _recording_bot([]), store, cfg)
+        stored = store.get_business("bc-1")
+        assert stored is not None and stored.is_enabled is enabled
+
+
+def test_the_page_loads_telegrams_script_before_its_own() -> None:
+    page = miniapp.page_html()
+    assert page.index("telegram.org/js/telegram-web-app.js") < page.index("window.Telegram")

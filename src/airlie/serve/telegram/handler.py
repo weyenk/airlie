@@ -20,7 +20,13 @@ from typing import Any
 
 from airlie.config.schema import TelegramSpec
 from airlie.serve.telegram import bot2bot, business, managed, miniapp, rich, summon, topics
-from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
+from airlie.serve.telegram.clients import (
+    REPLY_TOPIC,
+    AirlieClient,
+    AirlieHTTP,
+    TelegramAPI,
+    TelegramBot,
+)
 from airlie.serve.telegram.store import ChatRow, TelegramStore, TopicChatRow
 
 log = logging.getLogger("airlie.telegram")
@@ -93,8 +99,17 @@ class Update:
     """The business account a business message belongs to, or the connection an update names."""
     business_rights: dict[str, bool] = field(default_factory=dict)
     """BusinessBotRights as given on a business_connection update."""
-    web_app_data: str = ""
-    web_app_button_text: str = ""
+    topic_service: bool = False
+    """A forum_topic_created / forum_topic_edited service message, with or without a new name."""
+    reply_to_text: str = ""
+    """The text of the message this one replies to: what a guest summon is usually about."""
+    inline_message_id: str = ""
+    """Names an inline answer so it can be edited: on a chosen result or a tap on its button."""
+    chosen_result_id: str = ""
+    via_bot: str = ""
+    """The username of the inline bot a message was sent through, if any."""
+    business_enabled: bool = True
+    """BusinessConnection.is_enabled: False when the owner disconnected the bot."""
     sender_is_bot: bool = False
     sender_username: str = ""
     """The sender's @username when Telegram gave one; the bot-to-bot allowlist matches on it."""
@@ -129,6 +144,7 @@ class Handler:
         provisioned: dict[str, str] | None = None,
         telegram_cfg: TelegramSpec | None = None,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self.bot = bot
         self.airlie = airlie
@@ -137,6 +153,9 @@ class Handler:
         self.provisioned = provisioned or {}
         self.cfg = telegram_cfg or TelegramSpec()
         self._clock = clock
+        # Rate windows are saved to disk, so they need a clock that survives a reboot.
+        self._wall_clock = wall_clock
+        self._username: str | None = None
         # Draft ids must be non-zero, and one per reply in flight — an id reused mid-stream would animate
         # over the other reply instead of opening its own.
         self._draft_ids = itertools.count(1)
@@ -144,44 +163,65 @@ class Handler:
 
     # ---- entry ----
     async def handle(self, update: Update) -> None:
+        topic = self._topic_thread(update)
+        reset = REPLY_TOPIC.set((str(update.chat_id), topic) if topic else None)
+        try:
+            await self._route(update)
+        finally:
+            REPLY_TOPIC.reset(reset)
+
+    async def _route(self, update: Update) -> None:
         account = self.store.account(update.telegram_user_id)
         if update.kind == "message" and not update.sender_is_bot:
             # A human speaking in a chat breaks any bot-to-bot chain running in it.
             await bot2bot.reset_for_human(self.store, update.chat_id)
         if update.stopped_draft_id:
             await self._stop_generation(update, account)
-        elif update.kind == "message" and update.topic_name:
+        elif update.kind == "message" and (update.topic_service or update.topic_name):
             # A forum service message is not a question. With topics enabled it updates the row;
             # with them disabled it is ignored rather than falling through to an empty-chat reply.
             if self.cfg.topics.enabled:
                 await topics.handle_service(update, self.bot, self.store)
         elif update.kind == "business_connection":
-            await business.handle_connection(update, self.bot, self.store)
-        elif update.kind in ("business_message", "edited_business_message"):
+            await business.handle_connection(update, self.bot, self.store, self.cfg.business)
+        elif update.kind == "business_message":
             # The turn's actor is the connection's owner, resolved inside: a business message
             # arrives from the customer, who is never the person this adapter answers for.
             await business.handle_message(update, self.bot, self.airlie, self.store, self.cfg.business)
+        elif update.kind == "edited_business_message":
+            # An edit is not a new question; answering it would send the customer a second reply.
+            log.info("business message %s edited; no reply", update.message_id)
         elif update.kind == "deleted_business_messages":
             await business.handle_deleted(update)
         elif update.kind == "guest_message":
-            await summon.handle_guest(update, self.bot, self.airlie, self.store)
+            if self.cfg.guest.enabled:
+                await summon.handle_guest(
+                    update, self.bot, self.airlie, self.store, username=await self._bot_username()
+                )
         elif update.kind == "inline_query":
-            await summon.handle_inline(update, self.bot, self.airlie, self.store)
+            if self.cfg.inline.enabled:
+                await summon.handle_inline(update, self.bot, self.store)
         elif update.kind == "chosen_inline_result":
-            await summon.handle_chosen(update)
-        elif update.web_app_data:
-            await miniapp.handle_web_app_data(update, self.bot, self.store, account)
+            if self.cfg.inline.enabled:
+                await summon.handle_chosen(update, self.bot, self.airlie, self.store)
+        elif update.via_bot and update.via_bot == await self._bot_username():
+            # This bot's own inline card, sent into its own chat: the inline path answers it.
+            return
         elif update.kind == "message" and update.sender_is_bot:
-            await bot2bot.handle(
-                update,
-                self.bot,
-                self.airlie,
-                self.store,
-                account,
-                self.cfg.bot2bot,
-                self._clock(),
-                topics_enabled=self.cfg.topics.enabled,
-            )
+            if update.text.startswith("/link ") and self._allowed_bot(update):
+                # The one command a peer bot may run: without it no bot could ever be linked.
+                await self._command(update, account)
+            else:
+                await bot2bot.handle(
+                    update,
+                    self.bot,
+                    self.airlie,
+                    self.store,
+                    account,
+                    self.cfg.bot2bot,
+                    self._wall_clock(),
+                    topics_enabled=self.cfg.topics.enabled,
+                )
         elif update.kind in ("managed_bot", "managed_bot_created"):
             # A creation receipt is a service update, not a question: while the feature is off it is
             # dropped on the floor, because every fall-through path below would answer an empty chat
@@ -189,7 +229,10 @@ class Handler:
             if self.cfg.managed.enabled:
                 await managed.handle_created(update, self.bot, self.store)
         elif update.callback_data:
-            await self._callback(update, account)
+            if update.callback_data.startswith(f"{summon.ASK}:"):
+                await summon.handle_ask(update, self.bot, self.airlie, self.store)
+            else:
+                await self._callback(update, account)
         elif update.text.startswith("/"):
             await self._command(update, account)
         elif account is None:
@@ -200,6 +243,19 @@ class Handler:
             await self._turn(update, account, update.text)
         else:
             await self._send(update, "Send text, or /help.")
+
+    def _allowed_bot(self, update: Update) -> bool:
+        allowed = {name.lower() for name in self.cfg.bot2bot.allowed_bots}
+        return self.cfg.bot2bot.enabled and update.sender_username.lower() in allowed
+
+    async def _bot_username(self) -> str:
+        if self._username is None:
+            try:
+                self._username = str((await self.bot.get_me()).get("username", ""))
+            except TelegramAPI as e:
+                log.warning("getMe failed; mentions are not stripped: %s", e)
+                return ""
+        return self._username
 
     # ---- linking ----
     async def _command(self, update: Update, account: Any) -> None:
@@ -237,7 +293,12 @@ class Handler:
                     await self.bot.send_message(update.chat_id, "Unknown /managedbot subcommand.")
             elif command == "/miniapp":
                 if self.cfg.miniapp.enabled and self.cfg.miniapp.url and args[:1] == ["menu"]:
-                    await self.bot.set_chat_menu_button(menu_button=miniapp.menu_button(self.cfg.miniapp.url))
+                    if account is None:
+                        await self._send(update, "This account is not linked.")
+                        return
+                    await self.bot.set_chat_menu_button(
+                        chat_id=int(update.chat_id), menu_button=miniapp.menu_button(self.cfg.miniapp.url)
+                    )
                     await self.bot.send_message(update.chat_id, "Menu button set to the mini app.")
                 else:
                     await self.bot.send_message(update.chat_id, "Mini app is not configured.")
@@ -617,9 +678,10 @@ class Handler:
             self._drafts.pop(key, None)
             self.store.end_turn(row.thread_id)
         reply = "".join(reply_parts).strip()
-        if draft.stop_requested and reply:
-            # The preview goes away when generation stops, so this send is the copy the person keeps.
-            reply = f"{reply}\n\n(stopped)"
+        if draft.stop_requested:
+            # The preview goes away when generation stops, so this send is the copy the person keeps —
+            # and the only sign the press worked when nothing had been written yet.
+            reply = f"{reply}\n\n(stopped)".strip()
         if reply:
             await self._final_send(update, reply)
 
@@ -726,7 +788,7 @@ class Handler:
             return
         thread_id, _tool = approval
         self.store.drop_approvals(thread_id)
-        row = self._chat_row(update, account)
+        row = await self._row_for(update, self._chat_row(update, account))
         if row.thread_id != thread_id:
             await self.bot.answer_callback(update.callback_id, "This request is gone.")
             return
@@ -756,6 +818,8 @@ class Handler:
             await self.airlie.request("POST", "/v1/auth/telegram/unlink", account.airlie_token)
             self.store.drop_account(update.telegram_user_id)
             await self._send(update, "Unlinked. Send /link <code> to bind again.")
+        elif pending.action == "business_send":
+            await business.send_draft(pending.target, self.bot, self.store, self.cfg.business)
         elif pending.action == "squad":
             await self.airlie.request("DELETE", f"/v1/squads/{pending.target}", account.airlie_token)
             await self._send(update, f"Squad {pending.target} deleted.")

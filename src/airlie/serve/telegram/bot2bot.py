@@ -54,7 +54,7 @@ async def guard(
     key = f"bot:{update.telegram_user_id}"
     if not store.rate_allow(key, now, RATE_WINDOW_S, cfg.max_replies_per_hour):
         return False, "rate"
-    if store.depth_of(str(update.chat_id)) >= cfg.max_depth:
+    if store.depth_of(str(update.chat_id), cfg.depth_idle_s) >= cfg.max_depth:
         return False, "depth"
     store.mark_seen(str(update.chat_id), update.message_id)
     return True, ""
@@ -88,7 +88,7 @@ async def handle(
     if linked is None:
         log.warning("bot-to-bot refused (unlinked): sender %s has no airlie account", update.telegram_user_id)
         return
-    store.bump_depth(str(update.chat_id))
+    store.bump_depth(str(update.chat_id), cfg.depth_idle_s)
     token = account.airlie_token if account is not None else linked.airlie_token
     try:
         reply = await _turn(airlie, token, update.text)

@@ -65,7 +65,8 @@ create table if not exists bot2bot_rate (
     window_start real not null);
 create table if not exists bot2bot_depth (
     sender_key text primary key,
-    depth integer not null);
+    depth integer not null,
+    updated real not null default 0);
 create table if not exists managed_bots (
     telegram_user_id text primary key,
     bot_username text not null default '',
@@ -82,6 +83,9 @@ create table if not exists business_connections (
 
 CONFIRM_TTL_S = 600.0
 """A confirmation token stays valid this long: a person taps Confirm while reading the prompt."""
+
+LONG_TTL_ACTIONS = {"business_send": 86400.0}
+"""Actions that wait longer: a drafted customer reply is read when the owner next looks."""
 
 
 @dataclass(frozen=True)
@@ -161,6 +165,9 @@ class TelegramStore:
         chat_columns = {row[1] for row in self.conn.execute("pragma table_info(chats)")}
         if "model" not in chat_columns:
             self.conn.execute("alter table chats add column model text not null default ''")
+        depth_columns = {row[1] for row in self.conn.execute("pragma table_info(bot2bot_depth)")}
+        if "updated" not in depth_columns:
+            self.conn.execute("alter table bot2bot_depth add column updated real not null default 0")
         # A turn lives in the process that started it. One left here belongs to a process that was
         # killed mid-turn, and keeping it would answer "a turn is running" in that chat forever.
         self.conn.execute("delete from turns")
@@ -268,6 +275,10 @@ class TelegramStore:
     # ---- confirmations (a destructive action waits for its second tap) ----
     def save_confirmation(self, token: str, telegram_user_id: str, action: str, target: str = "") -> None:
         self.conn.execute(
+            "delete from confirmations where created <= ?",
+            (self._now() - max(CONFIRM_TTL_S, *LONG_TTL_ACTIONS.values()),),
+        )
+        self.conn.execute(
             "insert into confirmations (token, telegram_user_id, action, target, created) "
             "values (?, ?, ?, ?, ?)",
             (token, telegram_user_id, action, target, self._now()),
@@ -278,7 +289,7 @@ class TelegramStore:
             "select token, telegram_user_id, action, target, created from confirmations where token = ?",
             (token,),
         ).fetchone()
-        if row is None or row[4] + CONFIRM_TTL_S <= self._now():
+        if row is None or row[4] + LONG_TTL_ACTIONS.get(row[2], CONFIRM_TTL_S) <= self._now():
             self.conn.execute("delete from confirmations where token = ?", (token,))
             return None
         return Pending(row[0], row[1], row[2], row[3])
@@ -330,20 +341,6 @@ class TelegramStore:
             ),
         )
 
-    def set_topic_selection(self, row: TopicChatRow, selection: str) -> None:
-        """What the topic acts on next: '' for plain chat, 'agent:<name>' or 'squad:<name>'."""
-        self.save_topic_chat(
-            TopicChatRow(
-                row.thread_id,
-                row.telegram_user_id,
-                row.chat_id,
-                row.message_thread_id,
-                row.kind,
-                selection,
-                row.name,
-            )
-        )
-
     def rename_topic(self, row: TopicChatRow, name: str) -> None:
         self.save_topic_chat(
             TopicChatRow(
@@ -393,18 +390,21 @@ class TelegramStore:
         self.conn.execute("update bot2bot_rate set count = count + 1 where sender_key = ?", (sender_key,))
         return True
 
-    def depth_of(self, sender_key: str) -> int:
+    def depth_of(self, sender_key: str, idle_s: float = 0.0) -> int:
+        """The chain's length; a chain idle for `idle_s` or longer is over and counts as zero."""
         row = self.conn.execute(
-            "select depth from bot2bot_depth where sender_key = ?", (sender_key,)
+            "select depth, updated from bot2bot_depth where sender_key = ?", (sender_key,)
         ).fetchone()
-        return 0 if row is None else int(row[0])
+        if row is None or (idle_s > 0 and row[1] + idle_s <= self._now()):
+            return 0
+        return int(row[0])
 
-    def bump_depth(self, sender_key: str) -> int:
+    def bump_depth(self, sender_key: str, idle_s: float = 0.0) -> int:
         """Count one more bot-to-bot exchange with this sender; the cap lives in config, not here."""
-        depth = self.depth_of(sender_key) + 1
+        depth = self.depth_of(sender_key, idle_s) + 1
         self.conn.execute(
-            "insert or replace into bot2bot_depth (sender_key, depth) values (?, ?)",
-            (sender_key, depth),
+            "insert or replace into bot2bot_depth (sender_key, depth, updated) values (?, ?, ?)",
+            (sender_key, depth, self._now()),
         )
         return depth
 
@@ -430,8 +430,11 @@ class TelegramStore:
         ).fetchone()
         return None if row is None else ManagedBot(row[0], row[1], row[3], row[2])
 
-    def drop_managed(self, telegram_user_id: str) -> None:
-        self.conn.execute("delete from managed_bots where telegram_user_id = ?", (telegram_user_id,))
+    def all_managed(self) -> list[ManagedBot]:
+        rows = self.conn.execute(
+            "select telegram_user_id, bot_username, bot_id, token from managed_bots"
+        ).fetchall()
+        return [ManagedBot(r[0], r[1], r[3], r[2]) for r in rows]
 
     # ---- business connections (rights travel as a JSON string) ----
     def save_business(

@@ -168,7 +168,7 @@ def test_a_business_connection_carries_id_user_and_rights() -> None:
     assert update.chat_id == ""
 
 
-def test_a_business_message_carries_its_connection_thread_and_web_app_data() -> None:
+def test_a_business_message_carries_its_connection_and_thread() -> None:
     update = parse_update(
         {
             "update_id": 16,
@@ -179,7 +179,6 @@ def test_a_business_message_carries_its_connection_thread_and_web_app_data() -> 
                 "business_connection_id": "bc-1",
                 "message_thread_id": 7,
                 "text": "your order is on the way",
-                "web_app_data": {"button_text": "Send cart", "data": "cart-123"},
                 "reply_to_message": {"message_id": 500},
             },
         }
@@ -188,8 +187,6 @@ def test_a_business_message_carries_its_connection_thread_and_web_app_data() -> 
     assert update.kind == "business_message"
     assert update.business_connection_id == "bc-1"
     assert update.message_thread_id == 7
-    assert update.web_app_data == "cart-123"
-    assert update.web_app_button_text == "Send cart"
     assert update.reply_to_message_id == 500
     assert update.sender_is_bot is True
     assert update.text == "your order is on the way"
@@ -260,8 +257,6 @@ def test_plain_messages_still_parse_the_way_they_always_did() -> None:
     assert update.sender_is_bot is False
     assert update.reply_to_message_id == 0
     assert update.business_connection_id == ""
-    assert update.web_app_data == ""
-    assert update.web_app_button_text == ""
     assert update.business_rights == {}
     assert update.guest_query_id == ""
     assert update.inline_query_id == ""
@@ -337,8 +332,6 @@ def test_update_construction_without_the_new_fields_keeps_their_defaults() -> No
     assert update.inline_query_offset == ""
     assert update.business_connection_id == ""
     assert update.business_rights == {}
-    assert update.web_app_data == ""
-    assert update.web_app_button_text == ""
     assert update.sender_is_bot is False
     assert update.reply_to_message_id == 0
 
@@ -467,7 +460,7 @@ def test_the_topic_methods_wrap_the_forum_topic_api() -> None:
     )
 
 
-def test_the_guest_inline_and_web_app_wrappers_carry_their_exact_payloads() -> None:
+def test_the_guest_and_inline_wrappers_carry_their_exact_payloads() -> None:
     seen: list[httpx.Request] = []
     bot = _recording_bot(seen)
 
@@ -475,15 +468,12 @@ def test_the_guest_inline_and_web_app_wrappers_carry_their_exact_payloads() -> N
         await bot.answer_guest_query("gq-1", {"type": "article", "id": "r1"})
         await bot.answer_inline_query("iq-1", [{"type": "article", "id": "r1"}], cache_time=30)
         await bot.answer_inline_query("iq-2", [], is_personal=False)
-        await bot.answer_web_app_query("wq-1", {"type": "article", "id": "r1"})
-        await bot.save_prepared_inline_message(111, {"type": "article", "id": "r1"}, allow_user_chats=True)
-        await bot.save_prepared_keyboard_button(111, {"text": "Share", "type": "request_users"})
 
     try:
         asyncio.run(calls())
     finally:
         asyncio.run(bot.close())
-    guest, inline, personal, web_app, prepared, button = _calls(seen)
+    guest, inline, personal = _calls(seen)
     assert guest == (
         "answerGuestQuery",
         {"guest_query_id": "gq-1", "result": {"type": "article", "id": "r1"}},
@@ -493,18 +483,6 @@ def test_the_guest_inline_and_web_app_wrappers_carry_their_exact_payloads() -> N
         {"inline_query_id": "iq-1", "results": [{"type": "article", "id": "r1"}], "cache_time": 30},
     )
     assert personal == ("answerInlineQuery", {"inline_query_id": "iq-2", "results": [], "is_personal": False})
-    assert web_app == (
-        "answerWebAppQuery",
-        {"web_app_query_id": "wq-1", "result": {"type": "article", "id": "r1"}},
-    )
-    assert prepared == (
-        "savePreparedInlineMessage",
-        {"user_id": 111, "result": {"type": "article", "id": "r1"}, "allow_user_chats": True},
-    )
-    assert button == (
-        "savePreparedKeyboardButton",
-        {"user_id": 111, "button": {"text": "Share", "type": "request_users"}},
-    )
 
 
 def test_optional_payload_keys_are_dropped_when_unset() -> None:
@@ -533,7 +511,6 @@ def test_the_managed_bot_wrappers_wrap_their_api() -> None:
     async def calls() -> None:
         await bot.get_managed_bot_token(111)
         await bot.replace_managed_bot_token(111)
-        await bot.get_managed_bot_access_settings(111)
         await bot.set_managed_bot_access_settings(111, is_access_restricted=True, added_user_ids=[222, 333])
         await bot.set_managed_bot_access_settings(111, is_access_restricted=False)
 
@@ -541,10 +518,9 @@ def test_the_managed_bot_wrappers_wrap_their_api() -> None:
         asyncio.run(calls())
     finally:
         asyncio.run(bot.close())
-    get_token, replace, get_settings, restrict, open_up = _calls(seen)
+    get_token, replace, restrict, open_up = _calls(seen)
     assert get_token == ("getManagedBotToken", {"user_id": 111})
     assert replace == ("replaceManagedBotToken", {"user_id": 111})
-    assert get_settings == ("getManagedBotAccessSettings", {"user_id": 111})
     assert restrict == (
         "setManagedBotAccessSettings",
         {"user_id": 111, "is_access_restricted": True, "added_user_ids": [222, 333]},
@@ -629,11 +605,8 @@ def test_topic_chats_round_trip_and_carry_a_selection(tmp_path: Path) -> None:
     assert store.topic_chat("111", "-100123", "9") == row
     assert store.topic_chat("111", "-100123", "8") is None
 
-    store.set_topic_selection(row, "agent:research")
     got = store.topic_chat("111", "-100123", "9")
     assert got is not None
-    assert got.selection == "agent:research"
-    assert got.thread_id == "t-topic-1", "a selection change keeps the thread"
 
     # the row survives a restart: the tables are created if not exists, rows are rows
     store.close()
@@ -700,8 +673,7 @@ def test_managed_bots_round_trip_their_token(tmp_path: Path) -> None:
     # a replaced token overwrites, it does not pile up
     store.save_managed("111", "my_helper_bot", "999:tok-2")
     assert store.get_managed("111") == ManagedBot("111", "my_helper_bot", "999:tok-2")
-    store.drop_managed("111")
-    assert store.get_managed("111") is None
+    assert store.all_managed() == [store.get_managed("111")]
     store.close()
 
 
@@ -736,13 +708,14 @@ def test_the_new_telegram_sections_load_with_their_defaults() -> None:
     assert spec.miniapp == TelegramMiniAppSpec()
     # the documented defaults, spelled out
     assert spec.topics.enabled is True
-    # rich changes the send path of every reply, so it is an opt-in, not a default
-    assert spec.rich.enabled is False
+    assert spec.rich.enabled is True
     assert spec.bot2bot.enabled is True
     assert spec.bot2bot.allowed_bots == []
     assert spec.bot2bot.max_replies_per_hour == 60
     assert spec.bot2bot.max_depth == 4
-    assert spec.managed.enabled is False
+    assert spec.managed.enabled is True
+    assert spec.guest.enabled is True and spec.inline.enabled is True
+    assert spec.business.auto_reply is False
     assert spec.business.enabled is False
     assert spec.business.mutation_actions == []
     assert spec.miniapp.enabled is False

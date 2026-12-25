@@ -27,35 +27,44 @@ if TYPE_CHECKING:  # handler owns the Update type; importing it at run time woul
 
 log = logging.getLogger("airlie.telegram.business")
 
+SEND_DRAFT = "business_send"
+"""The confirmation action of a drafted customer reply; the store gives it a longer life."""
+
 DELETE_USAGE = "Usage: /business delete <connection_id> <message_id> [<message_id>...] yes"
 
 
-async def handle_connection(update: Update, bot: TelegramBot, store: TelegramStore) -> None:
-    """A `business_connection` update: store the rights, then DM the owner what the bot may do.
-
-    The Update carries no `is_enabled` (parse_update does not keep it — a foundation caveat), so a
-    connection always stores enabled; a later update that turns the connection off is indistinguishable
-    here. The DM names only the granted rights. Never raises: a refusal to store or to send is logged.
-    """
+async def handle_connection(
+    update: Update, bot: TelegramBot, store: TelegramStore, cfg: TelegramBusinessSpec
+) -> None:
+    """A `business_connection` update: store the rights and whether the connection is on, then tell the
+    owner. A new connection is stored only with the feature on and the owner linked; a change to a
+    stored one is always recorded, so a revocation is never lost. Never raises."""
+    owner = update.telegram_user_id
     try:
+        linked = store.account(owner) is not None
+        if store.get_business(update.business_connection_id) is None and not (cfg.enabled and linked):
+            log.info(
+                "business connection %s ignored: feature off or owner not linked",
+                update.business_connection_id,
+            )
+            return
         store.save_business(
             update.business_connection_id,
-            update.telegram_user_id,
+            owner,
             rights=update.business_rights,
-            is_enabled=True,
+            is_enabled=update.business_enabled,
         )
+        if not linked:
+            return
+        if not update.business_enabled:
+            text = f"Business connection {update.business_connection_id} is off; nothing will be answered."
+        else:
+            granted = ", ".join(f"`{name}`" for name, ok in sorted(update.business_rights.items()) if ok)
+            text = f"Business connection {update.business_connection_id} saved."
+            text += f" Rights: {granted}." if granted else " No rights granted."
+        await bot.send_message(owner, text)
     except Exception:
-        log.exception("business connection %s could not be stored", update.business_connection_id)
-        return
-    granted = ", ".join(f"`{name}`" for name, ok in sorted(update.business_rights.items()) if ok)
-    text = f"Business connection {update.business_connection_id} saved."
-    text += f" Rights: {granted}." if granted else " No rights granted."
-    try:
-        await bot.send_message(update.telegram_user_id, text)
-    except Exception:
-        log.exception(
-            "business connection %s could not be confirmed to the owner", update.business_connection_id
-        )
+        log.exception("business connection %s could not be handled", update.business_connection_id)
 
 
 async def handle_message(
@@ -81,6 +90,11 @@ async def handle_message(
         if business is None:
             log.info("business message ignored: connection %s is not stored", update.business_connection_id)
             return
+        if not business.is_enabled:
+            log.info("business message ignored: connection %s is off", business.connection_id)
+            return
+        if update.telegram_user_id == business.telegram_user_id:
+            return  # the owner writing to a customer; answering would speak over them
         account = store.account(business.telegram_user_id)
         if account is None:
             log.info("business message ignored: owner %s has no linked account", business.telegram_user_id)
@@ -88,7 +102,7 @@ async def handle_message(
         if not update.text:
             log.info("business message %s carries no text; there is nothing to answer", update.message_id)
             return
-        await _turn_and_act(update, bot, airlie, account, business)
+        await _turn_and_act(update, bot, airlie, store, account, business, cfg)
     except Exception:
         log.exception("business message %s failed", update.message_id)
 
@@ -97,8 +111,10 @@ async def _turn_and_act(
     update: Update,
     bot: TelegramBot,
     airlie: AirlieClient,
+    store: TelegramStore,
     account: Account,
     business: BusinessConnection,
+    cfg: TelegramBusinessSpec,
 ) -> None:
     """One throwaway thread per business message: messages arrive from many clients at once, and a
     business chat is not the owner's own DM thread, so nothing of it may persist between turns."""
@@ -113,11 +129,58 @@ async def _turn_and_act(
     async for event in airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
         if event.get("type") == "text-delta":
             reply_parts.append(str(event.get("delta", "")))
+        elif event.get("type") == "error":
+            log.warning("business turn failed, nothing sent: %s", event.get("errorText", ""))
+            return
     reply = "".join(reply_parts).strip()
-    if business.rights.get("can_reply") and reply:
+    can_reply = bool(business.rights.get("can_reply") and reply)
+    if can_reply and not cfg.auto_reply:
+        await _offer_draft(update, bot, store, business, reply)
+        return
+    if can_reply:
         await bot.send_message(update.chat_id, reply, business_connection_id=update.business_connection_id)
     if business.rights.get("can_read_messages"):
         await bot.read_business_message(update.business_connection_id, int(update.chat_id), update.message_id)
+
+
+async def _offer_draft(
+    update: Update, bot: TelegramBot, store: TelegramStore, business: BusinessConnection, reply: str
+) -> None:
+    """Show the owner the reply before the customer sees it: Send or Discard."""
+    token = uuid.uuid4().hex
+    draft = {
+        "connection": business.connection_id,
+        "chat": update.chat_id,
+        "message": update.message_id,
+        "text": reply[:4096],
+    }
+    store.save_confirmation(token, business.telegram_user_id, SEND_DRAFT, json.dumps(draft))
+    buttons = [
+        {"text": "Send", "callback_data": f"confirm:{token}"},
+        {"text": "Discard", "callback_data": f"cancel:{token}"},
+    ]
+    await bot.send_message(
+        business.telegram_user_id,
+        f"Customer wrote:\n{update.text[:1000]}\n\nDraft reply:\n{reply[:2500]}",
+        {"inline_keyboard": [buttons]},
+    )
+
+
+async def send_draft(target: str, bot: TelegramBot, store: TelegramStore, cfg: TelegramBusinessSpec) -> None:
+    """The owner approved a draft: send it, if the connection still allows that."""
+    draft = json.loads(target)
+    business = store.get_business(draft["connection"])
+    if business is None:
+        return
+    if not (cfg.enabled and business.is_enabled and business.rights.get("can_reply")):
+        await bot.send_message(
+            business.telegram_user_id, "Not sent: the connection no longer allows replies."
+        )
+        return
+    await bot.send_message(draft["chat"], draft["text"], business_connection_id=business.connection_id)
+    if business.rights.get("can_read_messages"):
+        await bot.read_business_message(business.connection_id, int(draft["chat"]), draft["message"])
+    await bot.send_message(business.telegram_user_id, "Sent.")
 
 
 async def handle_deleted(update: Update) -> None:

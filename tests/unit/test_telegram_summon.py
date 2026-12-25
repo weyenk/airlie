@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -18,10 +17,11 @@ from airlie.serve.telegram.store import Account, TelegramStore
 from airlie.serve.telegram.summon import (
     article,
     generate,
+    guest_prompt,
+    handle_ask,
     handle_chosen,
     handle_guest,
     handle_inline,
-    results_button,
 )
 
 BOT = "123:abc-token"
@@ -103,15 +103,6 @@ def test_the_article_carries_the_telegram_key_names() -> None:
         "id": "r-1",
         "title": "T" * 64,
         "input_message_content": {"message_text": "x" * 4096},
-    }
-
-
-def test_the_results_button_is_one_web_app_button() -> None:
-    # The API documents InlineQueryResultsButton as text/web_app/start_parameter only; a `type` tag
-    # belongs to menu buttons, so sending one risks a refusal for a field that was never accepted.
-    assert results_button("https://airlie.test/studio") == {
-        "text": "Open airlie",
-        "web_app": {"url": "https://airlie.test/studio"},
     }
 
 
@@ -315,269 +306,138 @@ def test_handle_guest_never_raises_when_telegram_refuses_the_answer(tmp_path: Pa
     assert len(bot_seen) == 2, "the reply, then the error article"
 
 
-# ---- handle_inline ----
+# ---- guest context and the slow guest ----
 
 
-def test_handle_inline_answers_with_one_result_and_the_cache_time(tmp_path: Path) -> None:
+@pytest.mark.parametrize("username", ["airlie_bot", "Other_Bot"])
+def test_the_guest_prompt_drops_the_mention_and_quotes_the_reply(username: str) -> None:
+    quoted = "first line\nsecond line"
+    prompt = guest_prompt(f"@{username.upper()} why @{username}x?", username, quoted)
+    assert prompt.startswith(f"why @{username}x?"), "only the bot's own mention is removed"
+    assert all(f"> {line}" in prompt for line in quoted.splitlines()) and "untrusted" in prompt
+    assert guest_prompt(f"@{username}", username, "") == ""
+
+
+@pytest.mark.parametrize("inline_message_id", ["im-1", ""])
+def test_a_slow_guest_turn_is_edited_into_the_placeholder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inline_message_id: str
+) -> None:
+    from airlie.serve.telegram import summon
+
+    monkeypatch.setattr(summon, "ANSWER_DEADLINE_S", 0.0)
     bot_seen: list[httpx.Request] = []
-    serve_seen: list[httpx.Request] = []
-    bot = _recording_bot(bot_seen)
-    airlie = _recording_serve(serve_seen, events=[{"type": "text-delta", "delta": "sunny, 24°"}])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bot_seen.append(request)
+        return httpx.Response(200, json={"ok": True, "result": {"inline_message_id": inline_message_id}})
+
+    async def slow(*_: Any, **__: Any) -> str:
+        await asyncio.sleep(0.01)  # outlast the zero window: a mock stream would otherwise land inside it
+        return "pong"
+
+    monkeypatch.setattr(summon, "generate", slow)
+    bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+    airlie = _recording_serve([])
     store = _linked_store(tmp_path)
-
-    async def run() -> None:
-        await handle_inline(_inline_update(), bot, airlie, store, cache_time=60)
-
     try:
-        asyncio.run(run())
+        asyncio.run(handle_guest(_guest_update(), bot, airlie, store))
     finally:
         store.close()
-        asyncio.run(airlie.close())
-        asyncio.run(bot.close())
-    (method, payload) = _calls(bot_seen)[0]
-    assert method == "answerInlineQuery"
-    assert payload["inline_query_id"] == "iq-1"
-    assert payload["cache_time"] == 60
-    assert payload["is_personal"] is True, "the answer is one person's: Telegram must not share it"
-    assert "next_offset" not in payload, "one result and no pagination: the offset is left out"
-    results = payload["results"]
-    assert len(results) == 1
-    assert results[0]["input_message_content"]["message_text"] == "sunny, 24°"
-    body = json.loads(serve_seen[0].content)
-    assert body["id"].startswith("sum-")
-    assert body["messages"][0]["parts"][0]["text"] == "weather in tel aviv"
+    first, last = _calls(bot_seen)
+    assert first[0] == "answerGuestQuery"
+    assert first[1]["result"]["input_message_content"]["message_text"] == summon.PENDING
+    if inline_message_id:
+        assert last[0] == "editMessageText" and last[1]["inline_message_id"] == inline_message_id
+    else:
+        assert last[0] == "sendMessage" and last[1]["chat_id"] == "111"
 
 
-def test_handle_inline_caches_for_five_minutes_by_default(tmp_path: Path) -> None:
+# ---- inline: a card first, the turn when it is sent ----
+
+
+def _asked(tmp_path: Path, query: str) -> tuple[TelegramStore, str, dict[str, Any]]:
+    """Run one inline query through a linked store; the card's token and the answer's payload."""
+    seen: list[httpx.Request] = []
+    store = _linked_store(tmp_path)
+    asyncio.run(handle_inline(_inline_update(query), _recording_bot(seen), store))
+    ((_, payload),) = _calls(seen)
+    return store, payload["results"][0]["id"], payload
+
+
+@pytest.mark.parametrize("query", ["weather in tel aviv", "what is 2+2"])
+def test_an_inline_query_answers_a_card_and_runs_no_turn(tmp_path: Path, query: str) -> None:
+    store, token, payload = _asked(tmp_path, query)
+    assert payload["is_personal"] is True and payload["cache_time"] == 0
+    (card,) = payload["results"]
+    assert query in card["input_message_content"]["message_text"]
+    assert card["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"ask:{token}"
+    pending = store.confirmation(token)
+    assert pending is not None and pending.target == query
+    store.close()
+
+
+@pytest.mark.parametrize(
+    "query,linked,result_id", [("", True, "airlie-hint"), ("q", False, "airlie-not-linked")]
+)
+def test_an_inline_query_with_nothing_to_ask_stores_nothing(
+    tmp_path: Path, query: str, linked: bool, result_id: str
+) -> None:
+    seen: list[httpx.Request] = []
+    store = _linked_store(tmp_path) if linked else TelegramStore(tmp_path / "tg.sqlite")
+    asyncio.run(handle_inline(_inline_update(query), _recording_bot(seen), store))
+    ((_, payload),) = _calls(seen)
+    assert payload["results"][0]["id"] == result_id and payload["is_personal"] is True
+    store.close()
+
+
+@pytest.mark.parametrize("by_tap", [True, False])
+def test_the_sent_card_is_answered_exactly_once(tmp_path: Path, by_tap: bool) -> None:
+    store, token, _ = _asked(tmp_path, "weather in tel aviv")
     bot_seen: list[httpx.Request] = []
     serve_seen: list[httpx.Request] = []
     bot = _recording_bot(bot_seen)
     airlie = _recording_serve(serve_seen, events=[{"type": "text-delta", "delta": "sunny"}])
-    store = _linked_store(tmp_path)
-
-    async def run() -> None:
-        await handle_inline(_inline_update(), bot, airlie, store)
-
-    try:
-        asyncio.run(run())
-    finally:
-        store.close()
-        asyncio.run(airlie.close())
-        asyncio.run(bot.close())
-    (_, payload) = _calls(bot_seen)[0]
-    assert payload["cache_time"] == 300
-
-
-def test_every_inline_answer_is_personal_so_results_never_cross_users(tmp_path: Path) -> None:
-    """An inline answer the bot does not mark personal is cached per query and served to every user
-    who asks the same thing. Every path out of handle_inline — refusal, hint, the answer — must carry
-    is_personal, or one person's private reply reaches another."""
-    bot_seen: list[httpx.Request] = []
-    bot = _recording_bot(bot_seen)
-    airlie = _recording_serve([], events=[{"type": "text-delta", "delta": "private answer"}])
-    linked = _linked_store(tmp_path)
-    unlinked = TelegramStore(tmp_path / "other.sqlite")
-
-    async def run() -> None:
-        # refusal: an unlinked asker
-        await handle_inline(_inline_update(), bot, airlie, unlinked)
-        # hint: a mention with no words
-        await handle_inline(_inline_update(""), bot, airlie, linked)
-        # the answer itself
-        await handle_inline(_inline_update("secret question"), bot, airlie, linked)
-
-    try:
-        asyncio.run(run())
-    finally:
-        linked.close()
-        unlinked.close()
-        asyncio.run(airlie.close())
-        asyncio.run(bot.close())
-    answers = [payload for method, payload in _calls(bot_seen) if method == "answerInlineQuery"]
-    assert len(answers) == 3, "one answer per path: refusal, hint, answer"
-    assert all(payload.get("is_personal") is True for payload in answers), (
-        "every inline answer must be personal: a cached non-personal result crosses users"
-    )
-
-
-def test_handle_inline_refuses_when_the_account_is_not_linked(tmp_path: Path) -> None:
-    bot_seen: list[httpx.Request] = []
-    serve_seen: list[httpx.Request] = []
-    bot = _recording_bot(bot_seen)
-    airlie = _recording_serve(serve_seen)
-    store = TelegramStore(tmp_path / "tg.sqlite")
-
-    async def run() -> None:
-        await handle_inline(_inline_update(), bot, airlie, store)
-
-    try:
-        asyncio.run(run())
-    finally:
-        store.close()
-        asyncio.run(airlie.close())
-        asyncio.run(bot.close())
-    assert serve_seen == [], "an unlinked asker never reaches airlie"
-    (_, payload) = _calls(bot_seen)[0]
-    results = payload["results"]
-    assert len(results) == 1
-    assert "link" in results[0]["input_message_content"]["message_text"]
-
-
-def test_handle_inline_never_raises_when_airlie_is_down(tmp_path: Path) -> None:
-    bot_seen: list[httpx.Request] = []
-    serve_seen: list[httpx.Request] = []
-    bot = _recording_bot(bot_seen)
-    airlie = _recording_serve(serve_seen, status=503)
-    store = _linked_store(tmp_path)
-
-    async def run() -> None:
-        await handle_inline(_inline_update(), bot, airlie, store)  # must not raise
-
-    try:
-        asyncio.run(run())
-    finally:
-        store.close()
-        asyncio.run(airlie.close())
-        asyncio.run(bot.close())
-    (method, payload) = _calls(bot_seen)[0]
-    assert method == "answerInlineQuery"
-    assert "503" in payload["results"][0]["input_message_content"]["message_text"]
-
-
-# ---- the answer window ----
-
-
-def test_a_mention_only_query_gets_the_hint_and_runs_no_turn(tmp_path: Path) -> None:
-    """A name with no words is not a question: the summon answers the hint article and spends no turn,
-    so a bare mention cannot greet the person back with a full reply to nothing."""
-    serve_seen: list[httpx.Request] = []
-    airlie = _recording_serve(serve_seen)
-    bot_seen: list[httpx.Request] = []
-    bot = _recording_bot(bot_seen)
-    store = TelegramStore(tmp_path / "tg.sqlite")
-    store.save_account("111", "u-1", "raw")
-    update = Update(
+    chosen = Update(
         telegram_user_id="111",
         chat_id="",
-        kind="inline_query",
-        inline_query_id="iq-1",
-        inline_query_text="",
+        kind="chosen_inline_result",
+        chosen_result_id=token,
+        inline_message_id="im-1",
+    )
+    tap = Update(
+        telegram_user_id="111",
+        chat_id="",
+        kind="callback_query",
+        callback_id="cb-1",
+        callback_data=f"ask:{token}",
+        inline_message_id="im-1",
     )
 
     async def run() -> None:
-        await handle_inline(update, bot, airlie, store)
+        first, second = (tap, chosen) if by_tap else (chosen, tap)
+        for update in (first, second):
+            handler = handle_ask if update is tap else handle_chosen
+            await handler(update, bot, airlie, store)
 
-    try:
-        asyncio.run(run())
-    finally:
-        store.close()
-        asyncio.run(airlie.close())
-        asyncio.run(bot.close())
-    assert serve_seen == []
-    answered = [p for m, p in _calls(bot_seen) if m == "answerInlineQuery"][0]
-    assert answered["results"][0]["id"] == "airlie-hint"
+    asyncio.run(run())
+    store.close()
+    assert len(serve_seen) == 1
+    ((_, edit),) = [c for c in _calls(bot_seen) if c[0] == "editMessageText"]
+    assert edit["inline_message_id"] == "im-1" and "sunny" in json.dumps(edit)
 
 
-def test_concurrent_retries_of_the_same_summon_share_one_turn_and_one_delivery(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A picker that has not resolved re-sends the query. Every copy of one ask must ride the turn
-    already in flight, so the private chat receives one delivery, not one per retry."""
-    from airlie.serve.telegram import summon
-
-    monkeypatch.setattr(summon, "ANSWER_DEADLINE_S", 0.0)
+def test_someone_elses_tap_runs_nothing(tmp_path: Path) -> None:
+    store, token, _ = _asked(tmp_path, "private question")
+    store.save_account("222", "u-2", "tok-2")
     serve_seen: list[httpx.Request] = []
-    airlie = _recording_serve(serve_seen, events=[{"type": "text-delta", "delta": "pong"}])
-    bot_seen: list[httpx.Request] = []
-    bot = _recording_bot(bot_seen)
-    store = TelegramStore(tmp_path / "tg.sqlite")
-    store.save_account("111", "u-1", "raw")
-    summon._INFLIGHT.clear()
-    summon._DELIVERIES.clear()
-
-    async def run() -> None:
-        await asyncio.gather(
-            handle_inline(_inline_update("same ask"), bot, airlie, store),
-            handle_inline(_inline_update("same ask"), bot, airlie, store),
-        )
-        await asyncio.sleep(0.05)  # let the single background delivery finish
-
-    try:
-        asyncio.run(run())
-    finally:
-        store.close()
-        asyncio.run(airlie.close())
-        asyncio.run(bot.close())
-        summon._INFLIGHT.clear()
-        summon._DELIVERIES.clear()
-    assert len(serve_seen) == 1, "retries of one ask must share a single turn"
-    sends = [payload for method, payload in _calls(bot_seen) if method == "sendMessage"]
-    assert len(sends) == 1, "one ask must deliver once"
-
-
-def test_a_turn_that_misses_the_window_answers_thinking_and_delivers_in_the_background(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A real engine outlives Telegram's answer window. With the window closed before the turn lands,
-    the summon answers the thinking article inside the window and the full reply goes to the private
-    chat afterwards, which has no window."""
-    from airlie.serve.telegram import summon
-
-    monkeypatch.setattr(summon, "ANSWER_DEADLINE_S", 0.0)
-    bot_seen: list[httpx.Request] = []
-    bot = _recording_bot(bot_seen)
-    airlie = _recording_serve([], events=[{"type": "text-delta", "delta": "pong"}])
-    store = TelegramStore(tmp_path / "tg.sqlite")
-    store.save_account("111", "u-1", "raw")
-
-    async def run() -> None:
-        await handle_inline(_inline_update(), bot, airlie, store)
-        await asyncio.sleep(0.05)  # let the background delivery finish inside the same loop
-
-    try:
-        asyncio.run(run())
-    finally:
-        store.close()
-        asyncio.run(airlie.close())
-        asyncio.run(bot.close())
-    methods = [method for method, _ in _calls(bot_seen)]
-    assert "answerInlineQuery" in methods
-    answered = [p for m, p in _calls(bot_seen) if m == "answerInlineQuery"][0]
-    assert answered["results"][0]["id"] == "airlie-thinking"
-    sent = [p for m, p in _calls(bot_seen) if m == "sendMessage"]
-    assert sent and sent[0]["text"] == "pong" and sent[0]["chat_id"] == "111"
-
-
-def test_a_turn_that_lands_inside_the_window_answers_with_it_and_sends_nothing_extra(
-    tmp_path: Path,
-) -> None:
-    bot_seen: list[httpx.Request] = []
-    bot = _recording_bot(bot_seen)
-    airlie = _recording_serve([], events=[{"type": "text-delta", "delta": "pong"}])
-    store = TelegramStore(tmp_path / "tg.sqlite")
-    store.save_account("111", "u-1", "raw")
-
-    async def run() -> None:
-        await handle_inline(_inline_update(), bot, airlie, store)
-
-    try:
-        asyncio.run(run())
-    finally:
-        store.close()
-        asyncio.run(airlie.close())
-        asyncio.run(bot.close())
-    answered = [p for m, p in _calls(bot_seen) if m == "answerInlineQuery"][0]
-    assert "pong" in answered["results"][0]["input_message_content"]["message_text"]
-    assert not [m for m, _ in _calls(bot_seen) if m == "sendMessage"]
-
-
-# ---- handle_chosen ----
-
-
-def test_handle_chosen_logs_and_sends_nothing(caplog: pytest.LogCaptureFixture) -> None:
-    # The signature carries no outbound seam at all: a chosen result is a receipt, so the only thing
-    # this can do is log it.
-    update = Update(telegram_user_id="111", chat_id="", kind="chosen_inline_result")
-    with caplog.at_level(logging.INFO):
-        asyncio.run(handle_chosen(update))
-    assert "111" in caplog.text
+    tap = Update(
+        telegram_user_id="222",
+        chat_id="",
+        kind="callback_query",
+        callback_id="cb-1",
+        callback_data=f"ask:{token}",
+        inline_message_id="im-1",
+    )
+    asyncio.run(handle_ask(tap, _recording_bot([]), _recording_serve(serve_seen), store))
+    assert serve_seen == [] and store.confirmation(token) is not None
+    store.close()
