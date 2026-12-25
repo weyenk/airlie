@@ -111,7 +111,13 @@ async def _turn(airlie: AirlieClient, token: str, text: str) -> str:
     body = {"id": thread_id, "kind": "plain", "messages": [message]}
     parts: list[str] = []
     async for event in airlie.stream("/v1/airlie/chat/turn", token, body):
-        if event.get("type") == "text-delta":
+        kind = event.get("type", "")
+        if kind == "text-delta":
             # The deltas carry `delta`; `text` is the message part's field, not the event's.
             parts.append(str(event.get("delta", "")))
+        elif kind == "error":
+            # A failed turn must not be silent: the loop stays quiet on purpose, but the operator's
+            # log is where a bot-to-bot exchange dying gets explained.
+            log.warning("bot-to-bot turn failed: %s", event.get("errorText", ""))
+            return ""
     return "".join(parts).strip()
