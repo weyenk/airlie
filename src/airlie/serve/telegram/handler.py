@@ -27,6 +27,8 @@ from airlie.serve.telegram.clients import (
     TelegramAPI,
     TelegramBot,
 )
+from airlie.serve.telegram.markdown import plain_for_speech
+from airlie.serve.telegram.speech import MAX_SPEECH_CHARS
 from airlie.serve.telegram.store import ChatRow, TelegramStore, TopicChatRow
 
 log = logging.getLogger("airlie.telegram")
@@ -141,6 +143,7 @@ class Handler:
         airlie: AirlieClient,
         store: TelegramStore,
         voice: Any = None,
+        speech: Any = None,
         provisioned: dict[str, str] | None = None,
         telegram_cfg: TelegramSpec | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -150,6 +153,7 @@ class Handler:
         self.airlie = airlie
         self.store = store
         self.voice = voice
+        self.speech = speech
         self.provisioned = provisioned or {}
         self.cfg = telegram_cfg or TelegramSpec()
         self._clock = clock
@@ -534,19 +538,23 @@ class Handler:
         with telegram.topics.enabled off a forum chat streams in General like any other chat."""
         return update.message_thread_id if self.cfg.topics.enabled else 0
 
-    async def _final_send(self, update: Update, reply: str) -> None:
+    async def _final_send(self, update: Update, reply: str, *, via_voice: bool = False) -> None:
         """The copy the person keeps: a rich message when enabled (its plain fallback rides inside),
-        else one sendMessage in the topic the question was asked in."""
+        else one sendMessage in the topic the question was asked in. When the question arrived as a
+        voice note and voice replies are configured, the copy comes back spoken too — after the text,
+        which is the copy that always arrives."""
         if self.cfg.rich.enabled:
             await rich.reply(self.bot, update, reply, thread_id=self._topic_thread(update))
-            return
-        await self.bot.send_message(
-            update.chat_id,
-            reply[:MAX_MESSAGE],
-            **topics.thread_target(update, enabled=self.cfg.topics.enabled),
-        )
+        else:
+            await self.bot.send_message(
+                update.chat_id,
+                reply[:MAX_MESSAGE],
+                **topics.thread_target(update, enabled=self.cfg.topics.enabled),
+            )
+        if via_voice:
+            await self._maybe_speak(update, reply)
 
-    async def _turn(self, update: Update, account: Any, text: str) -> None:
+    async def _turn(self, update: Update, account: Any, text: str, *, via_voice: bool = False) -> None:
         base = self._chat_row(update, account)
         row = await self._row_for(update, base)
         selection = base.selection
@@ -556,11 +564,13 @@ class Handler:
                 "POST", f"/v1/squads/{name}/run", account.airlie_token, body={"brief": text}
             )
             assert isinstance(report, dict)
-            await self._final_send(update, str(report.get("text", ""))[:MAX_MESSAGE])
+            await self._final_send(update, str(report.get("text", ""))[:MAX_MESSAGE], via_voice=via_voice)
             self.store.set_selection(base, "")
             return
         prefix = f"@{selection.split(':', 1)[1]} " if selection.startswith("agent:") else ""
-        await self._stream_turn(update, account, row, f"{prefix}{text}", model=base.model)
+        await self._stream_turn(
+            update, account, row, f"{prefix}{text}", model=base.model, via_voice=via_voice
+        )
 
     async def _attachment(self, update: Update, account: Any) -> None:
         file_id = update.photo_file_id or update.voice_file_id or update.document_file_id
@@ -577,7 +587,7 @@ class Handler:
             text = await self._transcribe_voice(data, update, voice_name)
             if text is None:
                 return
-            await self._turn(update, account, text)
+            await self._turn(update, account, text, via_voice=True)
             return
         base = self._chat_row(update, account)
         row = await self._row_for(update, base)
@@ -617,6 +627,37 @@ class Handler:
         await self._send(update, f"(voice) {transcript.text}")
         return str(transcript.text)
 
+    async def _maybe_speak(self, update: Update, reply: str) -> None:
+        """The voice-note echo: the sender spoke, so the answer comes back spoken too. Every failure
+        here costs the echo and nothing else — the text reply already went out, and it is the copy the
+        person keeps — so a refusal is logged, never sent."""
+        if self.speech is None or not self.speech.configured():
+            return
+        plain = plain_for_speech(reply)
+        if not plain.strip():
+            return
+        if len(plain) > MAX_SPEECH_CHARS:
+            log.info(
+                "voice reply skipped in chat %s: %d characters is over the %d this speaks",
+                update.chat_id,
+                len(plain),
+                MAX_SPEECH_CHARS,
+            )
+            return
+        try:
+            audio = await self.speech.speak(plain)
+        except RuntimeError as e:
+            log.warning("voice reply refused in chat %s: %s", update.chat_id, e)
+            return
+        try:
+            await self.bot.send_voice(
+                update.chat_id,
+                audio,
+                **topics.thread_target(update, enabled=self.cfg.topics.enabled),
+            )
+        except TelegramAPI as e:
+            log.warning("voice reply not delivered in chat %s: %s", update.chat_id, e)
+
     async def _stream_turn(
         self,
         update: Update,
@@ -626,6 +667,7 @@ class Handler:
         *,
         model: str = "",
         files: list[dict[str, Any]] | None = None,
+        via_voice: bool = False,
     ) -> None:
         if self.store.turn_running(row.thread_id):
             await self._send(update, "That chat has a turn running; wait for its reply.")
@@ -685,7 +727,7 @@ class Handler:
             # and the only sign the press worked when nothing had been written yet.
             reply = f"{reply}\n\n(stopped)".strip()
         if reply:
-            await self._final_send(update, reply)
+            await self._final_send(update, reply, via_voice=via_voice)
 
     # ---- streamed previews ----
     async def _open_draft(self, chat_id: str, draft_id: int, draft: _Draft, thread_id: int = 0) -> None:

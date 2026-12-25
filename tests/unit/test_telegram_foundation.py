@@ -27,7 +27,7 @@ from airlie.config.schema import (
     TelegramTopicsSpec,
 )
 from airlie.serve.telegram.app import parse_update
-from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramBot
+from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
 from airlie.serve.telegram.handler import Update
 from airlie.serve.telegram.store import BusinessConnection, ManagedBot, TelegramStore, TopicChatRow
 
@@ -404,6 +404,54 @@ def test_send_message_carries_thread_and_connection_only_when_set() -> None:
     assert "business_connection_id" not in threaded
     assert behalf["business_connection_id"] == "bc-1"
     assert "message_thread_id" not in behalf
+
+
+def test_send_voice_uploads_the_ogg_as_a_voice_part() -> None:
+    """A voice note rides up as multipart, not JSON: Telegram renders it as a voice bubble only when
+    the part carries the OGG/Opus bytes themselves, named and typed as such. The thread key rides the
+    form only when set, like every other send."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 7}})
+
+    bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+
+    async def sends() -> None:
+        await bot.send_voice(222, b"OggS\x00\x02opus-bytes")
+        await bot.send_voice(222, b"OggS\x00\x02opus-bytes", message_thread_id=9)
+
+    try:
+        asyncio.run(sends())
+    finally:
+        asyncio.run(bot.close())
+    assert seen[0].url.path.endswith("/sendVoice")
+    assert seen[0].method == "POST"
+    assert seen[0].headers["content-type"].startswith("multipart/form-data")
+    plain, threaded = (request.content for request in seen)
+    assert b'name="voice"' in plain
+    assert b'filename="voice.ogg"' in plain
+    assert b"audio/ogg" in plain
+    assert b"OggS" in plain
+    assert b'name="message_thread_id"' not in plain
+    assert b'name="message_thread_id"' in threaded
+
+
+def test_a_voice_send_the_bot_api_refuses_raises_naming_it() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"ok": False, "description": "wrong file type"})
+
+    bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+
+    async def send() -> None:
+        with pytest.raises(TelegramAPI, match="wrong file type"):
+            await bot.send_voice(222, b"OggS")
+
+    try:
+        asyncio.run(send())
+    finally:
+        asyncio.run(bot.close())
 
 
 def test_a_markdown_refusal_still_sends_the_reply_in_its_thread() -> None:

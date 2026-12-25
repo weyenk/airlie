@@ -30,6 +30,7 @@ from airlie.serve.telegram.errors import TelegramError
 from airlie.serve.telegram.handler import Handler, Update
 from airlie.serve.telegram.polling import poll_updates
 from airlie.serve.telegram.session import bot_token, credential_env, state_path, webhook_secret
+from airlie.serve.telegram.speech import VoiceReplies
 from airlie.serve.telegram.store import TelegramStore
 
 log = logging.getLogger("airlie.telegram")
@@ -214,12 +215,14 @@ def create_app(
     bot = TelegramBot(token, transport=bot_transport, timeout=cfg.telegram.poll_timeout + 15)
     airlie = AirlieClient(cfg.telegram.serve_url, transport=airlie_transport)
     voice = VoiceNotes(cfg.telegram.audio, creds)
+    speech = VoiceReplies(cfg.telegram.audio, creds)
     provisioned = {u.telegram_user_id: u.airlie_user_id for u in cfg.telegram.users}
     handler = Handler(
         bot=bot,
         airlie=airlie,
         store=state,
         voice=voice,
+        speech=speech,
         provisioned=provisioned,
         telegram_cfg=cfg.telegram,
     )
@@ -299,6 +302,7 @@ async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -
         airlie=airlie,
         store=state,
         voice=VoiceNotes(cfg.telegram.audio, creds),
+        speech=VoiceReplies(cfg.telegram.audio, creds),
         provisioned=provisioned,
         telegram_cfg=cfg.telegram,
     )

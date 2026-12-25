@@ -574,6 +574,47 @@ class TelegramUserSpec(Strict):
     airlie_user_id: str = Field(min_length=1, max_length=128)
 
 
+class TelegramAudioReplySpec(Strict):
+    """Voice replies: when what arrived was a voice note, the answer goes back as a voice note too.
+
+    The knobs mirror ``telegram.audio``'s, and an empty ``base_url`` or ``api_key_env`` inherits the
+    one ``telegram.audio`` carries — one engine usually serves both directions.
+    """
+
+    provider: str = Field(
+        default="",
+        description="media provider name from airlie.media.providers (an OpenAI-compatible speech "
+        "engine such as openai_speech); empty (the default) answers a voice note with text only, "
+        "as it always has",
+    )
+    model: str = Field(
+        default="",
+        description="the speech model the engine is asked for (e.g. Kokoro-82M-bf16 on omlx); sent "
+        "only when set, so an engine holding its own default can be left unconfigured",
+    )
+    voice: str = Field(
+        default="",
+        description="the engine's voice name (e.g. af_heart for Kokoro); sent only when set, so an "
+        "engine holding its own default can be left unconfigured",
+    )
+    speed: float | None = Field(
+        default=None,
+        ge=0.1,
+        le=10.0,
+        description="speech rate, 1.0 normal; sent only when set, so an engine's own default stands",
+    )
+    base_url: str = Field(
+        default="",
+        description="the engine's OpenAI-compatible root; empty (the default) inherits "
+        "telegram.audio.base_url — one engine usually serves both directions",
+    )
+    api_key_env: str = Field(
+        default="",
+        description="name of the variable holding the bearer token; empty (the default) inherits "
+        "telegram.audio.api_key_env",
+    )
+
+
 class TelegramAudioSpec(Strict):
     """Voice notes a Telegram sender's microphone captures: transcribed before the turn runs, so the
     model receives text like any typed message."""
@@ -598,6 +639,11 @@ class TelegramAudioSpec(Strict):
         default="AIRLIE_TELEGRAM_AUDIO_API_KEY",
         description="name of the variable holding the bearer token for base_url, read from the process "
         "environment or telegram.env like the bot token; unset means the endpoint needs none",
+    )
+    reply: TelegramAudioReplySpec = Field(
+        default_factory=TelegramAudioReplySpec,
+        description="voice replies: the spoken echo of a voice note's answer; provider empty means "
+        "replies stay text-only",
     )
 
 

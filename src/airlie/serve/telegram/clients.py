@@ -138,6 +138,39 @@ class TelegramBot:
             payload["message_thread_id"] = message_thread_id
         await self.call("sendMessageDraft", **payload)
 
+    async def send_voice(
+        self,
+        chat_id: int | str,
+        audio: bytes,
+        *,
+        filename: str = "voice.ogg",
+        message_thread_id: int | None = None,
+    ) -> Any:
+        """One voice note as OGG/Opus bytes, uploaded as the ``voice`` part of a multipart body.
+
+        Telegram renders the upload as a voice bubble only when the bytes are OGG/Opus (and small
+        enough to be one), so the caller synthesizes into that shape — the multipart body is the whole
+        contract here. `message_thread_id` lands it in a forum topic like `send_message` does.
+        """
+        payload: dict[str, Any] = {"chat_id": chat_id}
+        topic = REPLY_TOPIC.get()
+        if not message_thread_id and topic and topic[0] == str(chat_id):
+            message_thread_id = topic[1]
+        if message_thread_id:
+            payload["message_thread_id"] = message_thread_id
+        files = {"voice": (filename, audio, "audio/ogg")}
+        try:
+            response = await self._client.post("/sendVoice", data=payload, files=files)
+        except httpx.HTTPError as e:
+            raise TelegramAPI(f"telegram sendVoice failed: {type(e).__name__}") from e
+        try:
+            data = response.json()
+        except ValueError as e:
+            raise TelegramAPI(f"telegram sendVoice answered non-JSON ({response.status_code})") from e
+        if response.status_code != 200 or not data.get("ok"):
+            raise TelegramAPI(f"telegram sendVoice failed: {data.get('description', response.status_code)}")
+        return data.get("result")
+
     async def send_chat_action(
         self, chat_id: int | str, action: str = "typing", message_thread_id: int = 0
     ) -> None:

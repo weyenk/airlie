@@ -11,7 +11,13 @@ import pytest
 
 from airlie.auth.principal import Resolver
 from airlie.auth.store import AuthStore
-from airlie.config.schema import TelegramAudioSpec, TelegramRichSpec, TelegramSpec, TelegramUserSpec
+from airlie.config.schema import (
+    TelegramAudioReplySpec,
+    TelegramAudioSpec,
+    TelegramRichSpec,
+    TelegramSpec,
+    TelegramUserSpec,
+)
 from airlie.serve.telegram.app import SECRET_HEADER, create_app, parse_update
 from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
 from airlie.serve.telegram.errors import TelegramError
@@ -436,6 +442,272 @@ class TestWebhookApp:
         assert any("did the trade go through" in text for _, text in bot.sent)
         state.close()
 
+    def test_a_voice_note_answered_when_replies_are_configured_comes_back_as_a_voice_note_too(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The voice path end to end, both directions: the spoken note is transcribed into the turn,
+        and the turn's answer — stripped of its Markdown — is synthesized back as OGG/Opus and sent as
+        a voice note after the text. The outbound adapter is the real one, so a wire it cannot answer
+        on fails this."""
+        import asyncio
+        import json
+
+        import httpx
+
+        from airlie.media.providers.openai_speech import OpenAISpeechEngine
+        from airlie.serve.telegram import speech as speech_module
+        from airlie.serve.telegram.audio import VoiceTranscript
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.speech import VoiceReplies
+        from airlie.serve.telegram.store import TelegramStore
+
+        OPUS = b"OggS\x00\x02opus-bytes"
+        tts: list[httpx.Request] = []
+
+        def engine(request: httpx.Request) -> httpx.Response:
+            tts.append(request)
+            return httpx.Response(200, content=OPUS, headers={"content-type": "audio/opus"})
+
+        monkeypatch.setattr(
+            speech_module,
+            "get_engine",
+            lambda name: OpenAISpeechEngine(transport=httpx.MockTransport(engine)),
+        )
+        monkeypatch.setenv("AIRLIE_TELEGRAM_AUDIO_API_KEY", "tts-key")
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[tuple[str, str]] = []
+                self.voices: list[tuple[str, bytes]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                self.sent.append((str(chat_id), text))
+
+            async def send_voice(self, chat_id, audio, message_thread_id=None):
+                self.voices.append((str(chat_id), audio))
+
+            async def get_file(self, file_id):
+                return {"file_path": "voice/1.ogg"}
+
+            async def download_file(self, path):
+                return b"OggS\x00\x02opus-bytes"
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
+                return None
+
+        class FakeVoice:
+            def configured(self) -> bool:
+                return True
+
+            async def transcribe(self, audio: bytes, *, name: str) -> VoiceTranscript:
+                return VoiceTranscript("did the trade go through")
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                return {}
+
+            async def stream(self, path, token, body):
+                yield {"type": "text-delta", "delta": "**the** trade cleared"}
+
+        speech = VoiceReplies(
+            TelegramAudioSpec(
+                provider="openai_transcription",
+                base_url="http://engine:8000/v1",
+                reply=TelegramAudioReplySpec(
+                    provider="openai_speech", model="Kokoro-82M-bf16", voice="af_heart"
+                ),
+            )
+        )
+        bot = FakeBot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(
+            telegram_cfg=PLAIN,
+            bot=bot,
+            airlie=FakeAirlie(),
+            store=state,
+            voice=FakeVoice(),
+            speech=speech,
+            provisioned={"111": "u-1"},
+        )
+
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", voice_file_id="v1")))
+
+        assert len(tts) == 1
+        assert tts[0].url.path == "/v1/audio/speech"
+        spoken = json.loads(tts[0].content)
+        assert spoken["input"] == "the trade cleared"  # the Markdown came off before synthesis
+        assert spoken["model"] == "Kokoro-82M-bf16"
+        assert spoken["voice"] == "af_heart"
+        assert spoken["response_format"] == "opus"
+        assert tts[0].headers["authorization"] == "Bearer tts-key"  # inherited from telegram.audio
+        assert bot.voices == [("222", OPUS)]
+        assert any("trade cleared" in text for _, text in bot.sent)  # the text still went out
+        state.close()
+
+    def test_a_typed_message_gets_no_voice_reply_even_when_replies_are_configured(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Voice out is the echo of a voice in: a typed question is answered in text alone."""
+        import asyncio
+
+        import httpx
+
+        from airlie.media.providers.openai_speech import OpenAISpeechEngine
+        from airlie.serve.telegram import speech as speech_module
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.speech import VoiceReplies
+        from airlie.serve.telegram.store import TelegramStore
+
+        spoken: list[httpx.Request] = []
+
+        def engine(request: httpx.Request) -> httpx.Response:
+            spoken.append(request)
+            return httpx.Response(200, content=b"OggS", headers={"content-type": "audio/opus"})
+
+        monkeypatch.setattr(
+            speech_module,
+            "get_engine",
+            lambda name: OpenAISpeechEngine(transport=httpx.MockTransport(engine)),
+        )
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.voices: list[tuple[str, bytes]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                return None
+
+            async def send_voice(self, chat_id, audio, message_thread_id=None):
+                self.voices.append((str(chat_id), audio))
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
+                return None
+
+        class FakeAirlie:
+            async def stream(self, path, token, body):
+                yield {"type": "text-delta", "delta": "the trade cleared"}
+
+        speech = VoiceReplies(
+            TelegramAudioSpec(
+                provider="openai_transcription",
+                base_url="http://engine:8000/v1",
+                reply=TelegramAudioReplySpec(provider="openai_speech"),
+            )
+        )
+        bot = FakeBot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(
+            telegram_cfg=PLAIN,
+            bot=bot,
+            airlie=FakeAirlie(),
+            store=state,
+            voice=None,
+            speech=speech,
+            provisioned={"111": "u-1"},
+        )
+
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="what cleared")))
+
+        assert spoken == []
+        assert bot.voices == []
+        state.close()
+
+    def test_a_voice_reply_that_cannot_be_synthesized_leaves_the_text_reply_unhurmed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The text is the copy the person keeps; an unreachable speech engine costs the echo only —
+        never the answer, and never a failed update."""
+        import asyncio
+
+        import httpx
+
+        from airlie.serve.telegram import speech as speech_module
+        from airlie.serve.telegram.audio import VoiceTranscript
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.speech import VoiceReplies
+        from airlie.serve.telegram.store import TelegramStore
+
+        class BrokenEngine:
+            async def generate_speech(self, req):
+                request = httpx.Request("POST", "http://engine:8000/v1/audio/speech")
+                raise httpx.ConnectError("refused", request=request)
+
+        monkeypatch.setattr(speech_module, "get_engine", lambda name: BrokenEngine())
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[tuple[str, str]] = []
+                self.voices: list[tuple[str, bytes]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                self.sent.append((str(chat_id), text))
+
+            async def send_voice(self, chat_id, audio, message_thread_id=None):
+                self.voices.append((str(chat_id), audio))
+
+            async def get_file(self, file_id):
+                return {"file_path": "voice/1.ogg"}
+
+            async def download_file(self, path):
+                return b"OggS\x00\x02opus-bytes"
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
+                return None
+
+        class FakeVoice:
+            def configured(self) -> bool:
+                return True
+
+            async def transcribe(self, audio: bytes, *, name: str) -> VoiceTranscript:
+                return VoiceTranscript("did the trade go through")
+
+        class FakeAirlie:
+            async def stream(self, path, token, body):
+                yield {"type": "text-delta", "delta": "the trade cleared"}
+
+        speech = VoiceReplies(
+            TelegramAudioSpec(
+                provider="openai_transcription",
+                base_url="http://engine:8000/v1",
+                reply=TelegramAudioReplySpec(provider="openai_speech"),
+            )
+        )
+        bot = FakeBot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(
+            telegram_cfg=PLAIN,
+            bot=bot,
+            airlie=FakeAirlie(),
+            store=state,
+            voice=FakeVoice(),
+            speech=speech,
+            provisioned={"111": "u-1"},
+        )
+
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", voice_file_id="v1")))
+
+        assert any("trade cleared" in text for _, text in bot.sent)
+        assert bot.voices == []
+        state.close()
+
     @pytest.mark.parametrize(
         ("message", "file_path", "expected"),
         [
@@ -488,7 +760,8 @@ class TestWebhookApp:
     def test_both_transports_hand_the_voice_path_the_key_from_telegram_env(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A key that lives only in telegram.env has to reach VoiceNotes from the webhook and from polling."""
+        """A key that lives only in telegram.env has to reach VoiceNotes and VoiceReplies from the
+        webhook and from polling."""
         import asyncio
 
         from airlie.serve.telegram import app as app_module
@@ -500,14 +773,20 @@ class TestWebhookApp:
         monkeypatch.setattr(session, "telegram_dotenv_path", lambda: dotenv)
         monkeypatch.delenv("AIRLIE_TELEGRAM_AUDIO_API_KEY", raising=False)
         keys: list[str | None] = []
+        speech_keys: list[str | None] = []
 
         def voice_notes(spec, env=None):
             keys.append((env or {}).get(spec.api_key_env))
+
+        def speech_replies(spec, env=None):
+            name = spec.reply.api_key_env.strip() or spec.api_key_env.strip()
+            speech_keys.append((env or {}).get(name))
 
         async def no_updates(*args, **kwargs):
             return None
 
         monkeypatch.setattr(app_module, "VoiceNotes", voice_notes)
+        monkeypatch.setattr(app_module, "VoiceReplies", speech_replies)
         monkeypatch.setattr(app_module, "poll_updates", no_updates)
         config = make_cfg(tmp_path, public_url="", state_file=tmp_path / "tg.sqlite")
 
@@ -516,6 +795,7 @@ class TestWebhookApp:
         asyncio.run(app_module.run_polling(config))
 
         assert keys == ["file-key", "file-key"]
+        assert speech_keys == ["file-key", "file-key"]
         state.close()
 
     def test_a_turn_sends_the_stream_text_back(self, tmp_path: Path) -> None:

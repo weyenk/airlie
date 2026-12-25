@@ -50,15 +50,12 @@ class DeepgramSpeechEngine:
     async def generate_speech(self, req: SpeechRequest) -> SpeechResult:
         """Generate speech using Deepgram's API.
 
-        This is a placeholder implementation. Full implementation would:
+        Not implemented, and it says so: mock audio uploaded as a voice note would be noise dressed as
+        the agent's answer. Full implementation would:
         1. POST to /v1/speak
         2. Return audio bytes (binary response)
         """
-        # Placeholder: return mock audio
-        return SpeechResult(
-            audio=b"mock_deepgram_audio_for_" + req.text.encode()[:100],
-            format=req.response_format,
-        )
+        raise NotImplementedError("Deepgram speech generation is not implemented yet")
 
     async def transcribe(self, req: TranscriptionRequest) -> TranscriptionResult:
         """Deepgram does not support transcription in this adapter."""

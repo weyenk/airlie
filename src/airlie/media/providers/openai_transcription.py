@@ -7,10 +7,11 @@ every deployment. The endpoint, key and model travel on the request rather than 
 ``airlie.media.providers`` binds one adapter per provider name at import time, so an instance cannot
 hold a per-deployment URL. See ``TranscriptionRequest``.
 
-Every other adapter in this package is still a structural placeholder (see
-PROVIDER_ADAPTERS_VERIFICATION_REPORT.md). This one is real because Telegram voice notes are turned into
-the model's next message by it, and a fabricated transcript is worse than a refused call — which is why
-the other transcription adapters raise ``NotImplementedError`` rather than return mock text.
+Every other adapter in this package except ``openai_speech`` is still a structural placeholder (see
+PROVIDER_ADAPTERS_VERIFICATION_REPORT.md). These two are real because Telegram voice notes are turned
+into the model's next message by one, and a Telegram voice reply is turned back into voice by the
+other — and a fabricated transcript or voice is worse than a refused call, which is why the other
+adapters in these two families raise ``NotImplementedError`` rather than return mock bytes.
 """
 
 from __future__ import annotations

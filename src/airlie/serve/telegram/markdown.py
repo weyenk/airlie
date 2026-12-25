@@ -31,6 +31,16 @@ _RULE = re.compile(r"^([-*_])(?:\s*\1){2,}$")
 _TASK = re.compile(r"^\[([ xX])\]\s*")
 """A task-list box: `- [x] done`, `- [ ] open`."""
 
+# plain_for_speech's stripping set: the inline constructs, marker by marker.
+_SPEECH_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_SPEECH_CODE = re.compile(r"`([^`]*)`")
+_SPEECH_STRIKE = re.compile(r"~~([^~]*)~~")
+_SPEECH_BOLD_STAR = re.compile(r"\*\*([^*]+)\*\*")
+_SPEECH_BOLD_UNDER = re.compile(r"__([^_]+)__")
+_SPEECH_ITALIC_STAR = re.compile(r"\*([^*]+)\*")
+_SPEECH_ITALIC_UNDER = re.compile(r"_([^_]+)_")
+_SPEECH_ESCAPE = re.compile(r"\\([_*\[\]()~`>#+\-=|{}.!\\])")
+
 
 def _escape_text(text: str) -> str:
     return _ESCAPE.sub(r"\\\1", text)
@@ -217,3 +227,66 @@ def _table_lines(rows: list[list[str]]) -> list[str]:
         padded = [c + " " * (widths[i] - len(row[i])) for i, c in enumerate(cells)]
         lines.append("  ".join(padded).rstrip())
     return lines
+
+
+def plain_for_speech(text: str) -> str:
+    """Model Markdown as words a voice engine reads: every marker taken out, every word kept.
+
+    A TTS engine speaks Markdown literally — ``**bold**`` comes out as "double star bold double star"
+    — so a reply about to be synthesized is stripped first. Fenced code keeps its body (a model
+    quoting a command means it to be read), a table becomes its cells in order, and constructs with no
+    words of their own (rules, list markers, task boxes) go quietly. What is left is the answer's
+    words and nothing else.
+    """
+    out: list[str] = []
+    in_fence = False
+    for line in text.split("\n"):
+        if _FENCE.match(line.strip()) is not None:
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            out.append(line)  # code is read as written; only the delimiter is markup
+            continue
+        stripped = line.strip()
+        if not stripped:
+            out.append("")
+            continue
+        if _RULE.match(stripped) or _TABLE_SEP.match(line):
+            continue  # a rule or a table's separator row carries no words
+        heading = _HEADING.match(line)
+        if heading is not None:
+            out.append(_speech_inline(heading.group(2).strip()))
+            continue
+        if stripped.startswith("|") and stripped.endswith("|"):
+            cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+            out.append(_speech_inline(", ".join(cells)))
+            continue
+        bullet = _BULLET.match(line)
+        if bullet is not None:
+            rest = line[bullet.end() :]
+            task = _TASK.match(rest)
+            out.append(_speech_inline(rest[task.end() :] if task else rest))
+            continue
+        ordered = _ORDERED.match(line)
+        if ordered is not None:
+            out.append(_speech_inline(line[ordered.end() :]))
+            continue
+        quote = _QUOTE.match(line)
+        if quote is not None:
+            out.append(_speech_inline(line[quote.end() :]))
+            continue
+        out.append(_speech_inline(line))
+    return "\n".join(out)
+
+
+def _speech_inline(text: str) -> str:
+    """One line of prose with its inline markers taken out: what is left is the words. Bold goes
+    before italic, or the single-marker pass would eat the double markers' middles."""
+    text = _SPEECH_LINK.sub(r"\1", text)
+    text = _SPEECH_CODE.sub(r"\1", text)
+    text = _SPEECH_STRIKE.sub(r"\1", text)
+    text = _SPEECH_BOLD_STAR.sub(r"\1", text)
+    text = _SPEECH_BOLD_UNDER.sub(r"\1", text)
+    text = _SPEECH_ITALIC_STAR.sub(r"\1", text)
+    text = _SPEECH_ITALIC_UNDER.sub(r"\1", text)
+    return _SPEECH_ESCAPE.sub(r"\1", text)

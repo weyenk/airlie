@@ -288,6 +288,35 @@ does not serve, and omlx answers `404` with the list of what it does serve), `co
 the endpoint is down, and `returned nothing` when it answers empty — an empty transcript is never passed to
 the model as though the person had said nothing.
 
+### Voice replies
+
+With `telegram.audio.reply.provider` set, a voice note is answered **with a voice note too**: the sender
+spoke, so the answer comes back spoken as well as written. The text reply always goes out first — it is
+the copy the person keeps — and the voice is the echo, so a synthesis failure costs the echo and nothing
+else (it is logged, not sent).
+
+```yaml
+telegram:
+  audio:
+    provider: "openai_transcription"  # the engine that reads the note
+    base_url: "http://engine:8000/v1"
+    model: "parakeet-tdt-0.6b-v3"
+    reply:
+      provider: "openai_speech"       # the engine that speaks the answer
+      model: "Kokoro-82M-bf16"        # sent only when set
+      voice: "af_heart"               # the engine's voice name
+      speed: 1.05                     # sent only when set
+      # base_url and api_key_env are inherited from telegram.audio when left empty —
+      # one engine (omlx on the Mac Studio) usually serves both directions
+```
+
+The answer is synthesized as OGG/Opus, because that is the only shape Telegram renders as a voice note,
+and the model's Markdown is stripped to its words first — an engine reads `**bold**` literally, and a
+link is read as its label without its URL. A reply over 3000 characters is left as text rather than
+truncated mid-sentence. `openai_speech` is the only speech adapter that is implemented; naming another
+one (`elevenlabs_speech`, `deepgram_speech`, …) leaves the reply text-only and says why in the
+adapter's log.
+
 ## Revoking access
 
 ```sh

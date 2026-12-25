@@ -50,15 +50,12 @@ class ElevenLabsSpeechEngine:
     async def generate_speech(self, req: SpeechRequest) -> SpeechResult:
         """Generate speech using ElevenLabs' API.
 
-        This is a placeholder implementation. Full implementation would:
+        Not implemented, and it says so: mock audio uploaded as a voice note would be noise dressed as
+        the agent's answer. Full implementation would:
         1. POST to /v1/text-to-speech/{voice_id}
         2. Return audio bytes (binary response)
         """
-        # Placeholder: return mock audio
-        return SpeechResult(
-            audio=b"mock_audio_data_for_" + req.text.encode()[:100],
-            format=req.response_format,
-        )
+        raise NotImplementedError("ElevenLabs speech generation is not implemented yet")
 
     async def transcribe(self, req: TranscriptionRequest) -> TranscriptionResult:
         """ElevenLabs does not support transcription in this adapter."""

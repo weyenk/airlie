@@ -14,7 +14,7 @@ import json
 import httpx
 
 from airlie.serve.telegram.clients import TelegramBot
-from airlie.serve.telegram.markdown import telegram_markdown
+from airlie.serve.telegram.markdown import plain_for_speech, telegram_markdown
 
 BOT = "123:abc-token"
 
@@ -101,6 +101,35 @@ class TestConversion:
     def test_an_already_escaped_backslash_does_not_break_the_output(self) -> None:
         # `\ ` is not a CommonMark escape, so the backslash is literal and MarkdownV2 needs it doubled.
         assert telegram_markdown("a \\ b") == "a \\\\ b"
+
+
+class TestPlainForSpeech:
+    """The reply stripped to words before a voice engine reads it: markers out, words kept. A TTS
+    engine speaks Markdown literally, so `**bold**` would come out as "double star bold double star"."""
+
+    def test_emphasis_and_headings_lose_their_markers(self) -> None:
+        assert plain_for_speech("**Bold** and *italic*") == "Bold and italic"
+        assert plain_for_speech("# Heading") == "Heading"
+        assert plain_for_speech("~~strike~~ and `code`") == "strike and code"
+
+    def test_a_link_keeps_its_label_and_loses_its_url(self) -> None:
+        assert plain_for_speech("see [docs](https://x.y)") == "see docs"
+
+    def test_a_table_becomes_its_cells_read_in_order(self) -> None:
+        assert plain_for_speech("| a | b |\n|---|---|\n| 1 | 2 |") == "a, b\n1, 2"
+
+    def test_fenced_code_keeps_its_body_and_loses_its_delimiters(self) -> None:
+        # A model quoting a command means it to be read; only the delimiter is markup.
+        assert plain_for_speech("```python\nx = 1\n```") == "x = 1"
+
+    def test_bullets_tasks_and_quotes_keep_their_words(self) -> None:
+        assert plain_for_speech("- one\n- [x] done\n> quoted") == "one\ndone\nquoted"
+
+    def test_a_rule_goes_quietly(self) -> None:
+        assert plain_for_speech("above.\n\n---\n\nbelow.") == "above.\n\n\nbelow."
+
+    def test_an_escape_reads_as_its_character(self) -> None:
+        assert plain_for_speech(r"a \* b") == "a * b"
 
 
 class TestSend:

@@ -181,6 +181,11 @@ All implementations are **structural placeholders** ready for real HTTP calls:
   False rather than True: reachability belongs to the endpoint, which arrives per request.
 - ⚠️ The other three transcription adapters are not implemented and raise `NotImplementedError`, for the
   same reason: mock text would pass for the sender's words
+- ✅ `openai_speech` posts `/v1/audio/speech` for real — Telegram voice replies are synthesized by it,
+  and a fabricated voice would reach the person as the agent's answer. Its `health()` answers
+  False rather than True, for the same reason as `openai_transcription`.
+- ⚠️ The other five speech adapters are not implemented and raise `NotImplementedError`, for the
+  same reason: mock audio would pass for the agent's voice
 - ⚠️ Every other media adapter is still a placeholder (returns mock data)
 
 **This is intentional** - the architecture is complete and ready for HTTP implementation.

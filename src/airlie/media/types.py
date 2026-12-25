@@ -96,9 +96,17 @@ class SpeechRequest:
 
     text: str
     model: str
-    voice: str = "alloy"
-    speed: float = 1.0
+    voice: str = ""
+    """The engine's voice name; empty leaves the engine's own default to stand."""
+    speed: float | None = None
+    """Speech rate; None leaves the engine's own default to stand."""
     response_format: Literal["mp3", "opus", "aac", "flac", "wav", "pcm"] = "mp3"
+    base_url: str = ""
+    """The engine's OpenAI-compatible root, e.g. ``http://engine:8000/v1``. It travels on the
+    request because ``airlie.media.providers`` registers one adapter per provider name at import time,
+    so an instance cannot carry a per-deployment endpoint."""
+    api_key: str = ""
+    """Bearer credential for ``base_url``; empty sends no Authorization header."""
     request_id: str = field(default_factory=lambda: "")
 
 
