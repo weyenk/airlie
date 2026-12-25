@@ -61,7 +61,7 @@ any program on the machine can reach every route, including the ones that push b
 
 | Want | Read |
 | --- | --- |
-| Everything: full tab guide, task table, topologies, configuration, prompts, VM-backed repository chats | [`README.agents.md`](README.agents.md) |
+| Everything: full tab guide, task table, topologies, configuration, prompts, VM-backed repository chats | [`README.dev.md`](README.dev.md) |
 | The story pipeline, initiatives, epics, publishing as a bot | [`docs/integrations/story.md`](docs/integrations/story.md) |
 | Sign-in (passkeys, invites, OIDC) | [`docs/integrations/sign-in.md`](docs/integrations/sign-in.md), [`docs/integrations/oidc-sign-in.md`](docs/integrations/oidc-sign-in.md) |
 | Other clients (VS Code, Cursor, OpenCode, Claude Code, Qwen Code) | [`docs/integrations/local-agents.md`](docs/integrations/local-agents.md) |
