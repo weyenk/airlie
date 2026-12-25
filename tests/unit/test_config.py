@@ -1630,7 +1630,7 @@ def test_committed_catalog_uses_upstream_ids() -> None:
         "Qwen3.8-Flash-Next-oQ3h-mtp",
         "Qwen4-35B-A3B-oQ4e-mtp",
         "Qwen3-4B-Instruct-2507-4bit",
-        "Inkling-2-Mini-oQ3h-mtp",
+        "Muse-Glimmer-1.5-30B-oQ4e",
     }
     assert "fast" not in cfg.models
     assert "Qwen3.8-27B-oQ4e-mtp" not in cfg.models

@@ -11,10 +11,10 @@ user-invocable: false
 # budget: daily=Qwen4-35B-A3B-oQ4e-mtp (thinking high); hard=Qwen3.8-Flash-Next-oQ3h-mtp (thinking xhigh).
 # Reasoning effort lives on the Airlie role, not on a single skill call.
 
-vendors: Qwen, NemoChonk, Inkling
+vendors: Qwen, NemoChonk, Muse
 #   Qwen      -> Qwen4-*, Qwen3.8-*, Qwen3-*
 #   NemoChonk -> NemoChonk-*
-#   Inkling   -> Inkling-*
+#   Muse      -> Muse-*
 
 feature, refactoring: inherit-parent
 bug-fix: Qwen3.8-Flash-Next-oQ3h-mtp
@@ -22,9 +22,9 @@ perf-issue: Qwen3.8-Flash-Next-oQ3h-mtp
 hillclimb: Qwen3.8-Flash-Next-oQ3h-mtp
 judgment and prose: NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp
 swarm workers: Qwen3-4B-Instruct-2507-4bit
-arena runners: Qwen4-35B-A3B-oQ4e-mtp, Inkling-2-Mini-oQ3h-mtp, NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp
-arena cross-judge pool: NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp, Inkling-2-Mini-oQ3h-mtp
-interrogate reviewers: Qwen3.8-Flash-Next-oQ3h-mtp, NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp, Inkling-2-Mini-oQ3h-mtp
+arena runners: Qwen4-35B-A3B-oQ4e-mtp, Muse-Glimmer-1.5-30B-oQ4e, NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp
+arena cross-judge pool: NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp, Muse-Glimmer-1.5-30B-oQ4e
+interrogate reviewers: Qwen3.8-Flash-Next-oQ3h-mtp, NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp, Muse-Glimmer-1.5-30B-oQ4e
 
 ## How Airlie runs these lines
 
