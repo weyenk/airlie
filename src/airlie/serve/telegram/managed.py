@@ -64,8 +64,13 @@ async def handle_created(update: Update, bot: TelegramBot, store: TelegramStore)
             str(owner), "You already have a managed bot stored; /managedbot rotate replaces its token."
         )
         return
-    token = await bot.get_managed_bot_token(int(owner))
-    store.save_managed(owner, update.bot_username, str(token))
+    if not update.managed_bot_id:
+        # The update carried no bot object: there is no id the token methods would accept, and the
+        # owner's id would be refused with "user is not a bot".
+        await bot.send_message(str(owner), "Managed bot update carried no bot id; nothing stored.")
+        return
+    token = await bot.get_managed_bot_token(update.managed_bot_id)
+    store.save_managed(owner, update.bot_username, str(token), update.managed_bot_id)
     await bot.send_message(str(owner), "Managed bot stored; /managedbot lists it.")
 
 
@@ -117,8 +122,11 @@ async def _rotate(
     if managed is None:
         await bot.send_message(update.chat_id, NO_STORED)
         return True
-    token = await bot.replace_managed_bot_token(int(owner))
-    store.save_managed(owner, managed.bot_username, str(token))
+    if not managed.bot_id:
+        await bot.send_message(update.chat_id, "Stored row has no bot id; rotate cannot run.")
+        return True
+    token = await bot.replace_managed_bot_token(managed.bot_id)
+    store.save_managed(owner, managed.bot_username, str(token), managed.bot_id)
     await bot.send_message(update.chat_id, "Managed bot token rotated; the old token no longer works.")
     return True
 
@@ -135,8 +143,11 @@ async def _access(
     if len(args) != 2 or args[1].lower() not in ("on", "off"):
         await bot.send_message(update.chat_id, "Usage: /managedbot access on|off")
         return True
+    if not managed.bot_id:
+        await bot.send_message(update.chat_id, "Stored row has no bot id; access cannot be set.")
+        return True
     restricted = args[1].lower() == "on"
-    await bot.set_managed_bot_access_settings(int(owner), is_access_restricted=restricted)
+    await bot.set_managed_bot_access_settings(managed.bot_id, is_access_restricted=restricted)
     await bot.send_message(
         update.chat_id,
         "Managed bot access restricted." if restricted else "Managed bot access opened.",

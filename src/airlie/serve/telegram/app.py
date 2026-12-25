@@ -126,12 +126,15 @@ def parse_update(body: dict[str, Any]) -> Update | None:
     managed = body.get("managed_bot")
     if managed is not None:
         # The person who created the managed bot is the account it acts for; no chat until it speaks.
-        # The update's bot object carries its username, so the stored row names the bot it manages.
+        # The update's bot object carries the bot's own id and username: the id is what the managed-
+        # bot token methods ask for (passing the owner's id earns "user is not a bot").
+        managed_bot = managed.get("bot") or {}
         return Update(
             kind="managed_bot",
             telegram_user_id=str((managed.get("user") or {}).get("id", "")),
             chat_id="",
-            bot_username=str((managed.get("bot") or {}).get("username", "")),
+            managed_bot_id=int(managed_bot.get("id", 0) or 0),
+            bot_username=str(managed_bot.get("username", "")),
         )
     connection = body.get("business_connection")
     if connection is not None:
@@ -173,8 +176,15 @@ def parse_update(body: dict[str, Any]) -> Update | None:
         return None
     if "managed_bot_created" in message:
         # The managed-bot creation receipt rides its own message; routed as a plain textless message
-        # it would answer the service message with "Send text, or /help."
-        return _message_update(message, kind="managed_bot_created")
+        # it would answer the service message with "Send text, or /help." Its bot object carries the
+        # managed bot's id and username, the same pair the update carries.
+        created_bot = (message.get("managed_bot_created") or {}).get("bot") or {}
+        return _message_update(
+            message,
+            kind="managed_bot_created",
+            managed_bot_id=int(created_bot.get("id", 0) or 0),
+            bot_username=str(created_bot.get("username", "")),
+        )
     return _message_update(message)
 
 

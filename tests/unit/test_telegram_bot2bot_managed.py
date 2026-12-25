@@ -303,20 +303,40 @@ def test_request_is_politely_refused_when_disabled() -> None:
 def test_handle_created_stores_the_token_and_never_prints_it(
     store: TelegramStore, caplog: pytest.LogCaptureFixture
 ) -> None:
-    update = Update(kind="managed_bot", telegram_user_id="111", chat_id="")
+    update = Update(
+        kind="managed_bot",
+        telegram_user_id="111",
+        chat_id="",
+        managed_bot_id=999,
+        bot_username="helper_bot",
+    )
     with _recording(result=MANAGED) as (seen, bot), caplog.at_level(logging.DEBUG):
         asyncio.run(handle_created(update, bot, store))
     row = store.get_managed("111")
     assert row is not None
     assert row.token == MANAGED
-    assert row.bot_username == "", "the managed_bot update carries no username to store"
+    assert row.bot_username == "helper_bot"
+    assert row.bot_id == 999, "the token methods act for the managed bot, not the owner"
     methods = [method for method, _ in _calls(seen)]
     assert methods == ["getManagedBotToken", "sendMessage"]
+    assert _call(seen[0])[1] == {"user_id": 999}
     dm = json.loads(seen[1].content)
     assert dm["chat_id"] == "111"
     assert MANAGED not in dm["text"]
     assert "/managedbot" in dm["text"]
     assert MANAGED not in caplog.text
+
+
+def test_handle_created_says_so_when_the_update_carries_no_bot_id(store: TelegramStore) -> None:
+    """The token methods refuse the owner's id with "user is not a bot"; an update without the bot's
+    own id gets a plain explanation instead of a refused call."""
+    update = Update(kind="managed_bot", telegram_user_id="111", chat_id="")
+    with _recording() as (seen, bot):
+        asyncio.run(handle_created(update, bot, store))
+    methods = {method for method, _ in _calls(seen)}
+    assert methods == {"sendMessage"}
+    assert "no bot id" in json.loads(seen[0].content)["text"]
+    assert store.get_managed("111") is None
 
 
 def test_handle_created_refuses_when_one_is_already_stored(store: TelegramStore) -> None:
@@ -394,14 +414,14 @@ def test_rotate_needs_the_feature_enabled(store: TelegramStore) -> None:
 
 
 def test_rotate_replaces_the_stored_token(store: TelegramStore, caplog: pytest.LogCaptureFixture) -> None:
-    store.save_managed("111", "helper_bot", "old-token")
+    store.save_managed("111", "helper_bot", "old-token", 999)
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording(result="999:fresh-token") as (seen, bot), caplog.at_level(logging.DEBUG):
         handled = asyncio.run(command(update, None, ["rotate"], bot, store, _managed()))
     assert handled is True
     replace, payload = _call(seen[0])
     assert replace == "replaceManagedBotToken"
-    assert payload == {"user_id": 111}
+    assert payload == {"user_id": 999}
     row = store.get_managed("111")
     assert row is not None
     assert row.token == "999:fresh-token"
@@ -424,7 +444,7 @@ def test_rotate_without_a_stored_bot_says_so(store: TelegramStore) -> None:
 
 
 def test_access_sets_the_restriction(store: TelegramStore) -> None:
-    store.save_managed("111", "", MANAGED)
+    store.save_managed("111", "", MANAGED, 999)
     update = Update(telegram_user_id="111", chat_id="222")
     with _recording() as (seen, bot):
         handled_on = asyncio.run(command(update, None, ["access", "on"], bot, store, _managed()))
@@ -433,9 +453,9 @@ def test_access_sets_the_restriction(store: TelegramStore) -> None:
     on_method, on_payload = _call(seen[0])
     off_method, off_payload = _call(seen[2])
     assert on_method == "setManagedBotAccessSettings"
-    assert on_payload == {"user_id": 111, "is_access_restricted": True}
+    assert on_payload == {"user_id": 999, "is_access_restricted": True}
     assert off_method == "setManagedBotAccessSettings"
-    assert off_payload == {"user_id": 111, "is_access_restricted": False}
+    assert off_payload == {"user_id": 999, "is_access_restricted": False}
 
 
 def test_access_usage_and_missing_row(store: TelegramStore) -> None:

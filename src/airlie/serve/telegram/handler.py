@@ -100,6 +100,9 @@ class Update:
     """The message's own id: the bot-to-bot dedupe key, so a replay never answers twice."""
     bot_username: str = ""
     """The managed bot's @username when a managed_bot update carried one."""
+    managed_bot_id: int = 0
+    """The managed bot's own user id: the managed-bot token and access methods ask for it, not the
+    owner's id (the owner's id earns "user is not a bot")."""
 
 
 @dataclass

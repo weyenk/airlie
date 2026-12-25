@@ -107,6 +107,7 @@ def test_a_managed_bot_update_names_the_owner_and_the_bot() -> None:
     assert update.telegram_user_id == "111"
     assert update.chat_id == ""
     assert update.bot_username == "my_helper_bot"
+    assert update.managed_bot_id == 999, "the token methods act for the managed bot, not the owner"
 
 
 def test_a_managed_bot_created_message_is_its_own_kind() -> None:
@@ -126,6 +127,8 @@ def test_a_managed_bot_created_message_is_its_own_kind() -> None:
     assert update is not None
     assert update.kind == "managed_bot_created"
     assert update.telegram_user_id == "111"
+    assert update.managed_bot_id == 999
+    assert update.bot_username == "my_helper_bot"
 
 
 def test_a_business_connection_carries_id_user_and_rights() -> None:

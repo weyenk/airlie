@@ -66,6 +66,7 @@ create table if not exists bot2bot_depth (
 create table if not exists managed_bots (
     telegram_user_id text primary key,
     bot_username text not null default '',
+    bot_id integer not null default 0,
     token text not null default '',
     created real not null);
 create table if not exists business_connections (
@@ -126,6 +127,8 @@ class ManagedBot:
     telegram_user_id: str
     bot_username: str
     token: str
+    bot_id: int = 0
+    """The managed bot's own user id: the token and access methods ask for it, never the owner's."""
 
 
 @dataclass(frozen=True)
@@ -379,21 +382,22 @@ class TelegramStore:
         self.conn.execute("delete from bot2bot_depth where sender_key = ?", (sender_key,))
 
     # ---- managed bots (the token lives only here, inside the 0600 state file) ----
-    def save_managed(self, telegram_user_id: str, bot_username: str, token: str) -> None:
+    def save_managed(self, telegram_user_id: str, bot_username: str, token: str, bot_id: int = 0) -> None:
         self.conn.execute(
-            "insert into managed_bots (telegram_user_id, bot_username, token, created) "
-            "values (?, ?, ?, ?) "
+            "insert into managed_bots (telegram_user_id, bot_username, bot_id, token, created) "
+            "values (?, ?, ?, ?, ?) "
             "on conflict (telegram_user_id) do update set bot_username = excluded.bot_username, "
-            "token = excluded.token, created = excluded.created",
-            (telegram_user_id, bot_username, token, self._now()),
+            "bot_id = excluded.bot_id, token = excluded.token, created = excluded.created",
+            (telegram_user_id, bot_username, bot_id, token, self._now()),
         )
 
     def get_managed(self, telegram_user_id: str) -> ManagedBot | None:
         row = self.conn.execute(
-            "select telegram_user_id, bot_username, token from managed_bots where telegram_user_id = ?",
+            "select telegram_user_id, bot_username, bot_id, token "
+            "from managed_bots where telegram_user_id = ?",
             (telegram_user_id,),
         ).fetchone()
-        return None if row is None else ManagedBot(row[0], row[1], row[2])
+        return None if row is None else ManagedBot(row[0], row[1], row[3], row[2])
 
     def drop_managed(self, telegram_user_id: str) -> None:
         self.conn.execute("delete from managed_bots where telegram_user_id = ?", (telegram_user_id,))
