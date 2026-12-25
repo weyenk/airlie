@@ -270,6 +270,9 @@ def create_app(
 
 async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -> None:
     """The polling process: no listener, no public URL, outbound `getUpdates` only."""
+    # The adapter is a daemon: its log is the only window into what updates arrived and what each
+    # became, so the level is set here rather than left to whoever launches the process.
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     creds = credential_env(cfg.telegram, env)
     token = bot_token(cfg.telegram, creds)
     state = TelegramStore(state_path(cfg))
