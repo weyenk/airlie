@@ -44,8 +44,8 @@ PENDING = "Working on it…"
 def article(
     result_id: str, title: str, text: str, *, description: str = "", button: str = ""
 ) -> dict[str, Any]:
-    """One InlineQueryResultArticle. `button` adds an inline keyboard that asks for the answer; a message
-    carrying one is also the only kind Telegram hands an `inline_message_id` back for."""
+    """One InlineQueryResultArticle. `button` adds an inline keyboard that asks for the answer. An inline
+    result a user sends gets an `inline_message_id` only when it has one; a guest answer always does."""
     result: dict[str, Any] = {
         "type": "article",
         "id": result_id,

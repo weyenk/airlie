@@ -208,8 +208,10 @@ class Handler:
             # This bot's own inline card, sent into its own chat: the inline path answers it.
             return
         elif update.kind == "message" and update.sender_is_bot:
-            if update.text.startswith("/link ") and self._allowed_bot(update):
-                # The one command a peer bot may run: without it no bot could ever be linked.
+            command = update.text.partition(" ")[0].partition("@")[0]
+            if command == "/link" and self._allowed_bot(update):
+                # The one command a peer bot may run: without it no bot could ever be linked. In a
+                # group a bot has to address it, as /link@this_bot.
                 await self._command(update, account)
             else:
                 await bot2bot.handle(
