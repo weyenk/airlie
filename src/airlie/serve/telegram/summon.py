@@ -143,6 +143,12 @@ _DELIVERIES: dict[str, asyncio.Task[None]] = {}
 """The background delivery already on its way per summon key, so retries do not stack sends."""
 
 
+def _forget(key: str, gen: asyncio.Task[str]) -> None:
+    """Drop a finished turn from the in-flight table: a completed ask must not accumulate."""
+    if _INFLIGHT.get(key) is gen:
+        _INFLIGHT.pop(key, None)
+
+
 def _deliver_later(key: str, gen: asyncio.Task[str], bot: TelegramBot, chat_id: str) -> None:
     """Hand a still-running turn to the background, unless a delivery is already on its way."""
     watched = _DELIVERIES.get(key)
@@ -189,6 +195,7 @@ async def handle_guest(update: Update, bot: TelegramBot, airlie: AirlieClient, s
             _deliver_later(key, gen, bot, str(update.telegram_user_id))
             await bot.answer_guest_query(update.guest_query_id, _thinking())
             return
+        _forget(key, gen)
         await bot.answer_guest_query(
             update.guest_query_id, article(uuid.uuid4().hex, asked, reply or "[empty reply]")
         )
@@ -222,6 +229,7 @@ async def handle_inline(
             _deliver_later(key, gen, bot, str(update.telegram_user_id))
             await bot.answer_inline_query(update.inline_query_id, [_thinking()], cache_time=cache_time)
             return
+        _forget(key, gen)
         await bot.answer_inline_query(
             update.inline_query_id,
             [article(uuid.uuid4().hex, asked, reply or "[empty reply]")],
