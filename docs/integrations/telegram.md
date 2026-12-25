@@ -172,12 +172,14 @@ that arrives after the press is dropped. `allowed_updates` is an allowlist, so
 
 Turn topic mode on in BotFather (or `setMySettings`) — `has_topics_enabled`,
 `allows_users_to_create_topics`, `has_topic_sidebar` — and a shared chat can run one airlie thread
-per topic. The adapter maps each topic to its own thread (`topic_chats` in the state file) and every
-send — final message, preview, approval buttons, topic replies — carries `message_thread_id`, so the
-answer lands where the question was asked. Topic service messages (`forum_topic_created`,
-`forum_topic_edited`) name and rename the row; `/topic` lists, `/topic new <name>` creates,
-`/topic rename <id> <name>` renames. Agent and squad selection stays a chat-level act: picking an
-agent in one topic does not silently change the others.
+per topic. With `telegram.topics.enabled` on, the adapter maps each topic to its own thread
+(`topic_chats` in the state file) and every send — final message, preview, approval buttons, topic
+replies — carries `message_thread_id`, so the answer lands where the question was asked. Topic service
+messages (`forum_topic_created`, `forum_topic_edited`) name and rename the row; `/topic` lists,
+`/topic new <name>` creates, `/topic rename <id> <name>` renames. With the switch off, service
+messages are ignored, `/topic` is refused, and replies stay in General with no thread id. Agent and
+squad selection stays a chat-level act: picking an agent in one topic does not silently change the
+others.
 
 ## Rich messages
 
@@ -192,8 +194,10 @@ rich path. Previews stay plain text either way.
 Enable guest mode and `/setinline` in BotFather (or `setMySettings.supports_guest_queries` /
 `supports_inline_queries`). A `guest_message` — someone summoning the bot in a chat it is not a
 member of — is answered with `answerGuestQuery` and one generated article; an `inline_query` gets
-`answerInlineQuery` with a single article cached for 300 seconds. The caller must be provisioned and
-linked like any other sender; an unlinked summoner gets a polite refusal article instead of a turn.
+`answerInlineQuery` with a single article cached for 300 seconds. Inline answers are always marked
+`is_personal`, so Telegram cannot serve one person's private AI answer as a cached result to another
+user. The caller must be provisioned and linked like any other sender; an unlinked summoner gets a
+polite refusal article instead of a turn.
 Telegram gives a guest bot no history and no participant list, so the reply uses only what the
 summoning message carries. `chosen_inline_result` is a receipt and is logged, never answered.
 
@@ -201,10 +205,11 @@ summoning message carries. `chosen_inline_result` is a receipt and is logged, ne
 
 Enable secretary mode in BotFather (`can_connect_to_business`) and `telegram.business.enabled`.
 A `business_connection` update stores the rights the account owner granted; a `business_message`
-runs a turn as the linked person and replies **on the connection** only when `can_reply` was
-granted, marks it read when `can_read_messages` was, and deletion
-(`/business delete <connection> <ids…> yes`) additionally requires the delete right and
-`delete` in `telegram.business.mutation_actions`. `/business rights` lists what was granted. The
+runs a turn as the **connection's owner**, never the customer who sent it, and replies **on the
+connection** only when `can_reply` was granted. It marks the message read when `can_read_messages`
+was, and deletion (`/business delete <connection> <ids…> yes`) additionally requires the caller to
+be that owner, the delete right, and `delete` in `telegram.business.mutation_actions`. `/business
+rights` lists what was granted. The
 account-mutating methods (name, bio, photo, gifts, stars, stories) are not part of this adapter:
 the integration is the messaging rights, and everything else stays in the account's own hands.
 
@@ -212,9 +217,11 @@ the integration is the messaging rights, and everything else stays in the accoun
 
 `telegram.miniapp.enabled` with `telegram.miniapp.url` serves a small self-contained page on the
 **webhook** transport — a Mini App needs the HTTPS origin that hosting one requires, and polling has
-no server to hang routes on. `GET /v1/telegram/miniapp` is the page; `/me` and `/agents` validate
-the client's `initData` (HMAC-SHA-256 over the sorted field string, constant-time compare,
-`auth_date` within a day) and answer only as the linked person, with their own credential. Data
+no server to hang routes on. `GET /v1/telegram/miniapp` is the page; `POST /v1/telegram/miniapp/me`
+and `POST /v1/telegram/miniapp/agents` validate the client's `initData` from the JSON body — never a
+query parameter, which access logs would record (HMAC-SHA-256 over the sorted field string,
+constant-time compare, `auth_date` within a day) — and answer only as the linked person, with their
+own credential. Data
 coming back from a Mini App button (`web_app_data`) is untrusted client input: only the three exact
 strings `/help`, `/me` and `/agents` are answered, anything else gets a notice — the data never runs
 a command or reaches a shell. `/miniapp menu` points the chat menu button at the app.
@@ -224,20 +231,22 @@ a command or reaches a shell. `/miniapp menu` points the chat menu button at the
 Turn bot-to-bot mode on in BotFather so this bot can see other bots' messages, then list the bots
 you want answered in `telegram.bot2bot.allowed_bots`. A message from anyone else — including any
 bot at all while the list is empty — gets **silence**, because an error reply would hand the other
-bot something to answer. An allowed sender is answered through a bounded exchange: its message id
-is remembered so a replay never answers twice, its sender gets a replies-per-hour window, and the
-chat's exchange depth is capped, with a human speaking in the chat resetting the chain. The reply
-runs as the bot sender's own linked airlie person, never a shared key.
+bot something to answer. An allowed sender is answered through a bounded exchange: its `(chat id,
+message id)` pair is remembered so a replay never answers twice (message ids are per-chat), its
+sender gets a replies-per-hour window, and the chat's exchange depth is capped, with a human speaking
+in the chat resetting the chain. The reply runs as the bot sender's own linked airlie person, never
+a shared key, and lands in the topic where the message was asked when topics are enabled.
 
 ## Managed bots
 
 Turn bot management on in BotFather and `telegram.managed.enabled`, then `/managedbot` offers the
 button that places a bot under this adapter's management; the `managed_bot` update brings the token
-back, which is stored only in the `0600` state file, never logged and never echoed. `/managedbot`
-lists the row, `rotate` replaces the token (the old one stops working), `access on|off` sets who may
-use the managed bot, and `/managedbot send --chat-id <id> --text <text> yes` speaks as it — behind
-the enabled flag and the literal confirmation, with the token riding a temporary client that is
-closed right after.
+back, which is stored only in the `0600` state file, never logged and never echoed. A duplicate
+receipt for the same bot is idempotent. `/managedbot` lists the row, `rotate` replaces the token (the
+old one stops working), `access on|off` sets who may use the managed bot, and
+`/managedbot send --chat-id <id> --text <text> yes` speaks as it — behind the enabled flag and the
+literal confirmation, with the token riding a temporary client that is closed right after. Everything
+up to the next flag after `--text` is the message, so multiword text is preserved.
 
 ## Voice notes
 

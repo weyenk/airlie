@@ -15,6 +15,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from airlie.config.schema import TelegramBot2BotSpec
+from airlie.serve.telegram import topics
 from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
 from airlie.serve.telegram.store import Account, TelegramStore
 
@@ -46,14 +47,16 @@ async def guard(
     allowed = [name.lower() for name in cfg.allowed_bots]
     if not allowed or update.sender_username.lower() not in allowed:
         return False, "not allowlisted"
-    if update.message_id and store.seen(update.message_id):
+    # The seen key is the (chat, message) pair: message ids are per-chat, so one chat's replay must
+    # not refuse the same id arriving in another chat.
+    if update.message_id and store.seen(str(update.chat_id), update.message_id):
         return False, "replay"
     key = f"bot:{update.telegram_user_id}"
     if not store.rate_allow(key, now, RATE_WINDOW_S, cfg.max_replies_per_hour):
         return False, "rate"
     if store.depth_of(str(update.chat_id)) >= cfg.max_depth:
         return False, "depth"
-    store.mark_seen(update.message_id)
+    store.mark_seen(str(update.chat_id), update.message_id)
     return True, ""
 
 
@@ -65,12 +68,15 @@ async def handle(
     account: Account | None,
     cfg: TelegramBot2BotSpec,
     now: float,
+    *,
+    topics_enabled: bool = True,
 ) -> None:
     """Answer one allowed bot-to-bot message; stay silent for everything else.
 
     A refusal is logged with its reason and sends nothing. An allowed message bumps the chat's
     depth, runs a minimal plain turn under the bot sender's own linked airlie credential (never a
-    shared key), and sends the reply back to the chat that asked. A failed turn or send is logged
+    shared key), and sends the reply back to the chat that asked — in the topic the message landed
+    in, so an answer to a topic question does not land in General. A failed turn or send is logged
     and sends nothing: silence cannot feed the loop."""
     ok, reason = await guard(store, update, cfg, now)
     if not ok:
@@ -87,7 +93,11 @@ async def handle(
     try:
         reply = await _turn(airlie, token, update.text)
         if reply:
-            await bot.send_message(update.chat_id, reply[:MAX_MESSAGE])
+            await bot.send_message(
+                update.chat_id,
+                reply[:MAX_MESSAGE],
+                **topics.thread_target(update, enabled=topics_enabled),
+            )
     except (AirlieHTTP, TelegramAPI) as e:
         log.warning("bot-to-bot reply failed: %s", e)
 

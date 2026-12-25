@@ -57,9 +57,17 @@ async def handle_created(update: Update, bot: TelegramBot, store: TelegramStore)
     """Store the token of the managed bot a managed_bot update named, and tell the owner.
 
     The username comes from the update's bot object; a row without one still lists, as "@(unknown)".
-    The confirmation never names the token."""
+    The confirmation never names the token.
+
+    Idempotent per bot: Telegram can deliver one creation as both the `managed_bot` update and the
+    `managed_bot_created` receipt message, and the second arrival of the same bot must store nothing
+    and say nothing — a second "already stored" receipt reads as an error for a creation that is
+    fine. A row for a *different* bot is the one case worth telling the owner about."""
     owner = update.telegram_user_id
-    if store.get_managed(owner) is not None:
+    existing = store.get_managed(owner)
+    if existing is not None:
+        if existing.bot_id and existing.bot_id == update.managed_bot_id:
+            return  # the same creation arriving twice: already stored, stay silent
         await bot.send_message(
             str(owner), "You already have a managed bot stored; /managedbot rotate replaces its token."
         )
@@ -186,8 +194,14 @@ async def _send(
             target = rest[i + 1]
             i += 2
         elif rest[i] == "--text" and i + 1 < len(rest):
-            text = rest[i + 1]
-            i += 2
+            # Everything up to the next flag is the message: a send is typed by a person, and cutting
+            # it at the first space would halve every sentence longer than two words.
+            words: list[str] = []
+            i += 1
+            while i < len(rest) and not rest[i].startswith("--"):
+                words.append(rest[i])
+                i += 1
+            text = " ".join(words)
         else:
             i += 1
     if not confirmed or not target or not text:

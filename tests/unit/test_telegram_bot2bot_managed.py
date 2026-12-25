@@ -157,15 +157,22 @@ def test_the_allowlist_ignores_case(store: TelegramStore) -> None:
 
 
 def test_guard_refuses_a_replayed_message_id(store: TelegramStore) -> None:
-    store.mark_seen(10)
+    store.mark_seen("222", 10)
     ok, reason = asyncio.run(guard(store, _bot_message(message_id=10), _b2b(), 0.0))
     assert (ok, reason) == (False, "replay")
+
+
+def test_the_same_message_id_in_another_chat_is_not_a_replay(store: TelegramStore) -> None:
+    """Message ids are per-chat: chat 222's 10 being seen must not refuse chat 333's 10."""
+    store.mark_seen("222", 10)
+    ok, reason = asyncio.run(guard(store, _bot_message(message_id=10, chat_id="333"), _b2b(), 0.0))
+    assert (ok, reason) == (True, "")
 
 
 def test_guard_stops_at_the_first_refusal(store: TelegramStore) -> None:
     """The order is the contract: an unallowlisted bot is refused as such even when its message
     is also a replay."""
-    store.mark_seen(10)
+    store.mark_seen("222", 10)
     update = _bot_message(message_id=10, sender_username="random")
     ok, reason = asyncio.run(guard(store, update, _b2b(), 0.0))
     assert (ok, reason) == (False, "not allowlisted")
@@ -195,7 +202,7 @@ def test_guard_refuses_when_bot_to_bot_is_disabled(store: TelegramStore) -> None
 def test_the_allow_path_marks_the_message_seen(store: TelegramStore) -> None:
     ok, reason = asyncio.run(guard(store, _bot_message(message_id=77), _b2b(), 0.0))
     assert (ok, reason) == (True, "")
-    assert store.seen(77) is True
+    assert store.seen("222", 77) is True
 
 
 # ---- reset_for_human ----
@@ -244,8 +251,37 @@ def test_handle_answers_an_allowed_message(store: TelegramStore) -> None:
     assert turn_body["kind"] == "plain"
     assert turn_body["messages"][0]["parts"][0]["text"] == "ping"
     assert airlie_seen[0].headers["Authorization"] == "Bearer tok-1", "the sender's own credential"
-    assert store.seen(10) is True
+    assert store.seen("222", 10) is True
     assert store.depth_of("222") == 1
+
+
+def test_handle_replies_in_the_topic_the_message_asked_in(store: TelegramStore) -> None:
+    """A bot message that landed in a forum topic gets its answer in that topic, not in General."""
+    store.save_account("999", "u-1", "tok-1")
+    with _recording() as (seen, bot), _airlie(reply="pong") as (airlie_seen, airlie):
+        asyncio.run(handle(_bot_message(message_thread_id=9), bot, airlie, store, None, _b2b(), 0.0))
+    payload = _call(seen[0])[1]
+    assert payload["chat_id"] == "222"
+    assert payload["message_thread_id"] == 9
+
+
+def test_handle_drops_the_topic_when_topics_are_off(store: TelegramStore) -> None:
+    store.save_account("999", "u-1", "tok-1")
+    with _recording() as (seen, bot), _airlie(reply="pong") as (airlie_seen, airlie):
+        asyncio.run(
+            handle(
+                _bot_message(message_thread_id=9),
+                bot,
+                airlie,
+                store,
+                None,
+                _b2b(),
+                0.0,
+                topics_enabled=False,
+            )
+        )
+    payload = _call(seen[0])[1]
+    assert "message_thread_id" not in payload
 
 
 def test_handle_falls_back_to_the_stored_account(store: TelegramStore) -> None:
@@ -347,6 +383,38 @@ def test_handle_created_refuses_when_one_is_already_stored(store: TelegramStore)
     methods = {method for method, _ in _calls(seen)}
     assert methods == {"sendMessage"}, "the token is never asked for twice"
     assert "already" in json.loads(seen[0].content)["text"].lower()
+
+
+def test_handle_created_is_silent_when_the_same_bot_arrives_twice(store: TelegramStore) -> None:
+    """Telegram can deliver one creation as both the managed_bot update and the managed_bot_created
+    receipt. The second arrival of the same bot must store nothing and say nothing: a second receipt
+    reads as an error for a creation that is fine."""
+    update = Update(
+        kind="managed_bot",
+        telegram_user_id="111",
+        chat_id="",
+        managed_bot_id=999,
+        bot_username="helper_bot",
+    )
+    with _recording(result=MANAGED) as (seen, bot):
+        asyncio.run(handle_created(update, bot, store))
+        asyncio.run(
+            handle_created(
+                Update(
+                    kind="managed_bot_created",
+                    telegram_user_id="111",
+                    chat_id="111",
+                    managed_bot_id=999,
+                    bot_username="helper_bot",
+                ),
+                bot,
+                store,
+            )
+        )  # the receipt of the same creation
+    row = store.get_managed("111")
+    assert row is not None and row.bot_id == 999
+    methods = [method for method, _ in _calls(seen)]
+    assert methods == ["getManagedBotToken", "sendMessage"], "one creation, one token, one receipt"
 
 
 # ---- command: list ----
@@ -563,6 +631,29 @@ def test_send_uses_a_temporary_bot_and_never_logs_the_token(
     ]
     assert leaked == []
     assert all(MANAGED not in json.loads(request.content).get("text", "") for request in seen)
+
+
+def test_send_joins_every_word_after_text(store: TelegramStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The send is typed by a person: every word up to the next flag is the message, not just the
+    first one after --text."""
+    store.save_managed("111", "", MANAGED)
+    temp_seen: list[httpx.Request] = []
+    _spy_temp_bots(monkeypatch, temp_seen)
+    update = Update(telegram_user_id="111", chat_id="222")
+    with _recording() as (seen, bot):
+        handled = asyncio.run(
+            command(
+                update,
+                None,
+                ["send", "--chat-id", "333", "--text", "hello", "world", "again", "yes"],
+                bot,
+                store,
+                _managed(),
+            )
+        )
+    assert handled is True
+    payload = _call(temp_seen[0])[1]
+    assert payload["text"] == telegram_markdown("hello world again")
 
 
 # ---- command: anything else ----

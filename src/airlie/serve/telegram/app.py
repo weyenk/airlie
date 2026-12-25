@@ -171,6 +171,7 @@ def parse_update(body: dict[str, Any]) -> Update | None:
             chat_id=str((message.get("chat") or {}).get("id", "")),
             callback_id=str(callback.get("id", "")),
             callback_data=str(callback.get("data", "")),
+            message_thread_id=int(message.get("message_thread_id", 0) or 0),
         )
     if message is None:
         return None

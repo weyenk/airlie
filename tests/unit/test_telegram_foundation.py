@@ -642,15 +642,35 @@ def test_topic_chats_round_trip_and_carry_a_selection(tmp_path: Path) -> None:
     reopened.close()
 
 
-def test_bot2bot_seen_is_a_set_of_message_ids(tmp_path: Path) -> None:
+def test_bot2bot_seen_is_keyed_by_chat_and_message(tmp_path: Path) -> None:
     store = TelegramStore(tmp_path / "tg.sqlite")
-    assert store.seen(500) is False
-    store.mark_seen(500)
-    assert store.seen(500) is True
-    assert store.seen(501) is False
-    store.mark_seen(500)  # marking twice is not an error
-    assert store.seen(500) is True
+    assert store.seen("222", 500) is False
+    store.mark_seen("222", 500)
+    assert store.seen("222", 500) is True
+    # Message ids are per-chat: chat 333's 500 is a different message, not a replay of 222's.
+    assert store.seen("333", 500) is False
+    assert store.seen("222", 501) is False
+    store.mark_seen("222", 500)  # marking twice is not an error
+    assert store.seen("222", 500) is True
     store.close()
+
+
+def test_opening_a_store_with_the_old_seen_schema_rebuilds_only_that_cache(tmp_path: Path) -> None:
+    path = tmp_path / "tg.sqlite"
+    store = TelegramStore(path)
+    store.save_account("111", "u-1", "raw")
+    store.conn.execute("drop table bot2bot_seen")
+    store.conn.execute("create table bot2bot_seen (message_id integer primary key, seen_at real not null)")
+    store.conn.execute("insert into bot2bot_seen (message_id, seen_at) values (500, 1.0)")
+    store.close()
+
+    upgraded = TelegramStore(path)
+    assert upgraded.account("111") is not None, "the migration leaves other state alone"
+    assert upgraded.seen("222", 500) is False, "old rows cannot be attributed to a chat"
+    upgraded.mark_seen("222", 500)
+    assert upgraded.seen("222", 500) is True
+    assert upgraded.seen("333", 500) is False
+    upgraded.close()
 
 
 def test_rate_allow_caps_per_window_and_resets_when_it_expires(tmp_path: Path) -> None:

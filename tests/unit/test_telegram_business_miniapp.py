@@ -189,6 +189,8 @@ def test_the_page_is_served_and_carries_no_secret(tmp_path: Path) -> None:
     assert "airlie mini app" in page.text
     assert BOT not in page.text, "the page must embed no secret"
     assert "initData" in page.text, "the page sends its own initData at run time"
+    assert "?initData=" not in page.text, "initData must not ride in a request URL"
+    assert 'method: "POST"' in page.text
     state.close()
 
 
@@ -217,23 +219,35 @@ def test_prepared_inline_carries_the_save_prepared_inline_message_shape() -> Non
 def test_me_refuses_without_initdata_and_answers_the_link_state(tmp_path: Path) -> None:
     app, state = _mounted(tmp_path)
     client = TestClient(app)
-    refused = client.get("/v1/telegram/miniapp/me")
+    refused = client.post("/v1/telegram/miniapp/me")
     assert refused.status_code == 403
 
     query = _signed_init_data(_fresh_fields())
     pairs = dict(urllib.parse.parse_qsl(query))
     pairs["user"] = json.dumps({"id": 999})  # the hash still signs the original fields
-    tampered = client.get("/v1/telegram/miniapp/me", params={"initData": urllib.parse.urlencode(pairs)})
+    tampered = client.post("/v1/telegram/miniapp/me", json={"initData": urllib.parse.urlencode(pairs)})
     assert tampered.status_code == 403
 
-    made = client.get("/v1/telegram/miniapp/me", params={"initData": query})
+    made = client.post("/v1/telegram/miniapp/me", json={"initData": query})
     assert made.status_code == 200
     assert made.json() == {"telegram_user_id": "111", "linked": False}
     assert query not in made.text, "the answer never echoes the initData"
 
     state.save_account("111", "u-1", ACCOUNT_TOKEN)
-    again = client.get("/v1/telegram/miniapp/me", params={"initData": query})
+    again = client.post("/v1/telegram/miniapp/me", json={"initData": query})
     assert again.json() == {"telegram_user_id": "111", "linked": True}
+    state.close()
+
+
+def test_the_initdata_endpoints_are_post_only(tmp_path: Path) -> None:
+    """initData rides a POST body, never a query parameter: the request line is logged by every
+    access log between the app and Telegram, and initData carries a hash valid for a day."""
+    app, state = _mounted(tmp_path)
+    client = TestClient(app)
+    query = _signed_init_data(_fresh_fields())
+    for path in ("/v1/telegram/miniapp/me", "/v1/telegram/miniapp/agents"):
+        assert client.get(path, params={"initData": query}).status_code == 405, path
+        assert client.post(path, params={"initData": query}).status_code == 403, path
     state.close()
 
 
@@ -251,11 +265,11 @@ def test_agents_requires_a_link_and_asks_serve_as_the_person(tmp_path: Path) -> 
     client = TestClient(app)
     query = _signed_init_data(_fresh_fields())
 
-    refused = client.get("/v1/telegram/miniapp/agents", params={"initData": query})
+    refused = client.post("/v1/telegram/miniapp/agents", json={"initData": query})
     assert refused.status_code == 403, "an unlinked person gets no agents"
 
     state.save_account("111", "u-1", ACCOUNT_TOKEN)
-    made = client.get("/v1/telegram/miniapp/agents", params={"initData": query})
+    made = client.post("/v1/telegram/miniapp/agents", json={"initData": query})
     assert made.status_code == 200
     assert made.json() == ["research", "writer"]
     (request,) = seen
@@ -382,6 +396,25 @@ async def test_a_confirmed_delete_records_the_payload(tmp_path: Path) -> None:
     assert _plain(confirm["text"]) == "Deleted 2 messages from bc-1."
 
 
+async def test_a_delete_on_another_accounts_connection_is_refused(tmp_path: Path) -> None:
+    store = _business_store(tmp_path, {"can_delete_sent_messages": True})
+    seen: list[httpx.Request] = []
+    bot = _recording_bot(seen)
+    handled = await business.command(
+        Update(telegram_user_id="999", chat_id="222"),
+        None,
+        ["delete", "bc-1", "501", "yes"],
+        bot,
+        store,
+        TelegramBusinessSpec(enabled=True, mutation_actions=["delete"]),
+    )
+    assert handled is True
+    ((method, payload),) = _calls(seen)
+    assert method == "sendMessage"
+    assert "another account" in _plain(payload["text"])
+    assert "deleteBusinessMessages" not in [method for method, _ in _calls(seen)]
+
+
 async def test_an_unknown_subcommand_is_not_handled(tmp_path: Path) -> None:
     store = _business_store(tmp_path, {"can_delete_sent_messages": True})
     seen: list[httpx.Request] = []
@@ -459,9 +492,7 @@ async def test_a_business_message_runs_a_turn_and_replies_on_behalf(tmp_path: Pa
     turn_seen: list[httpx.Request] = []
     airlie = _turn_airlie("all good", turn_seen)
 
-    await business.handle_message(
-        _business_message(), bot, airlie, store, store.account(USER), TelegramBusinessSpec(enabled=True)
-    )
+    await business.handle_message(_business_message(), bot, airlie, store, TelegramBusinessSpec(enabled=True))
 
     (turn,) = turn_seen
     body = json.loads(turn.content)
@@ -480,13 +511,34 @@ async def test_a_business_message_runs_a_turn_and_replies_on_behalf(tmp_path: Pa
     assert read == {"business_connection_id": "bc-1", "chat_id": 222, "message_id": 501}
 
 
+async def test_the_turn_uses_the_connection_owner_not_the_customer(tmp_path: Path) -> None:
+    store = TelegramStore(tmp_path / "tg.sqlite")
+    store.save_account(USER, "u-owner", "owner-token")
+    store.save_account("999", "u-customer", "customer-token")
+    store.save_business("bc-1", USER, {"can_reply": True}, True)
+    turn_seen: list[httpx.Request] = []
+    bot = _recording_bot([])
+    airlie = _turn_airlie("all good", turn_seen)
+
+    await business.handle_message(
+        _business_message(telegram_user_id="999"),
+        bot,
+        airlie,
+        store,
+        TelegramBusinessSpec(enabled=True),
+    )
+
+    (turn,) = turn_seen
+    assert turn.headers["Authorization"] == "Bearer owner-token"
+
+
 async def test_a_business_message_without_a_link_sends_nothing(tmp_path: Path) -> None:
     store = TelegramStore(tmp_path / "tg.sqlite")
     store.save_business("bc-1", USER, {"can_reply": True}, True)
     seen: list[httpx.Request] = []
     bot = _recording_bot(seen)
     await business.handle_message(
-        _business_message(), bot, _turn_airlie("hi"), store, None, TelegramBusinessSpec(enabled=True)
+        _business_message(), bot, _turn_airlie("hi"), store, TelegramBusinessSpec(enabled=True)
     )
     assert seen == []
 
@@ -502,7 +554,6 @@ async def test_a_business_message_without_can_reply_is_read_but_not_answered(tmp
         bot,
         _turn_airlie("hi"),
         store,
-        store.account(USER),
         TelegramBusinessSpec(enabled=True),
     )
     methods = [method for method, _ in _calls(seen)]
@@ -521,7 +572,6 @@ async def test_a_disabled_business_config_ignores_the_message(tmp_path: Path) ->
         bot,
         _turn_airlie("hi"),
         store,
-        store.account(USER),
         TelegramBusinessSpec(enabled=False),
     )
     assert seen == []
@@ -537,7 +587,6 @@ async def test_an_unstored_connection_is_ignored(tmp_path: Path) -> None:
         bot,
         _turn_airlie("hi"),
         store,
-        store.account(USER),
         TelegramBusinessSpec(enabled=True),
     )
     assert seen == []

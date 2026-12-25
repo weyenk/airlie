@@ -338,6 +338,7 @@ def test_handle_inline_answers_with_one_result_and_the_cache_time(tmp_path: Path
     assert method == "answerInlineQuery"
     assert payload["inline_query_id"] == "iq-1"
     assert payload["cache_time"] == 60
+    assert payload["is_personal"] is True, "the answer is one person's: Telegram must not share it"
     assert "next_offset" not in payload, "one result and no pagination: the offset is left out"
     results = payload["results"]
     assert len(results) == 1
@@ -365,6 +366,38 @@ def test_handle_inline_caches_for_five_minutes_by_default(tmp_path: Path) -> Non
         asyncio.run(bot.close())
     (_, payload) = _calls(bot_seen)[0]
     assert payload["cache_time"] == 300
+
+
+def test_every_inline_answer_is_personal_so_results_never_cross_users(tmp_path: Path) -> None:
+    """An inline answer the bot does not mark personal is cached per query and served to every user
+    who asks the same thing. Every path out of handle_inline — refusal, hint, the answer — must carry
+    is_personal, or one person's private reply reaches another."""
+    bot_seen: list[httpx.Request] = []
+    bot = _recording_bot(bot_seen)
+    airlie = _recording_serve([], events=[{"type": "text-delta", "delta": "private answer"}])
+    linked = _linked_store(tmp_path)
+    unlinked = TelegramStore(tmp_path / "other.sqlite")
+
+    async def run() -> None:
+        # refusal: an unlinked asker
+        await handle_inline(_inline_update(), bot, airlie, unlinked)
+        # hint: a mention with no words
+        await handle_inline(_inline_update(""), bot, airlie, linked)
+        # the answer itself
+        await handle_inline(_inline_update("secret question"), bot, airlie, linked)
+
+    try:
+        asyncio.run(run())
+    finally:
+        linked.close()
+        unlinked.close()
+        asyncio.run(airlie.close())
+        asyncio.run(bot.close())
+    answers = [payload for method, payload in _calls(bot_seen) if method == "answerInlineQuery"]
+    assert len(answers) == 3, "one answer per path: refusal, hint, answer"
+    assert all(payload.get("is_personal") is True for payload in answers), (
+        "every inline answer must be personal: a cached non-personal result crosses users"
+    )
 
 
 def test_handle_inline_refuses_when_the_account_is_not_linked(tmp_path: Path) -> None:

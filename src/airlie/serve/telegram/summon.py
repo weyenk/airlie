@@ -212,33 +212,46 @@ async def handle_inline(
 ) -> None:
     """Answer an inline query the way the guest is answered, as one article. No `next_offset` goes out:
     the client drops empty optional keys, and an absent offset already tells Telegram the results are
-    finished."""
+    finished.
+
+    Every answer is `is_personal`: an inline answer the bot does not mark personal is cached by
+    Telegram per query for `cache_time` and served to every user who asks the same thing — for a
+    summon that answers with one person's private AI reply, that is the answer crossing users."""
     try:
         account = store.account(update.telegram_user_id)
         if account is None:
-            await bot.answer_inline_query(update.inline_query_id, [_refusal()], cache_time=cache_time)
+            await bot.answer_inline_query(
+                update.inline_query_id, [_refusal()], cache_time=cache_time, is_personal=True
+            )
             return
         asked = update.inline_query_text
         if not asked:
-            await bot.answer_inline_query(update.inline_query_id, [_hint()], cache_time=cache_time)
+            await bot.answer_inline_query(
+                update.inline_query_id, [_hint()], cache_time=cache_time, is_personal=True
+            )
             return
         key = f"summon:{update.telegram_user_id}:{asked}"
         gen = _turn_for(key, airlie, account, asked)
         reply = await _within_deadline(gen)
         if reply is None:
             _deliver_later(key, gen, bot, str(update.telegram_user_id))
-            await bot.answer_inline_query(update.inline_query_id, [_thinking()], cache_time=cache_time)
+            await bot.answer_inline_query(
+                update.inline_query_id, [_thinking()], cache_time=cache_time, is_personal=True
+            )
             return
         _forget(key, gen)
         await bot.answer_inline_query(
             update.inline_query_id,
             [article(uuid.uuid4().hex, asked, reply or "[empty reply]")],
             cache_time=cache_time,
+            is_personal=True,
         )
     except (AirlieHTTP, TelegramAPI) as e:
         log.warning("inline summon from %s failed: %s", update.telegram_user_id, e)
         try:
-            await bot.answer_inline_query(update.inline_query_id, [_failure(e)], cache_time=cache_time)
+            await bot.answer_inline_query(
+                update.inline_query_id, [_failure(e)], cache_time=cache_time, is_personal=True
+            )
         except TelegramAPI as inner:
             log.warning("could not answer inline query %s at all: %s", update.inline_query_id, inner)
 

@@ -21,9 +21,13 @@ if TYPE_CHECKING:
     from airlie.serve.telegram.handler import Update
 
 
-def thread_target(update: Update) -> dict[str, Any]:
-    """The send_message kwargs that land a reply in the update's topic; empty when the chat has none."""
-    return {"message_thread_id": update.message_thread_id} if update.message_thread_id else {}
+def thread_target(update: Update, *, enabled: bool = True) -> dict[str, Any]:
+    """The send_message kwargs that land a reply in the update's topic; empty when the chat has none
+    or the topics feature is off — with the feature off, a forum chat behaves as if it had no topics
+    and every reply lands in General."""
+    if not enabled or not update.message_thread_id:
+        return {}
+    return {"message_thread_id": update.message_thread_id}
 
 
 async def resolve_thread(

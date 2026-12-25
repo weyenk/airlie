@@ -1,10 +1,12 @@
 """The Mini App seam: the page a bot's menu button opens, the two endpoints it calls, and the
 allowlist for what a Mini App may send back.
 
-The page carries no secret: it reads `Telegram.WebApp.initData` at run time and sends it to the
-backend, which checks it against the bot token with Telegram's own algorithm (core.telegram.org/bots/webapps)
-before answering — the hash compared in constant time, `auth_date` refused past a day. initData and
-every token stay out of logs, responses and the page: a refusal names a reason, never the data.
+The page carries no secret: it reads `Telegram.WebApp.initData` at run time and POSTs it to the
+backend — in the request body, never a query parameter, which every access log between here and
+Telegram would record, and initData carries a hash valid for a day. The backend checks it against
+the bot token with Telegram's own algorithm (core.telegram.org/bots/webapps) before answering — the
+hash compared in constant time, `auth_date` refused past a day. initData and every token stay out
+of logs, responses and the page: a refusal names a reason, never the data.
 What a Mini App sends back (`web_app_data`) is arbitrary client text, so it selects one of three
 canned answers and never runs a command, reaches a shell, or carries anything the adapter acts on.
 """
@@ -105,18 +107,22 @@ def page_html() -> str:
   var webapp = window.Telegram && window.Telegram.WebApp;
   if (webapp) { webapp.ready(); webapp.expand(); }
   var initData = webapp ? webapp.initData : "";
-  function get(path, show) {
-    fetch(path + "?initData=" + encodeURIComponent(initData))
+  function post(path, show) {
+    fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ initData: initData })
+    })
       .then(function (r) { return r.json().then(function (j) { show(r.ok, j); }); })
       .catch(function () { show(false, { error: "could not reach the adapter" }); });
   }
-  get("/v1/telegram/miniapp/me", function (ok, me) {
+  post("/v1/telegram/miniapp/me", function (ok, me) {
     var who = document.getElementById("who");
     if (!ok) { who.textContent = me.error || "refused"; return; }
     who.textContent = "Telegram user " + me.telegram_user_id +
       (me.linked ? "" : " — not linked to airlie");
   });
-  get("/v1/telegram/miniapp/agents", function (ok, agents) {
+  post("/v1/telegram/miniapp/agents", function (ok, agents) {
     var list = document.getElementById("agents");
     if (!ok) { list.textContent = agents.error || "refused"; return; }
     list.innerHTML = "";
@@ -158,9 +164,9 @@ def mount(
     async def miniapp_page() -> HTMLResponse:
         return HTMLResponse(page_html())
 
-    @app.get("/v1/telegram/miniapp/me")
+    @app.post("/v1/telegram/miniapp/me")
     async def miniapp_me(request: Request) -> Any:
-        ok, fields, reason = _checked(request, bot_token)
+        ok, fields, reason = await _checked(request, bot_token)
         if not ok:
             return JSONResponse({"error": reason}, status_code=403)
         user_id = _user_id(fields)
@@ -168,9 +174,9 @@ def mount(
             return JSONResponse({"error": "no user in initData"}, status_code=403)
         return {"telegram_user_id": user_id, "linked": state.account(user_id) is not None}
 
-    @app.get("/v1/telegram/miniapp/agents")
+    @app.post("/v1/telegram/miniapp/agents")
     async def miniapp_agents(request: Request) -> Any:
-        ok, fields, reason = _checked(request, bot_token)
+        ok, fields, reason = await _checked(request, bot_token)
         if not ok:
             return JSONResponse({"error": reason}, status_code=403)
         user_id = _user_id(fields)
@@ -186,10 +192,16 @@ def mount(
         return [str(row.get("name", "")) for row in rows]
 
 
-def _checked(request: Request, bot_token: str) -> tuple[bool, dict[str, str], str]:
-    """initData from the query, checked against the bot token. The query itself is never logged: it
-    carries the person's user object and the hash."""
-    return validate_init_data(bot_token, request.query_params.get("initData", ""))
+async def _checked(request: Request, bot_token: str) -> tuple[bool, dict[str, str], str]:
+    """initData from the JSON body, checked against the bot token. The body and not the URL is where
+    initData rides: a query parameter would land in every access log the request passes through, and
+    the request line is logged whatever the log level says."""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    raw = body.get("initData", "") if isinstance(body, dict) else ""
+    return validate_init_data(bot_token, str(raw))
 
 
 def _user_id(fields: dict[str, str]) -> str | None:

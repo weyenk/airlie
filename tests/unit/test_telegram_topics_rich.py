@@ -50,6 +50,7 @@ def test_thread_target_rides_only_a_topic_message() -> None:
     plain = Update(telegram_user_id="111", chat_id="222")
     assert thread_target(threaded) == {"message_thread_id": 9}
     assert thread_target(plain) == {}
+    assert thread_target(threaded, enabled=False) == {}
 
 
 # ---- resolve_thread ----

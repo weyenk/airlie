@@ -44,7 +44,10 @@ HELP = (
     "/squad delete <name> — delete it (asks first)\n"
     "/topic — list this chat's forum topics; new/rename manage them\n"
     "/managedbot — the bot this adapter manages for you: list, rotate, access, send\n"
+    "/business — rights and delete for a connected business account\n"
+    "/miniapp menu — point this chat's menu button at the mini app\n"
     "/chat — go back to plain chat\n"
+    "/model [name] — show the models this chat can use, or set one\n"
     "/help — this text"
 )
 
@@ -147,14 +150,17 @@ class Handler:
             await bot2bot.reset_for_human(self.store, update.chat_id)
         if update.stopped_draft_id:
             await self._stop_generation(update, account)
-        elif update.kind == "message" and await topics.handle_service(update, self.bot, self.store):
-            pass  # a forum topic service message: its row now exists, named as Telegram said
+        elif update.kind == "message" and update.topic_name:
+            # A forum service message is not a question. With topics enabled it updates the row;
+            # with them disabled it is ignored rather than falling through to an empty-chat reply.
+            if self.cfg.topics.enabled:
+                await topics.handle_service(update, self.bot, self.store)
         elif update.kind == "business_connection":
             await business.handle_connection(update, self.bot, self.store)
         elif update.kind in ("business_message", "edited_business_message"):
-            await business.handle_message(
-                update, self.bot, self.airlie, self.store, account, self.cfg.business
-            )
+            # The turn's actor is the connection's owner, resolved inside: a business message
+            # arrives from the customer, who is never the person this adapter answers for.
+            await business.handle_message(update, self.bot, self.airlie, self.store, self.cfg.business)
         elif update.kind == "deleted_business_messages":
             await business.handle_deleted(update)
         elif update.kind == "guest_message":
@@ -167,24 +173,33 @@ class Handler:
             await miniapp.handle_web_app_data(update, self.bot, self.store, account)
         elif update.kind == "message" and update.sender_is_bot:
             await bot2bot.handle(
-                update, self.bot, self.airlie, self.store, account, self.cfg.bot2bot, self._clock()
+                update,
+                self.bot,
+                self.airlie,
+                self.store,
+                account,
+                self.cfg.bot2bot,
+                self._clock(),
+                topics_enabled=self.cfg.topics.enabled,
             )
-        elif update.kind in ("managed_bot", "managed_bot_created") and self.cfg.managed.enabled:
-            await managed.handle_created(update, self.bot, self.store)
+        elif update.kind in ("managed_bot", "managed_bot_created"):
+            # A creation receipt is a service update, not a question: while the feature is off it is
+            # dropped on the floor, because every fall-through path below would answer an empty chat
+            # with "Send text, or /help."
+            if self.cfg.managed.enabled:
+                await managed.handle_created(update, self.bot, self.store)
         elif update.callback_data:
             await self._callback(update, account)
         elif update.text.startswith("/"):
             await self._command(update, account)
         elif account is None:
-            await self.bot.send_message(
-                update.chat_id, "This account is not linked yet. Send /link <code> first."
-            )
+            await self._send(update, "This account is not linked yet. Send /link <code> first.")
         elif update.photo_file_id or update.voice_file_id or update.document_file_id:
             await self._attachment(update, account)
         elif update.text:
             await self._turn(update, account, update.text)
         else:
-            await self.bot.send_message(update.chat_id, "Send text, or /help.")
+            await self._send(update, "Send text, or /help.")
 
     # ---- linking ----
     async def _command(self, update: Update, account: Any) -> None:
@@ -193,7 +208,7 @@ class Handler:
         args = parts[1:]
         try:
             if command in ("/start", "/help"):
-                await self.bot.send_message(update.chat_id, HELP)
+                await self._send(update, HELP)
             elif command == "/link":
                 await self._link(update, args)
             elif command == "/unlink":
@@ -205,7 +220,12 @@ class Handler:
             elif command in ("/squads", "/squad"):
                 await self._squads(update, account, args)
             elif command == "/topic":
-                if not await topics.command(update, account, args, self.bot, self.store):
+                if not self.cfg.topics.enabled:
+                    await self.bot.send_message(
+                        update.chat_id,
+                        "Topics are not enabled on this adapter (telegram.topics.enabled).",
+                    )
+                elif not await topics.command(update, account, args, self.bot, self.store):
                     await self.bot.send_message(
                         update.chat_id, "Unknown /topic subcommand. /help lists them."
                     )
@@ -223,21 +243,27 @@ class Handler:
                     await self.bot.send_message(update.chat_id, "Mini app is not configured.")
             elif command == "/chat":
                 await self._chat(update, account)
+            elif command == "/model":
+                await self._model(update, account, args)
             else:
-                await self.bot.send_message(update.chat_id, f"Unknown command {command}. /help lists them.")
+                await self._send(update, f"Unknown command {command}. /help lists them.")
         except AirlieHTTP as e:
-            await self.bot.send_message(update.chat_id, f"airlie said {e.status}: {e.body[:300]}")
+            await self._send(update, f"airlie said {e.status}: {e.body[:300]}")
+        except TelegramAPI as e:
+            # A command that calls the Bot API (/topic new, /managedbot send, /business delete) can be
+            # refused by Telegram itself; the reason belongs to the person, not the daemon log.
+            await self._send(update, f"Telegram said: {e}")
         except ValueError as e:
-            await self.bot.send_message(update.chat_id, str(e))
+            await self._send(update, str(e))
 
     async def _link(self, update: Update, args: list[str]) -> None:
         if len(args) != 1:
-            await self.bot.send_message(update.chat_id, "Usage: /link <code>")
+            await self._send(update, "Usage: /link <code>")
             return
         expected = self.provisioned.get(update.telegram_user_id)
         if expected is None:
-            await self.bot.send_message(
-                update.chat_id,
+            await self._send(
+                update,
                 "This Telegram account is not in telegram.users; ask the operator to provision it.",
             )
             return
@@ -253,99 +279,91 @@ class Handler:
         )
         assert isinstance(result, dict)
         self.store.save_account(update.telegram_user_id, str(result["user"]["id"]), str(result["token"]))
-        await self.bot.send_message(
-            update.chat_id,
+        await self._send(
+            update,
             f"Linked as {result['user']['name']}. Send a message to talk to your airlie chat.",
         )
 
     async def _unlink(self, update: Update, account: Any) -> None:
         if account is None:
-            await self.bot.send_message(update.chat_id, "This account is not linked.")
+            await self._send(update, "This account is not linked.")
             return
         token = uuid.uuid4().hex
         self.store.save_confirmation(token, update.telegram_user_id, "unlink")
-        await self.bot.send_message(
-            update.chat_id,
+        await self._send(
+            update,
             "Revoke this account's airlie credential? The link dies and the token stops working.",
             reply_markup=self._markup([("Yes, unlink", f"confirm:{token}"), ("Keep it", "cancel:none")]),
         )
 
     async def _me(self, update: Update, account: Any) -> None:
         if account is None:
-            await self.bot.send_message(update.chat_id, "This account is not linked.")
+            await self._send(update, "This account is not linked.")
             return
-        await self.bot.send_message(
-            update.chat_id, f"Acting as {account.airlie_user_id} (Telegram {account.telegram_user_id})."
-        )
+        await self._send(update, f"Acting as {account.airlie_user_id} (Telegram {account.telegram_user_id}).")
 
     # ---- agents ----
     async def _agents(self, update: Update, account: Any, args: list[str]) -> None:
         if account is None:
-            await self.bot.send_message(update.chat_id, "This account is not linked.")
+            await self._send(update, "This account is not linked.")
             return
         if not args:
             rows = await self.airlie.request("GET", "/v1/agents", account.airlie_token)
             assert isinstance(rows, list)
             if not rows:
-                await self.bot.send_message(update.chat_id, "No agents yet. /agent new <name> makes one.")
+                await self._send(update, "No agents yet. /agent new <name> makes one.")
                 return
             listing = "\n".join(f"{r['name']} — {r['description']}" for r in rows)
-            await self.bot.send_message(update.chat_id, f"Agents:\n{listing}")
+            await self._send(update, f"Agents:\n{listing}")
             return
         sub = args[0].lower()
         if sub == "new":
             if len(args) < 2:
-                await self.bot.send_message(update.chat_id, "Usage: /agent new <name>")
+                await self._send(update, "Usage: /agent new <name>")
                 return
             made = await self.airlie.request(
                 "POST", "/v1/agents", account.airlie_token, body={"name": args[1]}
             )
             assert isinstance(made, dict)
-            await self.bot.send_message(
-                update.chat_id, f"Agent {made['name']} created. /agent {made['name']}"
-            )
+            await self._send(update, f"Agent {made['name']} created. /agent {made['name']}")
             return
         row = await self.airlie.request("GET", f"/v1/agents/{args[0]}", account.airlie_token)
         assert isinstance(row, dict)
         row_obj = self._chat_row(update, account)
         self.store.set_selection(row_obj, f"agent:{row['name']}")
-        await self.bot.send_message(
-            update.chat_id,
+        await self._send(
+            update,
             f"Chatting with {row['name']}. Your next message goes to it as @{row['name']}.",
         )
 
     # ---- squads ----
     async def _squads(self, update: Update, account: Any, args: list[str]) -> None:
         if account is None:
-            await self.bot.send_message(update.chat_id, "This account is not linked.")
+            await self._send(update, "This account is not linked.")
             return
         if not args:
             rows = await self.airlie.request("GET", "/v1/squads", account.airlie_token)
             assert isinstance(rows, list)
             if not rows:
-                await self.bot.send_message(
-                    update.chat_id, "No squads yet. /squad new <name> <leader> makes one."
-                )
+                await self._send(update, "No squads yet. /squad new <name> <leader> makes one.")
                 return
             listing = "\n".join(f"{r['name']} — {r['description']}" for r in rows)
-            await self.bot.send_message(update.chat_id, f"Squads:\n{listing}")
+            await self._send(update, f"Squads:\n{listing}")
             return
         sub = args[0].lower()
         if sub == "new":
             if len(args) < 3:
-                await self.bot.send_message(update.chat_id, "Usage: /squad new <name> <leader>")
+                await self._send(update, "Usage: /squad new <name> <leader>")
                 return
             made = await self.airlie.request(
                 "POST", "/v1/squads", account.airlie_token, body={"name": args[1], "leader": args[2]}
             )
             assert isinstance(made, dict)
-            await self.bot.send_message(
-                update.chat_id, f"Squad {made['name']} created with leader {made['leader']}."
-            )
+            await self._send(update, f"Squad {made['name']} created with leader {made['leader']}.")
             return
         if sub == "members":
             if len(args) < 2:
-                await self.bot.send_message(update.chat_id, "Usage: /squad members <name>")
+                await self._send(update, "Usage: /squad members <name>")
                 return
             row = await self.airlie.request("GET", f"/v1/squads/{args[1]}", account.airlie_token)
             assert isinstance(row, dict)
@@ -353,26 +371,26 @@ class Handler:
             tasks = (
                 "\n".join(f"{t['id']}. {t['subject']} [{t['status']}]" for t in row["tasks"]) or "(no tasks)"
             )
-            await self.bot.send_message(update.chat_id, f"Members: {members}\nTasks:\n{tasks}")
+            await self._send(update, f"Members: {members}\nTasks:\n{tasks}")
             return
         if sub == "run":
             if len(args) < 3:
-                await self.bot.send_message(update.chat_id, "Usage: /squad run <name> <brief>")
+                await self._send(update, "Usage: /squad run <name> <brief>")
                 return
             report = await self.airlie.request(
                 "POST", f"/v1/squads/{args[1]}/run", account.airlie_token, body={"brief": " ".join(args[2:])}
             )
             assert isinstance(report, dict)
-            await self.bot.send_message(update.chat_id, str(report.get("text", ""))[:MAX_MESSAGE])
+            await self._send(update, str(report.get("text", ""))[:MAX_MESSAGE])
             return
         if sub == "delete":
             if len(args) < 2:
-                await self.bot.send_message(update.chat_id, "Usage: /squad delete <name>")
+                await self._send(update, "Usage: /squad delete <name>")
                 return
             token = uuid.uuid4().hex
             self.store.save_confirmation(token, update.telegram_user_id, "squad", args[1])
-            await self.bot.send_message(
-                update.chat_id,
+            await self._send(
+                update,
                 f"Delete squad {args[1]}? Its tasks go with it.",
                 reply_markup=self._markup([("Yes, delete", f"confirm:{token}"), ("Keep it", "cancel:none")]),
             )
@@ -381,19 +399,44 @@ class Handler:
         assert isinstance(row, dict)
         row_obj = self._chat_row(update, account)
         self.store.set_selection(row_obj, f"squad:{row['name']}")
-        await self.bot.send_message(
-            update.chat_id,
+        await self._send(
+            update,
             f"Squad {row['name']} selected. Your next message runs it with this as the brief.",
         )
 
     async def _chat(self, update: Update, account: Any) -> None:
         if account is None:
-            await self.bot.send_message(update.chat_id, "This account is not linked.")
+            await self._send(update, "This account is not linked.")
             return
         row = self._chat_row(update, account)
         self.store.set_selection(row, "")
+        await self._send(update, "Back to plain chat. /agent <name> or /squad <name> picks one.")
+
+    # ---- model ----
+    async def _model(self, update: Update, account: Any, args: list[str]) -> None:
+        if account is None:
+            await self._send(update, "This account is not linked.")
+            return
+        row = self._chat_row(update, account)
+        if args:
+            self.store.set_model(row, args[0])
+            await self._send(update, f"Model set to {args[0]}. Your next message runs on it.")
+            return
+        options = await self.airlie.request("GET", "/v1/airlie/chat/options", account.airlie_token)
+        assert isinstance(options, dict)
+        models = [str(m["id"]) for m in options.get("models", [])]
+        current = row.model or "(chat role default)"
+        listing = "\n".join(models) or "(none offered)"
+        await self._send(update, f"Current model: {current}\nModels:\n{listing}\n/model <name> sets one.")
+
+    # ---- outbound ----
+    async def _send(self, update: Update, text: str, reply_markup: dict[str, Any] | None = None) -> None:
+        """One reply to the chat, in the forum topic the person wrote in when topics are enabled."""
         await self.bot.send_message(
-            update.chat_id, "Back to plain chat. /agent <name> or /squad <name> picks one."
+            update.chat_id,
+            text,
+            reply_markup,
+            **topics.thread_target(update, enabled=self.cfg.topics.enabled),
         )
 
     # ---- the turn ----
@@ -409,9 +452,11 @@ class Handler:
         """The thread a turn runs on: the topic's own when the message landed in one, else the chat's.
 
         Agent/squad selection stays on the chat's row — picking an agent is a chat-level act — while the
-        topic only decides which thread the turn's messages live in and where its reply lands.
+        topic only decides which thread the turn's messages live in and where its reply lands. With
+        telegram.topics.enabled off, a forum chat has no topic mapping at all: every message rides the
+        chat's own thread.
         """
-        if not update.message_thread_id:
+        if not update.message_thread_id or not self.cfg.topics.enabled:
             return base
         return await topics.resolve_thread(
             self.store,
@@ -421,13 +466,22 @@ class Handler:
             kind=base.kind,
         )
 
+    def _topic_thread(self, update: Update) -> int:
+        """The topic a streamed preview lives in: the message's own when topics are on, else none —
+        with telegram.topics.enabled off a forum chat streams in General like any other chat."""
+        return update.message_thread_id if self.cfg.topics.enabled else 0
+
     async def _final_send(self, update: Update, reply: str) -> None:
         """The copy the person keeps: a rich message when enabled (its plain fallback rides inside),
         else one sendMessage in the topic the question was asked in."""
         if self.cfg.rich.enabled:
-            await rich.reply(self.bot, update, reply)
+            await rich.reply(self.bot, update, reply, thread_id=self._topic_thread(update))
             return
-        await self.bot.send_message(update.chat_id, reply[:MAX_MESSAGE], **topics.thread_target(update))
+        await self.bot.send_message(
+            update.chat_id,
+            reply[:MAX_MESSAGE],
+            **topics.thread_target(update, enabled=self.cfg.topics.enabled),
+        )
 
     async def _turn(self, update: Update, account: Any, text: str) -> None:
         base = self._chat_row(update, account)
@@ -443,7 +497,7 @@ class Handler:
             self.store.set_selection(base, "")
             return
         prefix = f"@{selection.split(':', 1)[1]} " if selection.startswith("agent:") else ""
-        await self._stream_turn(update, account, row, f"{prefix}{text}")
+        await self._stream_turn(update, account, row, f"{prefix}{text}", model=base.model)
 
     async def _attachment(self, update: Update, account: Any) -> None:
         file_id = update.photo_file_id or update.voice_file_id or update.document_file_id
@@ -462,7 +516,8 @@ class Handler:
                 return
             await self._turn(update, account, text)
             return
-        row = await self._row_for(update, self._chat_row(update, account))
+        base = self._chat_row(update, account)
+        row = await self._row_for(update, base)
         uploaded = await self.airlie.request(
             "POST", f"/v1/airlie/uploads?name={name}", account.airlie_token, body=data
         )
@@ -472,6 +527,7 @@ class Handler:
             account,
             row,
             "",
+            model=base.model,
             files=[
                 {
                     "type": "file",
@@ -484,8 +540,8 @@ class Handler:
 
     async def _transcribe_voice(self, data: bytes, update: Update, name: str) -> str | None:
         if self.voice is None or not self.voice.configured():
-            await self.bot.send_message(
-                update.chat_id,
+            await self._send(
+                update,
                 "Voice notes are not configured on this adapter (telegram.audio.provider). "
                 "Send text, or a photo or document.",
             )
@@ -493,9 +549,9 @@ class Handler:
         try:
             transcript = await self.voice.transcribe(data, name=name)
         except RuntimeError as e:
-            await self.bot.send_message(update.chat_id, str(e))
+            await self._send(update, str(e))
             return None
-        await self.bot.send_message(update.chat_id, f"(voice) {transcript.text}")
+        await self._send(update, f"(voice) {transcript.text}")
         return str(transcript.text)
 
     async def _stream_turn(
@@ -505,14 +561,11 @@ class Handler:
         row: ChatRow | TopicChatRow,
         text: str,
         *,
+        model: str = "",
         files: list[dict[str, Any]] | None = None,
     ) -> None:
         if self.store.turn_running(row.thread_id):
-            await self.bot.send_message(
-                update.chat_id,
-                "That chat has a turn running; wait for its reply.",
-                **topics.thread_target(update),
-            )
+            await self._send(update, "That chat has a turn running; wait for its reply.")
             return
         self.store.start_turn(row.thread_id, update.telegram_user_id)
         message: dict[str, Any] = {
@@ -521,12 +574,15 @@ class Handler:
             "parts": ([{"type": "text", "text": text}] if text else [])
             + [{"type": "file", **f} for f in (files or [])],
         }
-        body = {"id": row.thread_id, "kind": row.kind, "messages": [message]}
+        body: dict[str, Any] = {"id": row.thread_id, "kind": row.kind, "messages": [message]}
+        if model:
+            body["model"] = model
         draft_id = next(self._draft_ids)
         key = (str(update.chat_id), draft_id)
         draft = _Draft(thread_id=row.thread_id)
         self._drafts[key] = draft
-        await self._open_draft(update.chat_id, draft_id, draft, update.message_thread_id)
+        topic_thread = self._topic_thread(update)
+        await self._open_draft(update.chat_id, draft_id, draft, topic_thread)
         reply_parts: list[str] = []
         try:
             async for event in self.airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
@@ -541,20 +597,19 @@ class Handler:
                     # *message part's* field, not the event's, and reading it sent an empty reply.
                     reply_parts.append(str(event.get("delta", "")))
                     await self._push_draft(
-                        update.chat_id, draft_id, draft, "".join(reply_parts), update.message_thread_id
+                        update.chat_id, draft_id, draft, "".join(reply_parts), topic_thread
                     )
                 elif kind == "tool-approval-request":
                     approval_id = str(event.get("approvalId", ""))
                     self.store.save_approval(approval_id, row.thread_id)
                     token = uuid.uuid4().hex
                     self.store.save_confirmation(token, update.telegram_user_id, "approve", approval_id)
-                    await self.bot.send_message(
-                        update.chat_id,
+                    await self._send(
+                        update,
                         "A tool wants to run. Approve or deny:",
                         reply_markup=self._markup(
                             [("Approve", f"approve:{token}"), ("Deny", f"deny:{token}")]
                         ),
-                        **topics.thread_target(update),
                     )
                 elif kind == "error":
                     reply_parts.append(f"\n[error] {event.get('errorText', '')}")
@@ -576,7 +631,10 @@ class Handler:
         gets one message at the end, which is how every reply looked before this.
         """
         if not await self._send_draft(chat_id, draft_id, "", draft, thread_id):
-            await self.bot.send_chat_action(chat_id)
+            if thread_id:
+                await self.bot.send_chat_action(chat_id, message_thread_id=thread_id)
+            else:
+                await self.bot.send_chat_action(chat_id)
 
     async def _push_draft(
         self, chat_id: str, draft_id: int, draft: _Draft, text: str, thread_id: int = 0
@@ -596,13 +654,14 @@ class Handler:
         if not draft.supported:
             return False
         try:
-            await self.bot.send_message_draft(
-                chat_id,
-                draft_id=draft_id,
-                text=text[:MAX_MESSAGE],
-                can_stop=True,
-                message_thread_id=thread_id or None,
-            )
+            kwargs: dict[str, Any] = {
+                "draft_id": draft_id,
+                "text": text[:MAX_MESSAGE],
+                "can_stop": True,
+            }
+            if thread_id:
+                kwargs["message_thread_id"] = thread_id
+            await self.bot.send_message_draft(chat_id, **kwargs)
         except TelegramAPI as e:
             # The preview is the first thing to give up. A refusal must not cost the person the answer,
             # which the final sendMessage carries whatever happens here.
@@ -629,7 +688,7 @@ class Handler:
                 "POST", f"/v1/airlie/chat/threads/{draft.thread_id}/stop", account.airlie_token
             )
         except AirlieHTTP as e:
-            await self.bot.send_message(update.chat_id, f"airlie said {e.status}: {e.body[:300]}")
+            await self._send(update, f"airlie said {e.status}: {e.body[:300]}")
 
     async def _callback(self, update: Update, account: Any) -> None:
         action, _, target = update.callback_data.partition(":")
@@ -696,10 +755,10 @@ class Handler:
         if pending.action == "unlink":
             await self.airlie.request("POST", "/v1/auth/telegram/unlink", account.airlie_token)
             self.store.drop_account(update.telegram_user_id)
-            await self.bot.send_message(update.chat_id, "Unlinked. Send /link <code> to bind again.")
+            await self._send(update, "Unlinked. Send /link <code> to bind again.")
         elif pending.action == "squad":
             await self.airlie.request("DELETE", f"/v1/squads/{pending.target}", account.airlie_token)
-            await self.bot.send_message(update.chat_id, f"Squad {pending.target} deleted.")
+            await self._send(update, f"Squad {pending.target} deleted.")
 
     @staticmethod
     def _markup(buttons: list[tuple[str, str]]) -> dict[str, Any]:

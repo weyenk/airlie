@@ -68,8 +68,8 @@ class TelegramBot:
         chat_id: int | str,
         text: str,
         reply_markup: dict[str, Any] | None = None,
-        *,
         message_thread_id: int | None = None,
+        *,
         business_connection_id: str | None = None,
     ) -> Any:
         """Send as Telegram Markdown. A reply the dialect cannot parse is retried as plain text:
@@ -82,7 +82,7 @@ class TelegramBot:
         payload["parse_mode"] = "MarkdownV2"
         if reply_markup is not None:
             payload["reply_markup"] = json.dumps(reply_markup)
-        if message_thread_id is not None:
+        if message_thread_id:
             payload["message_thread_id"] = message_thread_id
         if business_connection_id:
             payload["business_connection_id"] = business_connection_id
@@ -96,7 +96,7 @@ class TelegramBot:
             plain: dict[str, Any] = {"chat_id": chat_id, "text": text[:4096]}
             if reply_markup is not None:
                 plain["reply_markup"] = json.dumps(reply_markup)
-            if message_thread_id is not None:
+            if message_thread_id:
                 plain["message_thread_id"] = message_thread_id
             if business_connection_id:
                 plain["business_connection_id"] = business_connection_id
@@ -130,8 +130,13 @@ class TelegramBot:
             payload["message_thread_id"] = message_thread_id
         await self.call("sendMessageDraft", **payload)
 
-    async def send_chat_action(self, chat_id: int | str, action: str = "typing") -> None:
-        await self.call("sendChatAction", chat_id=chat_id, action=action)
+    async def send_chat_action(
+        self, chat_id: int | str, action: str = "typing", message_thread_id: int = 0
+    ) -> None:
+        payload: dict[str, Any] = {"chat_id": chat_id, "action": action}
+        if message_thread_id:
+            payload["message_thread_id"] = message_thread_id
+        await self.call("sendChatAction", **payload)
 
     async def answer_callback(self, callback_query_id: str, text: str | None = None) -> None:
         payload: dict[str, Any] = {"callback_query_id": callback_query_id}

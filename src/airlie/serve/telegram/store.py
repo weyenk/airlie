@@ -26,6 +26,7 @@ create table if not exists chats (
     chat_id text not null,
     kind text not null,
     selection text not null default '',
+    model text not null default '',
     updated real not null,
     unique (telegram_user_id, chat_id));
 create table if not exists approvals (
@@ -54,8 +55,10 @@ create table if not exists topic_chats (
     updated real not null,
     unique (telegram_user_id, chat_id, message_thread_id));
 create table if not exists bot2bot_seen (
-    message_id integer primary key,
-    seen_at real not null);
+    chat_id text not null,
+    message_id integer not null,
+    seen_at real not null,
+    primary key (chat_id, message_id));
 create table if not exists bot2bot_rate (
     sender_key text primary key,
     count integer not null,
@@ -95,6 +98,7 @@ class ChatRow:
     chat_id: str
     kind: str
     selection: str
+    model: str = ""
 
 
 @dataclass(frozen=True)
@@ -148,7 +152,15 @@ class TelegramStore:
         fresh = not path.exists()
         self.conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.conn.execute("pragma journal_mode=wal")
+        seen_columns = {row[1] for row in self.conn.execute("pragma table_info(bot2bot_seen)")}
+        if seen_columns and "chat_id" not in seen_columns:
+            # The old replay cache has no chat in its rows, so it cannot be migrated faithfully.
+            # Clear only that cache; the composite key below is what keeps cross-chat ids distinct.
+            self.conn.execute("drop table bot2bot_seen")
         self.conn.executescript(SCHEMA)
+        chat_columns = {row[1] for row in self.conn.execute("pragma table_info(chats)")}
+        if "model" not in chat_columns:
+            self.conn.execute("alter table chats add column model text not null default ''")
         # A turn lives in the process that started it. One left here belongs to a process that was
         # killed mid-turn, and keeping it would answer "a turn is running" in that chat forever.
         self.conn.execute("delete from turns")
@@ -197,25 +209,40 @@ class TelegramStore:
     # ---- chats ----
     def chat(self, telegram_user_id: str, chat_id: str) -> ChatRow | None:
         row = self.conn.execute(
-            "select thread_id, telegram_user_id, chat_id, kind, selection from chats "
+            "select thread_id, telegram_user_id, chat_id, kind, selection, model from chats "
             "where telegram_user_id = ? and chat_id = ?",
             (telegram_user_id, chat_id),
         ).fetchone()
-        return None if row is None else ChatRow(row[0], row[1], row[2], row[3], row[4])
+        return None if row is None else ChatRow(row[0], row[1], row[2], row[3], row[4], row[5])
 
     def save_chat(self, row: ChatRow) -> None:
         self.conn.execute(
-            "insert into chats (thread_id, telegram_user_id, chat_id, kind, selection, updated) "
-            "values (?, ?, ?, ?, ?, ?) "
+            "insert into chats (thread_id, telegram_user_id, chat_id, kind, selection, model, updated) "
+            "values (?, ?, ?, ?, ?, ?, ?) "
             "on conflict (thread_id) do update set telegram_user_id = excluded.telegram_user_id, "
             "chat_id = excluded.chat_id, kind = excluded.kind, selection = excluded.selection, "
-            "updated = excluded.updated",
-            (row.thread_id, row.telegram_user_id, row.chat_id, row.kind, row.selection, self._now()),
+            "model = excluded.model, updated = excluded.updated",
+            (
+                row.thread_id,
+                row.telegram_user_id,
+                row.chat_id,
+                row.kind,
+                row.selection,
+                row.model,
+                self._now(),
+            ),
         )
 
     def set_selection(self, row: ChatRow, selection: str) -> None:
         """What the chat acts on next: '' for plain chat, 'agent:<name>' or 'squad:<name>'."""
-        self.save_chat(ChatRow(row.thread_id, row.telegram_user_id, row.chat_id, row.kind, selection))
+        self.save_chat(
+            ChatRow(row.thread_id, row.telegram_user_id, row.chat_id, row.kind, selection, row.model)
+        )
+
+    def set_model(self, row: ChatRow, model: str) -> None:
+        self.save_chat(
+            ChatRow(row.thread_id, row.telegram_user_id, row.chat_id, row.kind, row.selection, model)
+        )
 
     def new_thread_id(self) -> str:
         return f"tg-{uuid.uuid4().hex}"
@@ -331,16 +358,20 @@ class TelegramStore:
         )
 
     # ---- bot-to-bot (seen ids keep a replay out; the rate row caps replies per sender per window) ----
-    def seen(self, message_id: int) -> bool:
+    def seen(self, chat_id: str, message_id: int) -> bool:
+        """Whether this chat's message was already answered. The key is the pair, not the id: message
+        ids are per-chat, so chat A's 500 and chat B's 500 are two different messages."""
         return (
-            self.conn.execute("select 1 from bot2bot_seen where message_id = ?", (message_id,)).fetchone()
+            self.conn.execute(
+                "select 1 from bot2bot_seen where chat_id = ? and message_id = ?", (chat_id, message_id)
+            ).fetchone()
             is not None
         )
 
-    def mark_seen(self, message_id: int) -> None:
+    def mark_seen(self, chat_id: str, message_id: int) -> None:
         self.conn.execute(
-            "insert or replace into bot2bot_seen (message_id, seen_at) values (?, ?)",
-            (message_id, self._now()),
+            "insert or replace into bot2bot_seen (chat_id, message_id, seen_at) values (?, ?, ?)",
+            (chat_id, message_id, self._now()),
         )
 
     def rate_allow(self, sender_key: str, now: float, window_s: float, max_replies: int) -> bool:

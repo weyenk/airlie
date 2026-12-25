@@ -63,13 +63,16 @@ async def handle_message(
     bot: TelegramBot,
     airlie: AirlieClient,
     store: TelegramStore,
-    account: Account | None,
     cfg: TelegramBusinessSpec,
 ) -> None:
-    """A `business_message`: one plain turn as the linked person, then act on the account's behalf —
-    but only within the stored rights. The gates (business enabled, the connection known, a linked
-    account, text to answer) log and return; anything that fails along the way is logged and sends
-    nothing, so a business chat never hears an error it did not cause."""
+    """A `business_message`: one plain turn as the connection's owner, then act on the account's
+    behalf — but only within the stored rights.
+
+    The actor is the owner, never the customer: a business message arrives from the customer, who has
+    no airlie account and no business here — answering "for the business" means the owner's person
+    and the owner's credential. The gates (business enabled, the connection known, the owner linked,
+    text to answer) log and return; anything that fails along the way is logged and sends nothing,
+    so a business chat never hears an error it did not cause."""
     try:
         if not cfg.enabled:
             log.info("business message ignored: telegram.business.enabled is false")
@@ -78,8 +81,9 @@ async def handle_message(
         if business is None:
             log.info("business message ignored: connection %s is not stored", update.business_connection_id)
             return
+        account = store.account(business.telegram_user_id)
         if account is None:
-            log.info("business message ignored: no linked account for %s", update.telegram_user_id)
+            log.info("business message ignored: owner %s has no linked account", business.telegram_user_id)
             return
         if not update.text:
             log.info("business message %s carries no text; there is nothing to answer", update.message_id)
@@ -135,7 +139,7 @@ async def command(
     cfg: TelegramBusinessSpec,
 ) -> bool:
     """The `/business` command family: `rights` shows the stored rights as granted/not, `delete`
-    removes messages on the account's behalf behind four gates. True when this module handled the
+    removes messages on the account's behalf behind its gates. True when this module handled the
     call (a refusal counts — it said why); False for anything else, so the caller's own command list
     carries on."""
     if not args:
@@ -183,9 +187,10 @@ def _connections(store: TelegramStore, telegram_user_id: str) -> list[BusinessCo
 async def _delete(
     update: Update, rest: list[str], bot: TelegramBot, store: TelegramStore, cfg: TelegramBusinessSpec
 ) -> None:
-    """Deleting messages on the account's behalf, behind four gates: business enabled, the stored
-    rights grant a delete, `delete` is an allowed mutation action, and the person typed the literal
-    `yes` as the last word. Any gate that refuses says why and deletes nothing."""
+    """Deleting messages on the account's behalf, behind five gates: business enabled, the connection
+    is the caller's own, the stored rights grant a delete, `delete` is an allowed mutation action, and
+    the person typed the literal `yes` as the last word. Any gate that refuses says why and deletes
+    nothing."""
     if len(rest) < 3:
         await bot.send_message(update.chat_id, DELETE_USAGE)
         return
@@ -197,6 +202,14 @@ async def _delete(
     business = store.get_business(connection_id)
     if business is None:
         await bot.send_message(update.chat_id, f"No business connection {connection_id} stored.")
+        return
+    if business.telegram_user_id != update.telegram_user_id:
+        # The connection acts for its owner's business: another account deleting on it would be
+        # removing messages from a business the caller does not run.
+        await bot.send_message(
+            update.chat_id,
+            f"Connection {connection_id} belongs to another account; only its owner may delete.",
+        )
         return
     if not (
         business.rights.get("can_delete_sent_messages") or business.rights.get("can_delete_all_messages")
