@@ -1,10 +1,10 @@
 # The persistent companion — design (slice 1–2)
 
-Status: slice 1 landed; slice 2's adapter wiring is landed in code (Telegram bind/unbind through
-`PersistentStore`, gated by `telegram.users` only for the first link). The NAS cutover — deploying
-a release with `persistent.enabled`, proving a logged successful bind, then stopping the old
-`qwen-telegram` containers — is still operator work. Name undecided (dots / muse / duets were
-candidates); the code uses the neutral `persistent` until a name is chosen.
+Status: slice 1 landed; slice 2's adapter wiring and slice 2b's memory-migration script are
+landed in code. The NAS cutover — deploying a release with `persistent.enabled`, proving a
+logged successful bind, running the migration, then stopping the old `qwen-telegram` containers
+— is still operator work. Name undecided (dots / muse / duets were candidates); the code uses
+the neutral `persistent` until a name is chosen.
 
 ## What was here before
 
@@ -62,6 +62,25 @@ Telegram as one consumer of the store:
   are not migrated by default — they need an ingest path, slice 3). A real-Postgres integration
   test (`tests/integration/test_persistent_store.py`) runs only when `AIRLIE_PERSISTENT_TEST_DSN`
   is set against a throwaway database.
+
+## Slice 2b (landed in code; run pending)
+
+`scripts/migrate_apple_memory.py` — a one-off, operator-run script (not part of the wheel) that
+copies the old per-person `memory` tables out of `apple-db` into the new store:
+
+- Each source database is mapped to an airlie owner explicitly on the command line
+  (`--source <owner>:<ENV_NAME>`); the script never guesses a database's owner. DSNs come from
+  the environment only (`AIRLIE_PERSISTENT_DSN` for the destination, one env per source).
+- Rows land under key `apple:<id>` for their owner. The destination payload is a JSON envelope
+  `{"chat_id": ..., "payload_b64": ...}`: the original bytea byte-for-byte in base64, with the old
+  `chat_id` inside it, so nothing the row carried is dropped. Re-runs are idempotent upserts.
+- Only the `memory` table is read; `health_samples` and everything else in `apple-db` is untouched
+  (slice 3). After writing, every row is read back and decoded — the run passes only when each
+  destination payload decodes to exactly the source `chat_id` and payload, with counts matching.
+  `--dry-run` counts source rows without opening the destination.
+- Operator steps after a verified run (not done): back up
+  `/volume1/Docker/qwen-telegram/data/postgres` if unsure, then stop `apple-db` and remove its
+  stack. Stopping it before a verified migration loses Noah's only copy of the memory row.
 
 ## Slice 3 (later)
 
