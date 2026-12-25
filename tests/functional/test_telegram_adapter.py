@@ -11,7 +11,7 @@ import pytest
 
 from airlie.auth.principal import Resolver
 from airlie.auth.store import AuthStore
-from airlie.config.schema import TelegramAudioSpec, TelegramSpec, TelegramUserSpec
+from airlie.config.schema import TelegramAudioSpec, TelegramRichSpec, TelegramSpec, TelegramUserSpec
 from airlie.serve.telegram.app import SECRET_HEADER, create_app, parse_update
 from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
 from airlie.serve.telegram.errors import TelegramError
@@ -23,6 +23,10 @@ ORIGIN = "http://localhost:8090"
 ELSEWHERE = ("10.0.0.5", 40000)
 BOT = "123:abc-token"
 SECRET = "whs"
+
+
+PLAIN = TelegramSpec(rich=TelegramRichSpec(enabled=False))
+"""Rich replies are on by default; fakes without sendRichMessage turn them off."""
 
 
 def make_cfg(tmp_path: Path, **over: Any):
@@ -321,7 +325,9 @@ class TestWebhookApp:
             async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
                 return None
 
-            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
                 return None
 
         class FakeAirlie:
@@ -335,7 +341,7 @@ class TestWebhookApp:
         bot, airlie = FakeBot(), FakeAirlie()
         state = TelegramStore(tmp_path / "tg.sqlite")
         state.save_account("111", "u-1", "raw")
-        handler = Handler(bot=bot, airlie=airlie, store=state, voice=None)
+        handler = Handler(telegram_cfg=PLAIN, bot=bot, airlie=airlie, store=state, voice=None)
         asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", voice_file_id="v1")))
         assert any("telegram.audio.provider" in text for _, text in bot.sent)
         state.close()
@@ -386,7 +392,9 @@ class TestWebhookApp:
             async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
                 return None
 
-            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
                 return None
 
         class FakeAirlie:
@@ -411,7 +419,9 @@ class TestWebhookApp:
         )
         state = TelegramStore(tmp_path / "tg.sqlite")
         state.save_account("111", "u-1", "raw")
-        handler = Handler(bot=bot, airlie=airlie, store=state, voice=voice, provisioned={"111": "u-1"})
+        handler = Handler(
+            telegram_cfg=PLAIN, bot=bot, airlie=airlie, store=state, voice=voice, provisioned={"111": "u-1"}
+        )
 
         asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", voice_file_id="v1")))
 
@@ -468,7 +478,7 @@ class TestWebhookApp:
         assert update is not None
         state = TelegramStore(tmp_path / "tg.sqlite")
         state.save_account("111", "u-1", "raw")
-        handler = Handler(bot=FakeBot(), airlie=None, store=state, voice=FakeVoice())
+        handler = Handler(telegram_cfg=PLAIN, bot=FakeBot(), airlie=None, store=state, voice=FakeVoice())
 
         asyncio.run(handler.handle(update))
 
@@ -532,7 +542,9 @@ class TestWebhookApp:
             async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
                 return None
 
-            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
                 return None
 
         class FakeAirlie:
@@ -545,7 +557,9 @@ class TestWebhookApp:
 
         state = TelegramStore(tmp_path / "tg.sqlite")
         state.save_account("111", "u-1", "raw")
-        handler = Handler(bot=FakeBot(), airlie=FakeAirlie(), store=state, provisioned={"111": "u-1"})
+        handler = Handler(
+            telegram_cfg=PLAIN, bot=FakeBot(), airlie=FakeAirlie(), store=state, provisioned={"111": "u-1"}
+        )
         asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi")))
         assert any("Hello from airlie" in text for _, text in handler.bot.sent)
         state.close()
@@ -706,7 +720,9 @@ class TestPolling:
             async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
                 return None
 
-            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
                 return None
 
             async def close(self):
@@ -736,7 +752,11 @@ class TestPolling:
                 update = parse_update(body)
                 if update is not None:
                     await Handler(
-                        bot=bot, airlie=FakeAirlie(), store=state, provisioned={"111": "u-1"}
+                        telegram_cfg=PLAIN,
+                        bot=bot,
+                        airlie=FakeAirlie(),
+                        store=state,
+                        provisioned={"111": "u-1"},
                     ).handle(update)
 
             await poll_updates(
@@ -860,7 +880,9 @@ class TestStreamingReplies:
         async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
             self.sent.append(text)
 
-        async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+        async def send_message_draft(
+            self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+        ):
             if self._refuse:
                 raise TelegramAPI("telegram sendMessageDraft failed: Bad Request: chat not found")
             self.drafts.append((draft_id, text))
@@ -892,7 +914,7 @@ class TestStreamingReplies:
         kwargs: dict[str, Any] = {"bot": bot, "airlie": airlie, "store": state, "provisioned": {"111": "u-1"}}
         if clock is not None:
             kwargs["clock"] = clock
-        return Handler(**kwargs)
+        return Handler(telegram_cfg=PLAIN, **kwargs)
 
     def test_the_answer_streams_as_previews_then_arrives_whole(self, tmp_path: Path) -> None:
         import asyncio
@@ -1059,6 +1081,616 @@ class TestStreamingReplies:
         assert "parse_mode" not in seen[0]
 
 
+class TestRichFinalReplies:
+    """The final copy when telegram.rich is enabled: rich Markdown when the API takes it, the plain send
+    when it refuses — the answer never rides on the rich path."""
+
+    class _Bot:
+        def __init__(self, refuse_rich: bool) -> None:
+            self.rich: list[dict[str, Any]] = []
+            self.plain: list[tuple[str, str]] = []
+            self.rich_kwargs: list[dict[str, Any]] = []
+            self.plain_kwargs: list[dict[str, Any]] = []
+            self._refuse = refuse_rich
+
+        async def send_message(self, chat_id, text, reply_markup=None, **kw):
+            self.plain.append((str(chat_id), text))
+            self.plain_kwargs.append(kw)
+            return {"message_id": 1}
+
+        async def send_rich_message(self, chat_id, rich_message, **kw):
+            self.rich_kwargs.append(kw)
+            if self._refuse:
+                raise TelegramAPI("telegram sendRichMessage failed: Bad Request: unsupported")
+            self.rich.append(rich_message)
+            return {"message_id": 2}
+
+        async def send_chat_action(self, chat_id, action="typing"):
+            return None
+
+        async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False, **kw):
+            return None
+
+    class _Airlie:
+        async def request(self, method, path, token, body=None):
+            return {}
+
+        async def stream(self, path, token, body):
+            yield {"type": "text-delta", "delta": "hello"}
+
+    def _run(self, tmp_path: Path, refuse_rich: bool) -> TestRichFinalReplies._Bot:
+        import asyncio
+
+        from airlie.config.schema import TelegramRichSpec, TelegramSpec
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        bot = TestRichFinalReplies._Bot(refuse_rich)
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(
+            bot=bot,
+            airlie=TestRichFinalReplies._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(rich=TelegramRichSpec(enabled=True)),
+        )
+        try:
+            asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi")))
+        finally:
+            state.close()
+        return bot
+
+    def test_an_accepted_rich_reply_is_the_copy_the_person_keeps(self, tmp_path: Path) -> None:
+        bot = self._run(tmp_path, refuse_rich=False)
+        assert len(bot.rich) == 1
+        assert bot.rich == [{"markdown": "hello"}]
+        assert bot.plain == []
+
+    def test_a_refused_rich_reply_falls_back_to_plain_without_losing_the_text(self, tmp_path: Path) -> None:
+        bot = self._run(tmp_path, refuse_rich=True)
+        assert bot.rich == []
+        assert bot.plain == [("222", "hello")]
+
+
+class TestDispatchedByKind:
+    """The handler routes the AI-agent update kinds to their modules: the seam every feature rides."""
+
+    class _Bot:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, str, dict[str, Any]]] = []
+            self.guests: list[tuple[str, dict[str, Any]]] = []
+            self.inlines: list[tuple[str, list[dict[str, Any]]]] = []
+
+        async def send_message(self, chat_id, text, reply_markup=None, **kw):
+            self.sent.append((str(chat_id), text, kw))
+            return {"message_id": 1}
+
+        async def send_chat_action(self, chat_id, action="typing"):
+            return None
+
+        async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False, **kw):
+            return None
+
+        async def get_me(self):
+            return {"username": "airlie_bot"}
+
+        async def answer_guest_query(self, guest_query_id, result):
+            self.guests.append((guest_query_id, result))
+            return {"inline_message_id": "m1"}
+
+        async def answer_inline_query(self, inline_query_id, results, **kw):
+            self.inlines.append((inline_query_id, results))
+            return True
+
+        async def set_chat_menu_button(self, chat_id=None, menu_button=None):
+            return True
+
+    class _Airlie:
+        async def request(self, method, path, token, body=None):
+            return {}
+
+        async def stream(self, path, token, body):
+            yield {"type": "text-delta", "delta": "hi"}
+
+    def _handler(self, tmp_path: Path, bot: TestDispatchedByKind._Bot, **cfg_over: Any):
+        from airlie.config.schema import TelegramSpec
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(
+            bot=bot,
+            airlie=TestDispatchedByKind._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(**{"rich": PLAIN.rich, **cfg_over}),
+        )
+        return handler, state
+
+    def _run(self, tmp_path: Path, bot: TestDispatchedByKind._Bot, update, **cfg_over: Any) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.app import parse_update
+
+        handler, state = self._handler(tmp_path, bot, **cfg_over)
+        parsed = parse_update(update)
+        assert parsed is not None
+        try:
+            asyncio.run(handler.handle(parsed))
+        finally:
+            state.close()
+
+    def test_a_guest_query_is_answered_with_a_generated_article(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "guest_message": {
+                    "guest_query_id": "gq1",
+                    "from": {"id": 111},
+                    "chat": {"id": 222},
+                    "text": "translate this",
+                }
+            },
+        )
+        assert len(bot.guests) == 1
+        assert bot.guests[0][0] == "gq1"
+        assert bot.guests[0][1]["type"] == "article"
+
+    def test_an_inline_query_is_answered_with_one_result(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {"inline_query": {"id": "iq1", "from": {"id": 111}, "query": "hello", "offset": ""}},
+        )
+        assert len(bot.inlines) == 1
+        assert bot.inlines[0][0] == "iq1"
+        assert len(bot.inlines[0][1]) == 1
+
+    @pytest.mark.parametrize("via,answered", [("airlie_bot", False), ("some_other_bot", True)])
+    def test_only_this_bots_own_inline_card_is_left_to_the_inline_path(
+        self, tmp_path: Path, via: str, answered: bool
+    ) -> None:
+        bot = TestDispatchedByKind._Bot()
+        message = {"from": {"id": 111}, "chat": {"id": 222}, "text": "q", "via_bot": {"username": via}}
+        self._run(tmp_path, bot, {"message": message})
+        assert bool(bot.sent) is answered
+
+    def test_a_tool_approval_prompt_uses_the_shared_topic_sender(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        class ApprovalAirlie(TestDispatchedByKind._Airlie):
+            async def stream(self, path, token, body):
+                yield {"type": "tool-approval-request", "approvalId": "ap1"}
+
+        bot = TestDispatchedByKind._Bot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(telegram_cfg=PLAIN, bot=bot, airlie=ApprovalAirlie(), store=state)
+        try:
+            asyncio.run(
+                handler.handle(Update(telegram_user_id="111", chat_id="222", text="go", message_thread_id=9))
+            )
+        finally:
+            state.close()
+        assert bot.sent[0][1] == "A tool wants to run. Approve or deny:"
+        assert bot.sent[0][2]["message_thread_id"] == 9
+
+    @pytest.mark.parametrize("command", ["/link", "/link@airlie_bot"])
+    def test_an_allowed_bot_links_itself(self, tmp_path: Path, command: str) -> None:
+        import asyncio
+
+        from airlie.config.schema import TelegramBot2BotSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        class LinkAirlie(TestDispatchedByKind._Airlie):
+            async def request(self, method, path, token, body=None):
+                return {"user": {"id": body["airlie_user_id"], "name": "peer"}, "token": "peer-token"}
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        handler = Handler(
+            bot=TestDispatchedByKind._Bot(),
+            airlie=LinkAirlie(),
+            store=state,
+            provisioned={"333": "u-peer"},
+            telegram_cfg=PLAIN.model_copy(update={"bot2bot": TelegramBot2BotSpec(allowed_bots=["peer_bot"])}),
+        )
+        sender = {"id": 333, "is_bot": True, "username": "peer_bot"}
+        parsed = parse_update(
+            {"message": {"from": sender, "chat": {"id": -5}, "text": f"{command} code", "message_id": 1}}
+        )
+        assert parsed is not None
+        try:
+            asyncio.run(handler.handle(parsed))
+            account = state.account("333")
+        finally:
+            state.close()
+        assert account is not None and account.airlie_user_id == "u-peer"
+
+    @pytest.mark.parametrize("topic", [0, 9, 4242])
+    def test_an_approval_tap_resumes_the_turn_it_was_asked_in(self, tmp_path: Path, topic: int) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        bodies: list[dict[str, Any]] = []
+        markups: list[dict[str, Any]] = []
+
+        class ApprovalAirlie(TestDispatchedByKind._Airlie):
+            async def stream(self, path, token, body):
+                bodies.append(body)
+                if "approvals" in body:
+                    yield {"type": "text-delta", "delta": "done"}
+                else:
+                    yield {"type": "tool-approval-request", "approvalId": "ap1"}
+
+        class TapBot(TestDispatchedByKind._Bot):
+            async def send_message(self, chat_id, text, reply_markup=None, **kw):
+                if reply_markup:
+                    markups.append(reply_markup)
+                return await super().send_message(chat_id, text, reply_markup, **kw)
+
+            async def answer_callback(self, callback_id, text):
+                return None
+
+        bot = TapBot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(telegram_cfg=PLAIN, bot=bot, airlie=ApprovalAirlie(), store=state)
+        where: dict[str, Any] = {"telegram_user_id": "111", "chat_id": "222", "message_thread_id": topic}
+
+        async def ask_then_approve() -> None:
+            await handler.handle(Update(text="go", **where))
+            approve = markups[0]["inline_keyboard"][0][0]["callback_data"]
+            await handler.handle(Update(callback_id="c1", callback_data=approve, **where))
+
+        try:
+            asyncio.run(ask_then_approve())
+        finally:
+            state.close()
+        assert [b["id"] for b in bodies] == [bodies[0]["id"]] * 2
+        assert bodies[1]["approvals"] == [{"id": "ap1", "approved": True}]
+
+    def test_an_icon_only_topic_edit_gets_no_reply(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        message = {
+            "from": {"id": 111},
+            "chat": {"id": 222},
+            "message_thread_id": 9,
+            "forum_topic_edited": {"icon_custom_emoji_id": "1"},
+        }
+        self._run(tmp_path, bot, {"message": message})
+        assert bot.sent == []
+
+    def test_a_managed_bot_update_is_ignored_when_disabled(self, tmp_path: Path) -> None:
+        from airlie.config.schema import TelegramManagedSpec
+
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {"managed_bot": {"user": {"id": 111}, "bot": {"id": 999, "username": "helper_bot"}}},
+            managed=TelegramManagedSpec(enabled=False),
+        )
+        assert bot.sent == [], "a disabled service update is not an empty-chat question"
+
+    def test_topics_off_ignores_forum_service_messages(self, tmp_path: Path) -> None:
+        from airlie.config.schema import TelegramTopicsSpec
+
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": 222},
+                    "message_thread_id": 9,
+                    "forum_topic_created": {"name": "Launch"},
+                }
+            },
+            topics=TelegramTopicsSpec(enabled=False),
+        )
+        assert bot.sent == []
+
+    def test_topics_off_keeps_replies_out_of_the_topic(self, tmp_path: Path) -> None:
+        from airlie.config.schema import TelegramTopicsSpec
+
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": 222},
+                    "message_thread_id": 9,
+                    "text": "hi",
+                }
+            },
+            topics=TelegramTopicsSpec(enabled=False),
+        )
+        assert bot.sent
+        assert "message_thread_id" not in bot.sent[-1][2]
+
+    def test_a_command_telegram_refusal_is_answered(self, tmp_path: Path) -> None:
+        class RefusingBot(TestDispatchedByKind._Bot):
+            async def create_forum_topic(self, chat_id, name):
+                raise TelegramAPI("telegram createForumTopic failed: chat not found")
+
+        bot = RefusingBot()
+        self._run(
+            tmp_path,
+            bot,
+            {"message": {"from": {"id": 111}, "chat": {"id": 222}, "text": "/topic new ops"}},
+        )
+        assert any("Telegram said:" in text and "chat not found" in text for _, text, _ in bot.sent)
+
+    def test_help_lists_the_ai_agent_commands(self) -> None:
+        from airlie.serve.telegram.handler import HELP
+
+        assert "/business" in HELP
+        assert "/miniapp" in HELP
+
+    def test_a_business_message_replies_on_the_connection_when_enabled(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.config.schema import TelegramBusinessSpec, TelegramSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        bot = TestDispatchedByKind._Bot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        state.save_business("c1", "111", {"can_reply": True, "can_read_messages": False}, True)
+        handler = Handler(
+            bot=bot,
+            airlie=TestDispatchedByKind._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(
+                rich=PLAIN.rich, business=TelegramBusinessSpec(enabled=True, auto_reply=True)
+            ),
+        )
+        update = parse_update(
+            {
+                "business_message": {
+                    "message_id": 9,
+                    "from": {"id": 999},
+                    "chat": {"id": 222},
+                    "text": "order status?",
+                    "business_connection_id": "c1",
+                }
+            }
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+        finally:
+            state.close()
+        assert bot.sent and bot.sent[0][2].get("business_connection_id") == "c1"
+
+    def test_a_business_message_is_silent_when_the_feature_is_off(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "business_message": {
+                    "message_id": 9,
+                    "from": {"id": 999},
+                    "chat": {"id": 222},
+                    "text": "order status?",
+                    "business_connection_id": "c1",
+                }
+            },
+        )
+        assert bot.sent == []
+
+
+class TestBot2BotAndManagedDispatch:
+    """The handler routes bot senders to the loop guards and managed_bot updates to the lifecycle."""
+
+    class _Bot:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, str]] = []
+
+        async def send_message(self, chat_id, text, reply_markup=None, **kw):
+            self.sent.append((str(chat_id), text))
+            return {"message_id": 1}
+
+        async def get_managed_bot_token(self, user_id):
+            return "managed-token"
+
+        async def send_chat_action(self, chat_id, action="typing"):
+            return None
+
+        async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False, **kw):
+            return None
+
+    class _Airlie:
+        async def request(self, method, path, token, body=None):
+            return {}
+
+        async def stream(self, path, token, body):
+            yield {"type": "text-delta", "delta": "pong"}
+
+    def _handler(self, tmp_path: Path, bot, **cfg_over: Any):
+        from airlie.config.schema import TelegramSpec
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("555", "u-5", "raw-5")
+        state.save_account("111", "u-1", "raw-1")
+        handler = Handler(
+            bot=bot,
+            airlie=TestBot2BotAndManagedDispatch._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(**{"rich": PLAIN.rich, **cfg_over}),
+        )
+        return handler, state
+
+    def test_an_unallowlisted_bot_message_gets_silence(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.app import parse_update
+
+        bot = TestBot2BotAndManagedDispatch._Bot()
+        handler, state = self._handler(tmp_path, bot)
+        update = parse_update(
+            {
+                "message": {
+                    "message_id": 1,
+                    "from": {"id": 555, "is_bot": True, "username": "helper"},
+                    "chat": {"id": 222},
+                    "text": "ping",
+                }
+            }
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+        finally:
+            state.close()
+        assert bot.sent == []
+
+    def test_an_allowlisted_bot_message_gets_the_turns_reply(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.config.schema import TelegramBot2BotSpec, TelegramSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        bot = TestBot2BotAndManagedDispatch._Bot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("555", "u-5", "raw-5")
+        handler = Handler(
+            bot=bot,
+            airlie=TestBot2BotAndManagedDispatch._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(rich=PLAIN.rich, bot2bot=TelegramBot2BotSpec(allowed_bots=["helper"])),
+        )
+        update = parse_update(
+            {
+                "message": {
+                    "message_id": 1,
+                    "from": {"id": 555, "is_bot": True, "username": "helper"},
+                    "chat": {"id": 222},
+                    "text": "ping",
+                }
+            }
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+        finally:
+            state.close()
+        assert ("222", "pong") in bot.sent
+
+    def test_a_human_message_resets_the_depth_chain(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.app import parse_update
+
+        bot = TestBot2BotAndManagedDispatch._Bot()
+        handler, state = self._handler(tmp_path, bot)
+        state.bump_depth("222")
+        update = parse_update(
+            {"message": {"message_id": 2, "from": {"id": 111}, "chat": {"id": 222}, "text": "hi"}}
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+            assert state.depth_of("222") == 0
+        finally:
+            state.close()
+
+    def test_a_managed_bot_update_stores_the_token_and_username(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.config.schema import TelegramManagedSpec, TelegramSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        bot = TestBot2BotAndManagedDispatch._Bot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw-1")
+        handler = Handler(
+            bot=bot,
+            airlie=TestBot2BotAndManagedDispatch._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(rich=PLAIN.rich, managed=TelegramManagedSpec(enabled=True)),
+        )
+        update = parse_update(
+            {
+                "managed_bot": {
+                    "user": {"id": 111},
+                    "bot": {"id": 999, "username": "helper_bot"},
+                }
+            }
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+        finally:
+            stored = state.get_managed("111")
+            state.close()
+        assert stored is not None
+        assert stored.token == "managed-token"
+        assert stored.bot_username == "helper_bot"
+        assert any(text.startswith("Managed bot stored") for _, text in bot.sent)
+
+    def test_a_managed_bot_created_message_also_stores_the_token(self, tmp_path: Path) -> None:
+        """The creation receipt arrives as its own message kind; it must run the same lifecycle,
+        not fall through to the textless-message path."""
+        import asyncio
+
+        from airlie.config.schema import TelegramManagedSpec, TelegramSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        bot = TestBot2BotAndManagedDispatch._Bot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw-1")
+        handler = Handler(
+            bot=bot,
+            airlie=TestBot2BotAndManagedDispatch._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(rich=PLAIN.rich, managed=TelegramManagedSpec(enabled=True)),
+        )
+        update = parse_update(
+            {
+                "message": {
+                    "message_id": 3,
+                    "from": {"id": 111},
+                    "chat": {"id": 111},
+                    "managed_bot_created": {"bot": {"id": 999, "username": "helper_bot"}},
+                }
+            }
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+        finally:
+            stored = state.get_managed("111")
+            state.close()
+        assert stored is not None
+        assert stored.token == "managed-token"
+        assert any(text.startswith("Managed bot stored") for _, text in bot.sent)
+
+
 class TestForumTopics:
     """A forum post's replies must land back in the topic the person wrote in, not General."""
 
@@ -1129,7 +1761,9 @@ class TestForumTopics:
             async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
                 return None
 
-            async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False):
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
                 return None
 
         class FakeAirlie:
@@ -1141,7 +1775,9 @@ class TestForumTopics:
 
         state = TelegramStore(tmp_path / "tg.sqlite")
         state.save_account("111", "u-1", "raw")
-        handler = Handler(bot=FakeBot(), airlie=FakeAirlie(), store=state, provisioned={"111": "u-1"})
+        handler = Handler(
+            telegram_cfg=PLAIN, bot=FakeBot(), airlie=FakeAirlie(), store=state, provisioned={"111": "u-1"}
+        )
         asyncio.run(
             handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi", message_thread_id=7))
         )
@@ -1209,7 +1845,7 @@ class TestModelCommand:
         bot, airlie, sent, turns = self._fakes()
         state = TelegramStore(tmp_path / "tg.sqlite")
         state.save_account("111", "u-1", "raw")
-        handler = Handler(bot=bot, airlie=airlie, store=state, provisioned={"111": "u-1"})
+        handler = Handler(telegram_cfg=PLAIN, bot=bot, airlie=airlie, store=state, provisioned={"111": "u-1"})
 
         asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/model gpt-x")))
         row = state.chat("111", "222")
@@ -1228,7 +1864,7 @@ class TestModelCommand:
         bot, airlie, sent, turns = self._fakes()
         state = TelegramStore(tmp_path / "tg.sqlite")
         state.save_account("111", "u-1", "raw")
-        handler = Handler(bot=bot, airlie=airlie, store=state, provisioned={"111": "u-1"})
+        handler = Handler(telegram_cfg=PLAIN, bot=bot, airlie=airlie, store=state, provisioned={"111": "u-1"})
         asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="go")))
         assert turns and "model" not in turns[-1]
         state.close()
@@ -1241,7 +1877,7 @@ class TestModelCommand:
         bot, airlie, sent, turns = self._fakes()
         state = TelegramStore(tmp_path / "tg.sqlite")
         state.save_account("111", "u-1", "raw")
-        handler = Handler(bot=bot, airlie=airlie, store=state, provisioned={"111": "u-1"})
+        handler = Handler(telegram_cfg=PLAIN, bot=bot, airlie=airlie, store=state, provisioned={"111": "u-1"})
         asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/model")))
         assert any("(chat role default)" in text and "gpt-x" in text for text in sent)
         state.close()

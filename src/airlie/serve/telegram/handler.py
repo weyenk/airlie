@@ -14,12 +14,20 @@ import shlex
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
-from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramAPI, TelegramBot
-from airlie.serve.telegram.store import ChatRow, TelegramStore
+from airlie.config.schema import TelegramSpec
+from airlie.serve.telegram import bot2bot, business, managed, miniapp, rich, summon, topics
+from airlie.serve.telegram.clients import (
+    REPLY_TOPIC,
+    AirlieClient,
+    AirlieHTTP,
+    TelegramAPI,
+    TelegramBot,
+)
+from airlie.serve.telegram.store import ChatRow, TelegramStore, TopicChatRow
 
 log = logging.getLogger("airlie.telegram")
 
@@ -40,6 +48,10 @@ HELP = (
     "/squad members <name> — its members and tasks\n"
     "/squad run <name> <brief> — one run now\n"
     "/squad delete <name> — delete it (asks first)\n"
+    "/topic — list this chat's forum topics; new/rename manage them\n"
+    "/managedbot — the bot this adapter manages for you: list, rotate, access, send\n"
+    "/business — rights and delete for a connected business account\n"
+    "/miniapp menu — point this chat's menu button at the mini app\n"
     "/chat — go back to plain chat\n"
     "/model [name] — show the models this chat can use, or set one\n"
     "/help — this text"
@@ -69,9 +81,46 @@ class Update:
     document_name: str = ""
     stopped_draft_id: int = 0
     """Non-zero when the person pressed Stop on a streamed reply carrying that draft id."""
+    kind: str = "message"
+    """What the update is: 'message' for a plain message, else the Telegram update type — 'guest_message',
+    'inline_query', 'chosen_inline_result', 'managed_bot', 'business_connection', 'business_message',
+    'edited_business_message', 'deleted_business_messages'."""
     message_thread_id: int = 0
-    """The forum topic the message arrived in (0 for a private chat or the General thread). Replies
-    carry it back so they land in the same topic instead of General."""
+    """The forum topic the message landed in; 0 when the chat has no topics."""
+    is_topic_message: bool = False
+    topic_name: str = ""
+    """The name from a forum_topic_created / forum_topic_edited service message; '' otherwise."""
+    guest_query_id: str = ""
+    """What answerGuestQuery answers: the guest query a guest_message arrived with."""
+    inline_query_id: str = ""
+    inline_query_text: str = ""
+    inline_query_offset: str = ""
+    business_connection_id: str = ""
+    """The business account a business message belongs to, or the connection an update names."""
+    business_rights: dict[str, bool] = field(default_factory=dict)
+    """BusinessBotRights as given on a business_connection update."""
+    topic_service: bool = False
+    """A forum_topic_created / forum_topic_edited service message, with or without a new name."""
+    reply_to_text: str = ""
+    """The text of the message this one replies to: what a guest summon is usually about."""
+    inline_message_id: str = ""
+    """Names an inline answer so it can be edited: on a chosen result or a tap on its button."""
+    chosen_result_id: str = ""
+    via_bot: str = ""
+    """The username of the inline bot a message was sent through, if any."""
+    business_enabled: bool = True
+    """BusinessConnection.is_enabled: False when the owner disconnected the bot."""
+    sender_is_bot: bool = False
+    sender_username: str = ""
+    """The sender's @username when Telegram gave one; the bot-to-bot allowlist matches on it."""
+    reply_to_message_id: int = 0
+    message_id: int = 0
+    """The message's own id: the bot-to-bot dedupe key, so a replay never answers twice."""
+    bot_username: str = ""
+    """The managed bot's @username when a managed_bot update carried one."""
+    managed_bot_id: int = 0
+    """The managed bot's own user id: the managed-bot token and access methods ask for it, not the
+    owner's id (the owner's id earns "user is not a bot")."""
 
 
 @dataclass
@@ -93,14 +142,20 @@ class Handler:
         store: TelegramStore,
         voice: Any = None,
         provisioned: dict[str, str] | None = None,
+        telegram_cfg: TelegramSpec | None = None,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self.bot = bot
         self.airlie = airlie
         self.store = store
         self.voice = voice
         self.provisioned = provisioned or {}
+        self.cfg = telegram_cfg or TelegramSpec()
         self._clock = clock
+        # Rate windows are saved to disk, so they need a clock that survives a reboot.
+        self._wall_clock = wall_clock
+        self._username: str | None = None
         # Draft ids must be non-zero, and one per reply in flight — an id reused mid-stream would animate
         # over the other reply instead of opening its own.
         self._draft_ids = itertools.count(1)
@@ -108,11 +163,78 @@ class Handler:
 
     # ---- entry ----
     async def handle(self, update: Update) -> None:
+        topic = self._topic_thread(update)
+        reset = REPLY_TOPIC.set((str(update.chat_id), topic) if topic else None)
+        try:
+            await self._route(update)
+        finally:
+            REPLY_TOPIC.reset(reset)
+
+    async def _route(self, update: Update) -> None:
         account = self.store.account(update.telegram_user_id)
+        if update.kind == "message" and not update.sender_is_bot:
+            # A human speaking in a chat breaks any bot-to-bot chain running in it.
+            await bot2bot.reset_for_human(self.store, update.chat_id)
         if update.stopped_draft_id:
             await self._stop_generation(update, account)
+        elif update.kind == "message" and (update.topic_service or update.topic_name):
+            # A forum service message is not a question. With topics enabled it updates the row;
+            # with them disabled it is ignored rather than falling through to an empty-chat reply.
+            if self.cfg.topics.enabled:
+                await topics.handle_service(update, self.bot, self.store)
+        elif update.kind == "business_connection":
+            await business.handle_connection(update, self.bot, self.store, self.cfg.business)
+        elif update.kind == "business_message":
+            # The turn's actor is the connection's owner, resolved inside: a business message
+            # arrives from the customer, who is never the person this adapter answers for.
+            await business.handle_message(update, self.bot, self.airlie, self.store, self.cfg.business)
+        elif update.kind == "edited_business_message":
+            # An edit is not a new question; answering it would send the customer a second reply.
+            log.info("business message %s edited; no reply", update.message_id)
+        elif update.kind == "deleted_business_messages":
+            await business.handle_deleted(update)
+        elif update.kind == "guest_message":
+            if self.cfg.guest.enabled:
+                await summon.handle_guest(
+                    update, self.bot, self.airlie, self.store, username=await self._bot_username()
+                )
+        elif update.kind == "inline_query":
+            if self.cfg.inline.enabled:
+                await summon.handle_inline(update, self.bot, self.store)
+        elif update.kind == "chosen_inline_result":
+            if self.cfg.inline.enabled:
+                await summon.handle_chosen(update, self.bot, self.airlie, self.store)
+        elif update.via_bot and update.via_bot == await self._bot_username():
+            # This bot's own inline card, sent into its own chat: the inline path answers it.
+            return
+        elif update.kind == "message" and update.sender_is_bot:
+            command = update.text.partition(" ")[0].partition("@")[0]
+            if command == "/link" and self._allowed_bot(update):
+                # The one command a peer bot may run: without it no bot could ever be linked. In a
+                # group a bot has to address it, as /link@this_bot.
+                await self._command(update, account)
+            else:
+                await bot2bot.handle(
+                    update,
+                    self.bot,
+                    self.airlie,
+                    self.store,
+                    account,
+                    self.cfg.bot2bot,
+                    self._wall_clock(),
+                    topics_enabled=self.cfg.topics.enabled,
+                )
+        elif update.kind in ("managed_bot", "managed_bot_created"):
+            # A creation receipt is a service update, not a question: while the feature is off it is
+            # dropped on the floor, because every fall-through path below would answer an empty chat
+            # with "Send text, or /help."
+            if self.cfg.managed.enabled:
+                await managed.handle_created(update, self.bot, self.store)
         elif update.callback_data:
-            await self._callback(update, account)
+            if update.callback_data.startswith(f"{summon.ASK}:"):
+                await summon.handle_ask(update, self.bot, self.airlie, self.store)
+            else:
+                await self._callback(update, account)
         elif update.text.startswith("/"):
             await self._command(update, account)
         elif account is None:
@@ -123,6 +245,19 @@ class Handler:
             await self._turn(update, account, update.text)
         else:
             await self._send(update, "Send text, or /help.")
+
+    def _allowed_bot(self, update: Update) -> bool:
+        allowed = {name.lower() for name in self.cfg.bot2bot.allowed_bots}
+        return self.cfg.bot2bot.enabled and update.sender_username.lower() in allowed
+
+    async def _bot_username(self) -> str:
+        if self._username is None:
+            try:
+                self._username = str((await self.bot.get_me()).get("username", ""))
+            except TelegramAPI as e:
+                log.warning("getMe failed; mentions are not stripped: %s", e)
+                return ""
+        return self._username
 
     # ---- linking ----
     async def _command(self, update: Update, account: Any) -> None:
@@ -142,6 +277,33 @@ class Handler:
                 await self._agents(update, account, args)
             elif command in ("/squads", "/squad"):
                 await self._squads(update, account, args)
+            elif command == "/topic":
+                if not self.cfg.topics.enabled:
+                    await self.bot.send_message(
+                        update.chat_id,
+                        "Topics are not enabled on this adapter (telegram.topics.enabled).",
+                    )
+                elif not await topics.command(update, account, args, self.bot, self.store):
+                    await self.bot.send_message(
+                        update.chat_id, "Unknown /topic subcommand. /help lists them."
+                    )
+            elif command == "/business":
+                if not await business.command(update, account, args, self.bot, self.store, self.cfg.business):
+                    await self.bot.send_message(update.chat_id, "Unknown /business subcommand.")
+            elif command == "/managedbot":
+                if not await managed.command(update, account, args, self.bot, self.store, self.cfg.managed):
+                    await self.bot.send_message(update.chat_id, "Unknown /managedbot subcommand.")
+            elif command == "/miniapp":
+                if self.cfg.miniapp.enabled and self.cfg.miniapp.url and args[:1] == ["menu"]:
+                    if account is None:
+                        await self._send(update, "This account is not linked.")
+                        return
+                    await self.bot.set_chat_menu_button(
+                        chat_id=int(update.chat_id), menu_button=miniapp.menu_button(self.cfg.miniapp.url)
+                    )
+                    await self.bot.send_message(update.chat_id, "Menu button set to the mini app.")
+                else:
+                    await self.bot.send_message(update.chat_id, "Mini app is not configured.")
             elif command == "/chat":
                 await self._chat(update, account)
             elif command == "/model":
@@ -150,6 +312,10 @@ class Handler:
                 await self._send(update, f"Unknown command {command}. /help lists them.")
         except AirlieHTTP as e:
             await self._send(update, f"airlie said {e.status}: {e.body[:300]}")
+        except TelegramAPI as e:
+            # A command that calls the Bot API (/topic new, /managedbot send, /business delete) can be
+            # refused by Telegram itself; the reason belongs to the person, not the daemon log.
+            await self._send(update, f"Telegram said: {e}")
         except ValueError as e:
             await self._send(update, str(e))
 
@@ -328,10 +494,12 @@ class Handler:
 
     # ---- outbound ----
     async def _send(self, update: Update, text: str, reply_markup: dict[str, Any] | None = None) -> None:
-        """One reply to the chat, in the forum topic the person wrote in. A private chat carries no
-        thread id (0), which the Bot API reads as the chat itself."""
+        """One reply to the chat, in the forum topic the person wrote in when topics are enabled."""
         await self.bot.send_message(
-            update.chat_id, text, reply_markup, message_thread_id=update.message_thread_id
+            update.chat_id,
+            text,
+            reply_markup,
+            **topics.thread_target(update, enabled=self.cfg.topics.enabled),
         )
 
     # ---- the turn ----
@@ -343,20 +511,56 @@ class Handler:
         self.store.save_chat(row)
         return row
 
+    async def _row_for(self, update: Update, base: ChatRow) -> ChatRow | TopicChatRow:
+        """The thread a turn runs on: the topic's own when the message landed in one, else the chat's.
+
+        Agent/squad selection stays on the chat's row — picking an agent is a chat-level act — while the
+        topic only decides which thread the turn's messages live in and where its reply lands. With
+        telegram.topics.enabled off, a forum chat has no topic mapping at all: every message rides the
+        chat's own thread.
+        """
+        if not update.message_thread_id or not self.cfg.topics.enabled:
+            return base
+        return await topics.resolve_thread(
+            self.store,
+            update.telegram_user_id,
+            update.chat_id,
+            update.message_thread_id,
+            kind=base.kind,
+        )
+
+    def _topic_thread(self, update: Update) -> int:
+        """The topic a streamed preview lives in: the message's own when topics are on, else none —
+        with telegram.topics.enabled off a forum chat streams in General like any other chat."""
+        return update.message_thread_id if self.cfg.topics.enabled else 0
+
+    async def _final_send(self, update: Update, reply: str) -> None:
+        """The copy the person keeps: a rich message when enabled (its plain fallback rides inside),
+        else one sendMessage in the topic the question was asked in."""
+        if self.cfg.rich.enabled:
+            await rich.reply(self.bot, update, reply, thread_id=self._topic_thread(update))
+            return
+        await self.bot.send_message(
+            update.chat_id,
+            reply[:MAX_MESSAGE],
+            **topics.thread_target(update, enabled=self.cfg.topics.enabled),
+        )
+
     async def _turn(self, update: Update, account: Any, text: str) -> None:
-        row = self._chat_row(update, account)
-        selection = row.selection
+        base = self._chat_row(update, account)
+        row = await self._row_for(update, base)
+        selection = base.selection
         if selection.startswith("squad:"):
             name = selection.split(":", 1)[1]
             report = await self.airlie.request(
                 "POST", f"/v1/squads/{name}/run", account.airlie_token, body={"brief": text}
             )
             assert isinstance(report, dict)
-            await self._send(update, str(report.get("text", ""))[:MAX_MESSAGE])
-            self.store.set_selection(row, "")
+            await self._final_send(update, str(report.get("text", ""))[:MAX_MESSAGE])
+            self.store.set_selection(base, "")
             return
         prefix = f"@{selection.split(':', 1)[1]} " if selection.startswith("agent:") else ""
-        await self._stream_turn(update, account, row, f"{prefix}{text}")
+        await self._stream_turn(update, account, row, f"{prefix}{text}", model=base.model)
 
     async def _attachment(self, update: Update, account: Any) -> None:
         file_id = update.photo_file_id or update.voice_file_id or update.document_file_id
@@ -375,7 +579,8 @@ class Handler:
                 return
             await self._turn(update, account, text)
             return
-        row = self._chat_row(update, account)
+        base = self._chat_row(update, account)
+        row = await self._row_for(update, base)
         uploaded = await self.airlie.request(
             "POST", f"/v1/airlie/uploads?name={name}", account.airlie_token, body=data
         )
@@ -385,6 +590,7 @@ class Handler:
             account,
             row,
             "",
+            model=base.model,
             files=[
                 {
                     "type": "file",
@@ -415,9 +621,10 @@ class Handler:
         self,
         update: Update,
         account: Any,
-        row: ChatRow,
+        row: ChatRow | TopicChatRow,
         text: str,
         *,
+        model: str = "",
         files: list[dict[str, Any]] | None = None,
     ) -> None:
         if self.store.turn_running(row.thread_id):
@@ -431,13 +638,14 @@ class Handler:
             + [{"type": "file", **f} for f in (files or [])],
         }
         body: dict[str, Any] = {"id": row.thread_id, "kind": row.kind, "messages": [message]}
-        if row.model:
-            body["model"] = row.model
+        if model:
+            body["model"] = model
         draft_id = next(self._draft_ids)
         key = (str(update.chat_id), draft_id)
         draft = _Draft(thread_id=row.thread_id)
         self._drafts[key] = draft
-        await self._open_draft(update, draft_id, draft)
+        topic_thread = self._topic_thread(update)
+        await self._open_draft(update.chat_id, draft_id, draft, topic_thread)
         reply_parts: list[str] = []
         try:
             async for event in self.airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
@@ -451,7 +659,9 @@ class Handler:
                     # The stream's deltas carry `delta` (chat/stream.py `_delta`); `text` is the
                     # *message part's* field, not the event's, and reading it sent an empty reply.
                     reply_parts.append(str(event.get("delta", "")))
-                    await self._push_draft(update.chat_id, draft_id, draft, "".join(reply_parts))
+                    await self._push_draft(
+                        update.chat_id, draft_id, draft, "".join(reply_parts), topic_thread
+                    )
                 elif kind == "tool-approval-request":
                     approval_id = str(event.get("approvalId", ""))
                     self.store.save_approval(approval_id, row.thread_id)
@@ -470,24 +680,29 @@ class Handler:
             self._drafts.pop(key, None)
             self.store.end_turn(row.thread_id)
         reply = "".join(reply_parts).strip()
-        if draft.stop_requested and reply:
-            # The preview goes away when generation stops, so this send is the copy the person keeps.
-            reply = f"{reply}\n\n(stopped)"
+        if draft.stop_requested:
+            # The preview goes away when generation stops, so this send is the copy the person keeps —
+            # and the only sign the press worked when nothing had been written yet.
+            reply = f"{reply}\n\n(stopped)".strip()
         if reply:
-            await self._send(update, reply[:MAX_MESSAGE])
+            await self._final_send(update, reply)
 
     # ---- streamed previews ----
-    async def _open_draft(self, update: Update, draft_id: int, draft: _Draft) -> None:
+    async def _open_draft(self, chat_id: str, draft_id: int, draft: _Draft, thread_id: int = 0) -> None:
         """Open the preview before the first token arrives — an empty draft is Telegram's "Thinking…".
 
         A chat that cannot take drafts (they exist in private chats only) keeps the typing indicator and
         gets one message at the end, which is how every reply looked before this.
         """
-        chat_id = update.chat_id
-        if not await self._send_draft(chat_id, draft_id, "", draft):
-            await self.bot.send_chat_action(chat_id, message_thread_id=update.message_thread_id)
+        if not await self._send_draft(chat_id, draft_id, "", draft, thread_id):
+            if thread_id:
+                await self.bot.send_chat_action(chat_id, message_thread_id=thread_id)
+            else:
+                await self.bot.send_chat_action(chat_id)
 
-    async def _push_draft(self, chat_id: str, draft_id: int, draft: _Draft, text: str) -> None:
+    async def _push_draft(
+        self, chat_id: str, draft_id: int, draft: _Draft, text: str, thread_id: int = 0
+    ) -> None:
         """Refresh the preview with everything written so far, at most once per interval."""
         if not draft.supported:
             return
@@ -495,20 +710,27 @@ class Handler:
         if now - draft.sent_at < DRAFT_MIN_INTERVAL_S:
             return
         draft.sent_at = now
-        await self._send_draft(chat_id, draft_id, text, draft)
+        await self._send_draft(chat_id, draft_id, text, draft, thread_id)
 
-    async def _send_draft(self, chat_id: str, draft_id: int, text: str, draft: _Draft) -> bool:
+    async def _send_draft(
+        self, chat_id: str, draft_id: int, text: str, draft: _Draft, thread_id: int = 0
+    ) -> bool:
         if not draft.supported:
             return False
         try:
-            await self.bot.send_message_draft(
-                chat_id, draft_id=draft_id, text=text[:MAX_MESSAGE], can_stop=True
-            )
+            kwargs: dict[str, Any] = {
+                "draft_id": draft_id,
+                "text": text[:MAX_MESSAGE],
+                "can_stop": True,
+            }
+            if thread_id:
+                kwargs["message_thread_id"] = thread_id
+            await self.bot.send_message_draft(chat_id, **kwargs)
         except TelegramAPI as e:
             # The preview is the first thing to give up. A refusal must not cost the person the answer,
             # which the final sendMessage carries whatever happens here.
             draft.supported = False
-            log.warning("draft refused, streaming off for this reply: %s", e)
+            log.warning("draft refused in chat %s, streaming off for this reply: %s", chat_id, e)
             return False
         return True
 
@@ -568,7 +790,7 @@ class Handler:
             return
         thread_id, _tool = approval
         self.store.drop_approvals(thread_id)
-        row = self._chat_row(update, account)
+        row = await self._row_for(update, self._chat_row(update, account))
         if row.thread_id != thread_id:
             await self.bot.answer_callback(update.callback_id, "This request is gone.")
             return
@@ -589,7 +811,7 @@ class Handler:
         await self.bot.answer_callback(update.callback_id, "Approved" if approved else "Denied")
         reply = "".join(reply_parts).strip()
         if reply:
-            await self._send(update, reply[:MAX_MESSAGE])
+            await self._final_send(update, reply)
 
     async def _confirmed_action(self, update: Update, account: Any, pending: Any) -> None:
         if account is None:
@@ -598,6 +820,8 @@ class Handler:
             await self.airlie.request("POST", "/v1/auth/telegram/unlink", account.airlie_token)
             self.store.drop_account(update.telegram_user_id)
             await self._send(update, "Unlinked. Send /link <code> to bind again.")
+        elif pending.action == "business_send":
+            await business.send_draft(pending.target, self.bot, self.store, self.cfg.business)
         elif pending.action == "squad":
             await self.airlie.request("DELETE", f"/v1/squads/{pending.target}", account.airlie_token)
             await self._send(update, f"Squad {pending.target} deleted.")

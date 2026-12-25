@@ -94,6 +94,39 @@ task telegram            # polls; no listener
 
 Stop with Ctrl-C. A restart resumes from the last acknowledged update, so nothing is replayed.
 
+### 5. AI-agent features
+
+Each feature is its own switch; the block below shows the defaults. BotFather-side modes (guest mode,
+`/setinline`, secretary mode, topic mode, bot management) are prerequisites for the ones that need them:
+the adapter only answers what Telegram actually delivers.
+
+```yaml
+telegram:
+  topics:
+    enabled: true            # one airlie thread per forum topic of a shared chat
+  rich:
+    enabled: true            # the final copy as a rich message, plain fallback on refusal
+  guest:
+    enabled: true            # answer guest messages
+  inline:
+    enabled: true            # answer inline queries
+  bot2bot:
+    enabled: true            # act on messages from other bots…
+    allowed_bots: []         # …only these usernames; empty means no bot sender is ever acted on
+    max_replies_per_hour: 60
+    max_depth: 4
+    depth_idle_s: 600.0      # a chain left quiet this long starts over
+  managed:
+    enabled: true            # managed-bot lifecycle, and the managed bot answering its owner
+  business:
+    enabled: false           # business connections and rights-enforced messaging
+    auto_reply: false        # false: the owner approves each drafted reply
+    mutation_actions: []     # e.g. ["delete"]; empty allows no mutation at all
+  miniapp:
+    enabled: false           # serves the Mini App page on the webhook transport
+    url: ""                  # its HTTPS origin
+```
+
 ## What the bot answers
 
 | Message | Does |
@@ -109,6 +142,10 @@ Stop with Ctrl-C. A restart resumes from the last acknowledged update, so nothin
 | `/squad members <name>` | Its members and tasks |
 | `/squad run <name> <brief>` | One run now |
 | `/squad delete <name>` | Delete it (asks first) |
+| `/topic` | This chat's forum topics; `new <name>` / `rename <id> <name>` manage them |
+| `/managedbot` | The bot this adapter manages for you: list, `rotate`, `access on\|off`, `send … yes` |
+| `/business rights` | The business connections and rights this bot was granted |
+| `/miniapp menu` | Point the chat menu button at the configured Mini App |
 | `/chat` | Back to plain chat |
 | a photo, voice note or document | Rides along as an attachment |
 
@@ -136,6 +173,87 @@ cancelled, the partial reply is stored as *interrupted*, and what the model had 
 a message ending in `(stopped)` — the preview itself disappears, so that message is the copy kept. Text
 that arrives after the press is dropped. `allowed_updates` is an allowlist, so
 `stopped_message_generation` has to be requested by name; a type left out is silently never delivered.
+
+## Topics in private chats
+
+Turn topic mode on in BotFather (or `setMySettings`) — `has_topics_enabled`,
+`allows_users_to_create_topics`, `has_topic_sidebar` — and a shared chat can run one airlie thread
+per topic. With `telegram.topics.enabled` on, the adapter maps each topic to its own thread
+(`topic_chats` in the state file) and every send — final message, preview, approval buttons, topic
+replies — carries `message_thread_id`, so the answer lands where the question was asked. Topic service
+messages (`forum_topic_created`, `forum_topic_edited`) name and rename the row; `/topic` lists,
+`/topic new <name>` creates, `/topic rename <id> <name>` renames. With the switch off, service
+messages are ignored, `/topic` is refused, and replies stay in General with no thread id. Agent and
+squad selection stays a chat-level act: picking an agent in one topic does not silently change the
+others.
+
+## Rich messages
+
+With `telegram.rich.enabled` (the default), the finished copy goes out as `sendRichMessage` carrying the
+model's Markdown as written, and Telegram parses it (headings, emphasis, links, lists, tables, fenced
+code). If Telegram refuses it, or the text is over 32768 characters, the plain send is used **in the same
+topic**. Previews stay plain text either way.
+
+## Guest bots and inline mode
+
+Enable guest mode and `/setinline` in BotFather. The caller must be provisioned and linked like any other
+sender; anyone else gets a polite refusal article instead of a turn.
+
+A `guest_message` (someone summoning the bot in a chat it is not a member of) runs a turn. The bot's own
+@mention is removed, and the message being replied to is quoted into the prompt as untrusted content;
+Telegram gives a guest bot no other history. A turn that outlasts the 3 s answer window sends a
+"Working on it…" placeholder and edits the reply into it. The private chat is used only when Telegram
+returns no `inline_message_id`.
+
+An `inline_query` arrives on every pause in typing, so it runs **no** turn. It gets one uncached,
+`is_personal` card carrying the question and a **Get answer** button. The turn runs once, for the asker
+only, when the card is sent (`chosen_inline_result`, which needs `/setinlinefeedback` in BotFather) or
+when the asker taps the button, and the question and reply are edited into the message.
+
+## Business bots
+
+Enable secretary mode in BotFather (`can_connect_to_business`) and `telegram.business.enabled`. A
+connection is stored only when its owner is linked; a revocation is always recorded. A customer's
+`business_message` runs a turn as the **connection's owner**, never the customer. The owner's own
+messages and edited messages get no reply.
+
+By default the reply is a draft: the owner receives it privately with **Send** and **Discard** buttons,
+valid for 24 hours, and the rights are checked again on send. With `telegram.business.auto_reply: true`
+it goes straight to the customer on the connection. Either way `can_reply` is required. The message is
+marked read when `can_read_messages` was granted. Deletion (`/business delete <connection> <ids…> yes`)
+requires the caller to be the owner, the delete right, and `delete` in
+`telegram.business.mutation_actions`. `/business rights` lists what was granted. Account-mutating methods
+(name, bio, photo, gifts, stars, stories) are not part of this adapter.
+
+## Mini apps
+
+`telegram.miniapp.enabled` with `telegram.miniapp.url` serves a small self-contained page on the
+**webhook** transport: a Mini App needs an HTTPS origin, and polling has no server to hang routes on.
+`GET /v1/telegram/miniapp` is the page, which loads Telegram's `telegram-web-app.js`;
+`POST /v1/telegram/miniapp/me` and `POST /v1/telegram/miniapp/agents` validate the client's `initData`
+from the JSON body (HMAC-SHA-256 over the sorted field string, constant-time compare, `auth_date` within a
+day) and answer only as the linked person. `/miniapp menu` (linked accounts only) points that chat's menu
+button at the app.
+
+## Bot-to-bot communication
+
+Turn bot-to-bot mode on in BotFather so this bot can see other bots' messages, then list the bots you want
+answered in `telegram.bot2bot.allowed_bots`. A message from anyone else, including any bot while the list
+is empty, gets **silence**. An allowed bot answers as its own linked airlie person, never a shared key:
+provision it in `telegram.users` and have it send `/link <code>` itself. Exchanges are bounded: each
+`(chat id, message id)` is answered once, the sender has a replies-per-hour window, and the chat's chain
+depth is capped. A human speaking, or `depth_idle_s` of quiet, resets the chain.
+
+## Managed bots
+
+Turn bot management on in BotFather. `/managedbot` (linked accounts only) offers the button that places a
+bot under this adapter's management; the `managed_bot` update brings the token back, which is stored only
+in the `0600` state file and never logged or echoed. A later `managed_bot` update refetches the token.
+While `task telegram` runs, each managed bot answers **its owner's private text messages**, and nobody
+else's, as the owner's airlie person in a thread of its own. `/managedbot` lists the row, `rotate`
+replaces the token, `access on|off` sets who may use the managed bot, and
+`/managedbot send --chat-id <id> --text <text> yes` speaks as it. Everything up to the next flag after
+`--text` is the message.
 
 ## Voice notes
 
