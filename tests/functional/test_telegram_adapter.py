@@ -932,7 +932,33 @@ class TestStreamingReplies:
         assert [text for _, text in bot.drafts[1:]] == ["Speak, friend ", "Speak, friend — enter."]
         assert len({draft_id for draft_id, _ in bot.drafts}) == 1, "one reply is one animated draft"
         assert bot.sent == ["Speak, friend — enter."], "the preview must still be sent to persist"
-        assert bot.typing == 0, "the preview replaces the typing indicator"
+        assert bot.typing >= 1, (
+            "typing runs alongside the draft: clients that accept drafts may not render them"
+        )
+        handler.store.close()
+
+    def test_typing_is_refreshed_while_a_turn_streams(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """Telegram clears a typing indicator after a few seconds, so a long turn must re-send it.
+        With a fast refresh interval and a stream that actually yields control, the indicator fires
+        again instead of going dark mid-turn."""
+        import asyncio
+
+        import airlie.serve.telegram.handler as handler_module
+        from airlie.serve.telegram.handler import Update
+
+        monkeypatch.setattr(handler_module, "TYPING_REFRESH_S", 0.01)
+
+        class SlowAirlie(self._Airlie):
+            async def stream(self, path, token, body):  # type: ignore[override]
+                for event in self.events:
+                    await asyncio.sleep(0.05)
+                    yield event
+
+        bot, airlie = self._Bot(), SlowAirlie([_delta("one "), _delta("two ")])
+        handler = self._handler(tmp_path, bot, airlie)
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi")))
+        assert bot.typing >= 2, "the opening indicator plus at least one refresh during the stream"
+        assert bot.sent == ["one two"]
         handler.store.close()
 
     def test_previews_are_paced_and_a_skipped_one_costs_nothing(self, tmp_path: Path) -> None:
@@ -1165,7 +1191,7 @@ class TestDispatchedByKind:
             self.sent.append((str(chat_id), text, kw))
             return {"message_id": 1}
 
-        async def send_chat_action(self, chat_id, action="typing"):
+        async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
             return None
 
         async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False, **kw):
@@ -1781,8 +1807,7 @@ class TestForumTopics:
         asyncio.run(
             handler.handle(Update(telegram_user_id="111", chat_id="222", text="hi", message_thread_id=7))
         )
-        # The typing indicator never fires (drafts cover it), and both the answer and the draft
-        # preview target the topic: the answer's send carries the id.
+        # Both the answer and the draft preview target the topic: the answer's send carries the id.
         assert ("222", 7) in sent
         state.close()
 
