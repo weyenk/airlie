@@ -166,7 +166,7 @@ class Handler:
             await bot2bot.handle(
                 update, self.bot, self.airlie, self.store, account, self.cfg.bot2bot, self._clock()
             )
-        elif update.kind == "managed_bot" and self.cfg.managed.enabled:
+        elif update.kind in ("managed_bot", "managed_bot_created") and self.cfg.managed.enabled:
             await managed.handle_created(update, self.bot, self.store)
         elif update.callback_data:
             await self._callback(update, account)

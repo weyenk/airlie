@@ -171,6 +171,10 @@ def parse_update(body: dict[str, Any]) -> Update | None:
         )
     if message is None:
         return None
+    if "managed_bot_created" in message:
+        # The managed-bot creation receipt rides its own message; routed as a plain textless message
+        # it would answer the service message with "Send text, or /help."
+        return _message_update(message, kind="managed_bot_created")
     return _message_update(message)
 
 

@@ -1453,3 +1453,42 @@ class TestBot2BotAndManagedDispatch:
         assert stored.token == "managed-token"
         assert stored.bot_username == "helper_bot"
         assert any(text.startswith("Managed bot stored") for _, text in bot.sent)
+
+    def test_a_managed_bot_created_message_also_stores_the_token(self, tmp_path: Path) -> None:
+        """The creation receipt arrives as its own message kind; it must run the same lifecycle,
+        not fall through to the textless-message path."""
+        import asyncio
+
+        from airlie.config.schema import TelegramManagedSpec, TelegramSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        bot = TestBot2BotAndManagedDispatch._Bot()
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw-1")
+        handler = Handler(
+            bot=bot,
+            airlie=TestBot2BotAndManagedDispatch._Airlie(),
+            store=state,
+            telegram_cfg=TelegramSpec(managed=TelegramManagedSpec(enabled=True)),
+        )
+        update = parse_update(
+            {
+                "message": {
+                    "message_id": 3,
+                    "from": {"id": 111},
+                    "chat": {"id": 111},
+                    "managed_bot_created": {"bot": {"id": 999, "username": "helper_bot"}},
+                }
+            }
+        )
+        assert update is not None
+        try:
+            asyncio.run(handler.handle(update))
+        finally:
+            stored = state.get_managed("111")
+            state.close()
+        assert stored is not None
+        assert stored.token == "managed-token"
+        assert any(text.startswith("Managed bot stored") for _, text in bot.sent)

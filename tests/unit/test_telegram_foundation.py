@@ -109,6 +109,25 @@ def test_a_managed_bot_update_names_the_owner_and_the_bot() -> None:
     assert update.bot_username == "my_helper_bot"
 
 
+def test_a_managed_bot_created_message_is_its_own_kind() -> None:
+    """The creation receipt rides a message with managed_bot_created on it; routed as a plain
+    textless message it would answer the service message with "Send text, or /help."."""
+    update = parse_update(
+        {
+            "update_id": 16,
+            "message": {
+                "message_id": 3,
+                "from": {"id": 111},
+                "chat": {"id": 222},
+                "managed_bot_created": {"bot": {"id": 999, "username": "my_helper_bot"}},
+            },
+        }
+    )
+    assert update is not None
+    assert update.kind == "managed_bot_created"
+    assert update.telegram_user_id == "111"
+
+
 def test_a_business_connection_carries_id_user_and_rights() -> None:
     update = parse_update(
         {

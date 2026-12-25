@@ -35,6 +35,8 @@ async def request(update: Update, bot: TelegramBot, cfg: TelegramManagedSpec) ->
     # The request_managed_bot button makes Telegram ask the person which bot to connect, then
     # deliver a managed_bot update — handle_created's input. One request flow at a time, so the
     # request id is a fixed 1.
+    # request_managed_bot is a KeyboardButton field: a reply keyboard, not an inline one. An inline
+    # button carrying it is refused whole ("Text buttons are not allowed in the inline keyboard").
     button = {
         "text": "Create managed bot",
         "request_managed_bot": {"request_id": 1, "suggested_name": "airlie-agent"},
@@ -42,7 +44,11 @@ async def request(update: Update, bot: TelegramBot, cfg: TelegramManagedSpec) ->
     await bot.send_message(
         update.chat_id,
         "Press the button to place a bot under this adapter's management.",
-        reply_markup={"inline_keyboard": [[button]]},
+        reply_markup={
+            "keyboard": [[button]],
+            "one_time_keyboard": True,
+            "resize_keyboard": True,
+        },
     )
     return True
 
