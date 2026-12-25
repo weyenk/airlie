@@ -33,6 +33,12 @@ services:
     pull_policy: if_not_present
     ports:
       - '18090:8090'
+    depends_on:
+      # The persistent store (below) is the one service serve waits on: it opens the connection at
+      # first use, so a not-ready Postgres would only surface as a failing turn. Infra only — the
+      # deploy script recreates it before serve, and its image never takes a release digest.
+      persistent:
+        condition: service_healthy
     environment:
       # The engine is remote HTTP only; the URL is a stack Env entry, not env_file (Portainer does
       # not read env_file). The container sits on a plain Docker bridge and is not Tailscale-aware,
@@ -43,6 +49,10 @@ services:
       AIRLIE_SERVE_API_KEY: ${AIRLIE_SERVE_API_KEY}
       # Portainer token for repository-chat containers (boxes.backend docker). Never committed.
       PORTAINER_API_KEY: ${PORTAINER_API_KEY}
+      # The persistent store's DSN (persistent.enabled in airlie.yaml). Stack Env only — the password
+      # lives in AIRLIE_PERSISTENT_PASSWORD, never in this file. The store opens lazily at first use,
+      # so a missing DSN degrades to a refused call, not a refused boot.
+      AIRLIE_PERSISTENT_DSN: ${AIRLIE_PERSISTENT_DSN}
       # The config the image ships has no airlie.yaml of its own (the wheel carries none); point at
       # a mounted config so the catalog, roles and engine resolve. Mount it at /etc/airlie/airlie.yaml.
       AIRLIE_CONFIG: /etc/airlie/airlie.yaml
@@ -108,5 +118,30 @@ services:
     # No healthcheck: a poller holds no port and answers nothing. deploy_prod.py reports after every
     # deploy whether it stayed up without restarting, and the log is `docker logs airlie-telegram`.
 
+  # The persistent store: one Postgres database for the persistent bot (identities + per-owner
+  # memory — src/airlie/persistent), replacing the qwen-telegram stack's apple-db, whose per-person
+  # databases (health_noah, health_ashley) collapse into owner-keyed rows here. This service is
+  # deliberately NOT an airlie image: scripts/deploy_prod.py rewrites only ghcr.io/weyenk/airlie
+  # lines, so `postgres:16` rides out every release untouched and is recreated first so serve's
+  # depends_on sees it healthy. No host port: nothing but the stack's own network reaches it.
+  persistent:
+    image: postgres:16
+    container_name: airlie-persistent
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${AIRLIE_PERSISTENT_DB:-airlie_persistent}
+      POSTGRES_USER: ${AIRLIE_PERSISTENT_USER:-airlie}
+      # Required, on purpose: a default password in git would be the key to every person's memory.
+      POSTGRES_PASSWORD: ${AIRLIE_PERSISTENT_PASSWORD:?set AIRLIE_PERSISTENT_PASSWORD}
+    volumes:
+      - persistent-state:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
 volumes:
   airlie-state:
+  persistent-state:

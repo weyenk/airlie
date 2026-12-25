@@ -517,6 +517,12 @@ error names the key path.
 A workflow has four node kinds (`WORK`, `ROUND_ROBIN`, `SUPERVISOR_WORKERS`, `K_INDEPENDENT_TEAMS`) wired by
 `edges` (`when` / `loop` on the wire). A `WORK` node has exactly one of `prompt`, `prompt_id`, or `run`.
 
+The persistent bot's store is the `persistent` block (off by default): one Postgres database, identities
+bound by `(channel, external_id)` to an airlie owner and opaque per-owner memory rows
+(`src/airlie/persistent/`). It names no interface — Telegram is one front end among others. The DSN comes
+from `AIRLIE_PERSISTENT_DSN` (environment wins over a `persistent.dsn` SecretStr in `airlie.local.yaml`);
+the homenet stack ships the Postgres service and `persistent.enabled: true`.
+
 The web app's workflow builder (Workflows, then a name or New) draws that file: a box per node, ports for outputs,
 lines for edges. Double-click a box for its fields; Save draft stores a draft a card can choose.
 

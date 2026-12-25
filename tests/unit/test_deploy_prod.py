@@ -36,6 +36,8 @@ services:
   telegram:
     image: ghcr.io/weyenk/airlie@sha256:OLD
     command: ['airlie', 'telegram']
+  persistent:
+    image: postgres:16
 
 volumes:
   airlie-state:
@@ -91,9 +93,11 @@ def test_the_rewrite_gives_every_service_the_new_digest(
         check=True,
     ).stdout
 
-    lines = [line for line in rewritten.splitlines() if line.strip().startswith("image:")]
-    assert len(lines) == 2
-    assert all(line.strip() == f"image: {NEW}" for line in lines)
+    airlie_lines = [line for line in rewritten.splitlines() if "ghcr.io/weyenk/airlie" in line]
+    assert len(airlie_lines) == 2
+    assert all(line.strip() == f"image: {NEW}" for line in airlie_lines)
+    # The persistent service's postgres:16 is not an airlie image and must ride out the deploy.
+    assert "image: postgres:16" in rewritten
     # An unanchored `s|image:.*|` would have rewritten that comment too, blanking out the warning
     # anyone reading the file relies on.
     assert "# image: lines like this one are rewritten by scripts/deploy_prod.py" in rewritten
@@ -130,7 +134,7 @@ class Box:
     def __init__(
         self,
         *,
-        services: str = "airlie\ntelegram",
+        services: str = "airlie\ntelegram\npersistent",
         broken: tuple[str, ...] = (),
         up_fails_on: tuple[str, ...] = (),
         adapter: tuple[str, ...] = ("running 0",),
@@ -186,7 +190,8 @@ def test_serve_is_recreated_alone_and_the_adapter_after_it(
 
     assert deploy(monkeypatch, box) == 0
 
-    assert box.recreated == [("airlie", NEW), ("telegram", NEW)]
+    # Persistent first, while the file still names the old digest: its image is never rewritten.
+    assert box.recreated == [("persistent", OLD), ("airlie", NEW), ("telegram", NEW)]
     assert "airlie-telegram is running" in capsys.readouterr().out
 
 
@@ -200,7 +205,7 @@ def test_a_serve_that_does_not_come_up_rolls_both_services_back(
     assert deploy(monkeypatch, box) == 1
 
     assert box.image == OLD
-    assert box.recreated == [("airlie", NEW), ("airlie", OLD), ("telegram", OLD)]
+    assert box.recreated == [("persistent", OLD), ("airlie", NEW), ("airlie", OLD), ("telegram", OLD)]
     assert "rolled back" in capsys.readouterr().err
 
 

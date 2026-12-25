@@ -38,10 +38,25 @@ def stack_config() -> dict[str, Any]:
     return yaml.safe_load((STACK / "airlie.yaml").read_text())  # type: ignore[no-any-return]
 
 
-def test_the_stack_runs_serve_and_the_adapter_side_by_side() -> None:
+def test_the_stack_runs_serve_the_adapter_and_persistent_side_by_side() -> None:
     services = compose()["services"]
 
-    assert set(services) == {"airlie", "telegram"}
+    assert set(services) == {"airlie", "telegram", "persistent"}
+
+
+def test_persistent_is_postgres_not_an_airlie_image_and_serves_serve() -> None:
+    """The persistent store replaces the old qwen-telegram stack's apple-db. It keeps postgres:16
+    (never a release digest), publishes no host port, and serve waits for its health check."""
+    services = compose()["services"]
+    persistent = services["persistent"]
+
+    assert persistent["image"] == "postgres:16"
+    assert "ports" not in persistent
+    assert "healthcheck" in persistent
+    assert services["airlie"]["depends_on"]["persistent"]["condition"] == "service_healthy"
+    # The password is a stack Env entry, never a literal in git.
+    assert persistent["environment"]["POSTGRES_PASSWORD"].startswith("${AIRLIE_PERSISTENT_PASSWORD:?")
+    assert "AIRLIE_PERSISTENT_DSN" in services["airlie"]["environment"]
 
 
 def test_both_services_come_from_one_image_and_the_adapter_only_changes_the_command() -> None:

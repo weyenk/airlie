@@ -46,7 +46,10 @@ PULL_TIMEOUT_S = 1800  # a multi-GB image (torch included) can take well over 5 
 # --no-deps, so an unhealthy serve would fail the command itself instead of reaching the health check.
 SERVE_SERVICE = "airlie"
 ADAPTER_SERVICE = "telegram"
-SERVICES = (SERVE_SERVICE, ADAPTER_SERVICE)
+# The persistent Postgres service. It is not an airlie image, so set_image never rewrites its line;
+# it sits here for the missing-service check and is recreated before serve on every deploy.
+PERSISTENT_SERVICE = "persistent"
+SERVICES = (SERVE_SERVICE, ADAPTER_SERVICE, PERSISTENT_SERVICE)
 ADAPTER_CONTAINER = "airlie-telegram"
 ADAPTER_SETTLE_S = 20  # long enough for a bad token or config to have crashed the adapter once
 SSH_ERRORS = (RuntimeError, subprocess.TimeoutExpired)
@@ -74,15 +77,19 @@ def current_image(host: str, key: str, stack_dir: str) -> str:
 
 
 def set_image(host: str, key: str, stack_dir: str, reference: str) -> None:
-    """Point every ``image:`` line in the compose file at `reference`, keeping each line's indentation.
+    """Point every airlie ``image:`` line in the compose file at `reference`, keeping each line's
+    indentation.
 
-    Rewriting all of them is the point: serve and the Telegram adapter are the same wheel in the same
-    image, and a stack that mixed a new serve with a stale adapter would have deployed half a release.
-    The pattern is anchored to the key at the start of a line — the file explains its own image choices
-    in comments, and prose must not be swept up with the pin.
+    Only airlie-image lines are rewritten: serve and the Telegram adapter are the same wheel in the
+    same image, and a stack that mixed a new serve with a stale adapter would have deployed half a
+    release. The `persistent` service's `postgres:16` line is not an airlie image and must keep its
+    own tag — an unscoped rewrite would pin Postgres to a release digest it never had. The pattern
+    is anchored to the key at the start of a line — the file explains its own image choices in
+    comments, and prose must not be swept up with the pin.
     """
     ssh(
-        f"sed -i -E 's|^([[:space:]]*)image:.*|\\1image: {reference}|' {stack_dir}/{COMPOSE_FILE}",
+        f"sed -i -E 's|^([[:space:]]*)image: ghcr\\.io/weyenk/airlie.*|\\1image: {reference}|' "
+        f"{stack_dir}/{COMPOSE_FILE}",
         host,
         key,
     )
@@ -130,6 +137,17 @@ def adapter_stays_up(host: str, key: str) -> bool:
     before = adapter_state(host, key)
     time.sleep(ADAPTER_SETTLE_S)
     return before[0] == "running" and adapter_state(host, key) == before
+
+
+def release_persistent(host: str, key: str, stack_dir: str) -> None:
+    """Recreate the persistent Postgres service before serve. Reported, never fatal: it holds no
+    release image, so a failed recreate leaves the old database running and serve's health check is
+    still the judge. A fresh `up -d --no-deps` on an already-running container is a no-op."""
+    try:
+        recreate(host, key, stack_dir, PERSISTENT_SERVICE)
+        print(f"[deploy] {PERSISTENT_SERVICE} is running")
+    except SSH_ERRORS as e:
+        print(f"[deploy] WARNING: {PERSISTENT_SERVICE} did not recreate — {e}", file=sys.stderr)
 
 
 def release_adapter(host: str, key: str, stack_dir: str) -> None:
@@ -206,6 +224,7 @@ def main() -> int:
     ssh(f"docker pull {image}", host, key, timeout=PULL_TIMEOUT_S)
 
     print("[deploy] swapping the compose image and recreating ...")
+    release_persistent(host, key, stack_dir)
     if release_serve(host, key, stack_dir, image):
         print(f"[deploy] ok — {host} now runs {image}")
         release_adapter(host, key, stack_dir)
