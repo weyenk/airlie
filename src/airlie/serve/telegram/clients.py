@@ -83,32 +83,47 @@ class TelegramBot:
         sends it on behalf of a business account. Both ride the plain retry too."""
         from airlie.serve.telegram.markdown import telegram_markdown
 
-        payload: dict[str, Any] = {"chat_id": chat_id, "text": telegram_markdown(text)[:4096]}
-        payload["parse_mode"] = "MarkdownV2"
         topic = REPLY_TOPIC.get()
         if not message_thread_id and not business_connection_id and topic and topic[0] == str(chat_id):
             message_thread_id = topic[1]
-        if reply_markup is not None:
-            payload["reply_markup"] = json.dumps(reply_markup)
-        if message_thread_id:
-            payload["message_thread_id"] = message_thread_id
-        if business_connection_id:
-            payload["business_connection_id"] = business_connection_id
-        try:
-            return await self.call("sendMessage", **payload)
-        except TelegramAPI as e:
-            if "can't parse entities" not in str(e):
-                raise
-            # The rejected text, so a conversion gap is diagnosable rather than guessed at.
-            log.warning("markdown rejected, sending plain: %s\nTEXT: %r", e, payload["text"][:600])
-            plain: dict[str, Any] = {"chat_id": chat_id, "text": text[:4096]}
+
+        def payload(body: str, *, markdown: bool, thread: int | None) -> dict[str, Any]:
+            out: dict[str, Any] = {"chat_id": chat_id, "text": body[:4096]}
+            if markdown:
+                out["parse_mode"] = "MarkdownV2"
             if reply_markup is not None:
-                plain["reply_markup"] = json.dumps(reply_markup)
-            if message_thread_id:
-                plain["message_thread_id"] = message_thread_id
+                out["reply_markup"] = json.dumps(reply_markup)
+            if thread:
+                out["message_thread_id"] = thread
             if business_connection_id:
-                plain["business_connection_id"] = business_connection_id
-            return await self.call("sendMessage", **plain)
+                out["business_connection_id"] = business_connection_id
+            return out
+
+        # A thread Telegram no longer knows (a topic closed since the update was sent, or a
+        # replayed update) must not cost the reply: drop the thread and send to the chat instead.
+        markdown = True
+        while True:
+            try:
+                return await self.call(
+                    "sendMessage",
+                    **payload(
+                        telegram_markdown(text) if markdown else text,
+                        markdown=markdown,
+                        thread=message_thread_id,
+                    ),
+                )
+            except TelegramAPI as e:
+                if "message thread not found" in str(e) and message_thread_id:
+                    log.warning("message thread %s not found, sending without it: %s", message_thread_id, e)
+                    message_thread_id = None
+                elif "can't parse entities" in str(e) and markdown:
+                    # The rejected text, so a conversion gap is diagnosable rather than guessed at.
+                    log.warning(
+                        "markdown rejected, sending plain: %s\nTEXT: %r", e, telegram_markdown(text)[:600]
+                    )
+                    markdown = False
+                else:
+                    raise
 
     async def send_message_draft(
         self,

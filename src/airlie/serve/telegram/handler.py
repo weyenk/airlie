@@ -8,6 +8,7 @@ person, never as the shared admin key: the bearer is the account's own per-user 
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import logging
 import shlex
@@ -63,6 +64,11 @@ DRAFT_MIN_INTERVAL_S = 2.0
 """The floor between two previews of the same reply. The Bot API flood-limits writes and Telegram animates
 the draft it already has; skipping a preview costs nothing, because the finished text arrives whole in the
 final ``sendMessage``."""
+
+TYPING_REFRESH_S = 4.0
+"""How long a typing indicator lasts before Telegram clears it, minus headroom: a turn longer than
+that needs the indicator re-sent to stay visible. Drafts are accepted by the API even on clients
+that never render them, so typing runs alongside them rather than only when a draft is refused."""
 
 
 @dataclass(frozen=True)
@@ -646,6 +652,7 @@ class Handler:
         self._drafts[key] = draft
         topic_thread = self._topic_thread(update)
         await self._open_draft(update.chat_id, draft_id, draft, topic_thread)
+        typing = asyncio.create_task(self._keep_typing(update.chat_id, topic_thread))
         reply_parts: list[str] = []
         try:
             async for event in self.airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
@@ -677,6 +684,8 @@ class Handler:
                 elif kind == "error":
                     reply_parts.append(f"\n[error] {event.get('errorText', '')}")
         finally:
+            typing.cancel()
+            await asyncio.gather(typing, return_exceptions=True)
             self._drafts.pop(key, None)
             self.store.end_turn(row.thread_id)
         reply = "".join(reply_parts).strip()
@@ -691,14 +700,32 @@ class Handler:
     async def _open_draft(self, chat_id: str, draft_id: int, draft: _Draft, thread_id: int = 0) -> None:
         """Open the preview before the first token arrives — an empty draft is Telegram's "Thinking…".
 
-        A chat that cannot take drafts (they exist in private chats only) keeps the typing indicator and
-        gets one message at the end, which is how every reply looked before this.
+        The typing indicator runs alongside the draft, not only when a draft is refused: Telegram
+        accepts drafts from clients that never render them, and the indicator is what those clients
+        see instead. ``_keep_typing`` refreshes it while the turn streams.
         """
-        if not await self._send_draft(chat_id, draft_id, "", draft, thread_id):
+        await self._send_draft(chat_id, draft_id, "", draft, thread_id)
+        await self._typing_indicator(chat_id, thread_id)
+
+    async def _keep_typing(self, chat_id: str, thread_id: int = 0) -> None:
+        """Refresh the typing indicator for as long as a turn streams; cancelled by ``_stream_turn``."""
+        while True:
+            await asyncio.sleep(TYPING_REFRESH_S)
+            if not await self._typing_indicator(chat_id, thread_id):
+                return  # a refusal means the indicator will not show; stop asking
+
+    async def _typing_indicator(self, chat_id: str, thread_id: int = 0) -> bool:
+        """One typing action; False when Telegram refuses it. Cosmetic by design: a refusal (a stale
+        topic thread, for one) must never abort the turn before it starts."""
+        try:
             if thread_id:
                 await self.bot.send_chat_action(chat_id, message_thread_id=thread_id)
             else:
                 await self.bot.send_chat_action(chat_id)
+        except TelegramAPI as e:
+            log.warning("typing indicator refused in chat %s: %s", chat_id, e)
+            return False
+        return True
 
     async def _push_draft(
         self, chat_id: str, draft_id: int, draft: _Draft, text: str, thread_id: int = 0
