@@ -360,7 +360,9 @@ def test_managedbot_offers_the_create_button_when_nothing_is_stored(store: Teleg
         handled = asyncio.run(command(update, None, [], bot, store, _managed()))
     assert handled is True
     payload = json.loads(seen[0].content)
-    assert "request_managed_bot" in json.loads(payload["reply_markup"])
+    markup = json.loads(payload["reply_markup"])
+    button = markup["inline_keyboard"][0][0]
+    assert button["request_managed_bot"]["request_id"] == 1
 
 
 def test_managedbot_says_none_when_the_feature_is_off(store: TelegramStore) -> None:
