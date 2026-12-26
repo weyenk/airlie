@@ -1,10 +1,11 @@
 # The persistent companion — design (slice 1–2)
 
-Status: slice 1 landed; slice 2's adapter wiring and slice 2b's memory-migration script are
-landed in code. The NAS cutover — deploying a release with `persistent.enabled`, proving a
-logged successful bind, running the migration, then stopping the old `qwen-telegram` containers
-— is still operator work. Name undecided (dots / muse / duets were candidates); the code uses
-the neutral `persistent` until a name is chosen.
+Status: slice 1 landed; slice 2's adapter wiring, slice 2b's memory-migration script, and
+slice 3a's health-ingest API + web identity are landed in code. The NAS cutover — deploying a
+release with `persistent.enabled`, proving a logged successful bind, running the migration,
+then stopping the old `qwen-telegram` containers — is still operator work. Name undecided
+(dots / muse / duets were candidates); the code uses the neutral `persistent` until a name
+is chosen.
 
 ## What was here before
 
@@ -82,10 +83,27 @@ copies the old per-person `memory` tables out of `apple-db` into the new store:
   `/volume1/Docker/qwen-telegram/data/postgres` if unsure, then stop `apple-db` and remove its
   stack. Stopping it before a verified migration loses Noah's only copy of the memory row.
 
-## Slice 3 (later)
+## Slice 3a (landed in code; ingest client pending)
 
-Health/Apple ingest as airlie tools or a serve API, replacing `apple-bridge`; web chat binding
-(`channel="web"`) proving the interface-agnostic claim. Naming gets settled here or before.
+The ingest path airlie owns, replacing `apple-bridge`'s write side:
+
+- `src/airlie/persistent/api.py` — mounted by `create_app` (store opened from `persistent:`,
+  injectable in tests, closed at shutdown; routes answer 503 while `persistent:` is off).
+  `POST /v1/airlie/health/samples?export_id=…` stores the raw body as opaque bytea under
+  `health:<export_id>` for the authenticated person (re-ingesting an export id replaces it);
+  `GET /v1/airlie/health/samples` lists that person's export ids. The owner always comes from
+  the principal, never the body; the shared admin key is refused (403) — health belongs to a
+  person. Store calls run via `asyncio.to_thread`.
+- Decision recorded: `health_samples` stays opaque bytea behind the `memory` key/value seam,
+  not typed tables — the store is not a health database, and no query shape has been asked for
+  yet. A typed shape can come later without changing ingest.
+- Web binding: an ingest records `bind("web", user_id, user_id)` beside the Telegram row, and
+  `GET /v1/airlie/persistent/identity` resolves it — two channels, one owner-keyed store, no
+  second store. Naming is still unsettled (dots / muse / duets); `persistent` stays the code name.
+
+Still open in slice 3: a client that actually pushes Apple Health exports into the ingest
+endpoint (the old bridge's read side — `APPLE_*`/`ECFF_*`/`ICLOUD_*` secrets stay in stack Env,
+never in git), and the name. Stopping `apple-bridge` waits until that client proves live.
 
 ## Invariants
 
