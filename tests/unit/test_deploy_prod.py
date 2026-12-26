@@ -36,7 +36,7 @@ services:
   telegram:
     image: ghcr.io/weyenk/airlie@sha256:OLD
     command: ['airlie', 'telegram']
-  persistent:
+  companion:
     image: postgres:16
 
 volumes:
@@ -103,7 +103,7 @@ def test_the_rewrite_gives_every_airlie_service_the_new_digest(
     airlie_lines = [line for line in rewritten.splitlines() if "ghcr.io/weyenk/airlie" in line]
     assert len(airlie_lines) == 2
     assert all(line.strip() == f"image: {NEW}" for line in airlie_lines)
-    # The persistent service's postgres:16 is not an airlie image and must ride out the deploy.
+    # The companion service's postgres:16 is not an airlie image and must ride out the deploy.
     assert "image: postgres:16" in rewritten
     # An unanchored `s|image:.*|` would have rewritten that comment too, blanking out the warning
     # anyone reading the file relies on.
@@ -174,8 +174,8 @@ def test_a_preflight_that_cannot_run_is_a_refusal_not_a_traceback(
     def exploding(cmd: str, host: str, key: str, timeout: int = 300) -> str:
         if "config --services" in cmd:
             raise RuntimeError(
-                "ssh homenet failed (1): ERROR: required variable AIRLIE_PERSISTENT_PASSWORD is "
-                "missing a value: set AIRLIE_PERSISTENT_PASSWORD"
+                "ssh homenet failed (1): ERROR: required variable AIRLIE_COMPANION_PASSWORD is "
+                "missing a value: set AIRLIE_COMPANION_PASSWORD"
             )
         return ""
 
@@ -185,7 +185,7 @@ def test_a_preflight_that_cannot_run_is_a_refusal_not_a_traceback(
     assert dp.main() == 2
     err = capsys.readouterr().err
     assert "refusing" in err
-    assert "AIRLIE_PERSISTENT_PASSWORD" in err
+    assert "AIRLIE_COMPANION_PASSWORD" in err
 
 
 def test_a_rewrite_the_pattern_misses_fails_loudly_instead_of_printing_ok(
@@ -204,7 +204,7 @@ def test_a_rewrite_the_pattern_misses_fails_loudly_instead_of_printing_ok(
     assert box.image == OLD
     # The first serve recreate never happened — the postcondition failed before it — and the
     # rollback ran on the reference the file still names.
-    assert box.recreated == [("persistent", OLD), ("airlie", OLD), ("telegram", OLD)]
+    assert box.recreated == [("companion", OLD), ("airlie", OLD), ("telegram", OLD)]
 
 
 class Box:
@@ -218,7 +218,7 @@ class Box:
     def __init__(
         self,
         *,
-        services: str = "airlie\ntelegram\npersistent",
+        services: str = "airlie\ntelegram\ncompanion",
         broken: tuple[str, ...] = (),
         up_fails_on: tuple[str, ...] = (),
         adapter: tuple[str, ...] = ("running 0",),
@@ -292,8 +292,8 @@ def test_serve_is_recreated_alone_and_the_adapter_after_it(
 
     assert deploy(monkeypatch, box) == 0
 
-    # Persistent first, while the file still names the old digest: its image is never rewritten.
-    assert box.recreated == [("persistent", OLD), ("airlie", NEW), ("telegram", NEW)]
+    # Companion first, while the file still names the old digest: its image is never rewritten.
+    assert box.recreated == [("companion", OLD), ("airlie", NEW), ("telegram", NEW)]
     assert "airlie-telegram is running" in capsys.readouterr().out
 
 
@@ -307,7 +307,7 @@ def test_a_serve_that_does_not_come_up_rolls_both_services_back(
     assert deploy(monkeypatch, box) == 1
 
     assert box.image == OLD
-    assert box.recreated == [("persistent", OLD), ("airlie", NEW), ("airlie", OLD), ("telegram", OLD)]
+    assert box.recreated == [("companion", OLD), ("airlie", NEW), ("airlie", OLD), ("telegram", OLD)]
     assert "rolled back" in capsys.readouterr().err
 
 
@@ -321,10 +321,10 @@ def test_a_rollback_that_fails_too_is_said_rather_than_raised(
     assert "ROLLBACK FAILED" in capsys.readouterr().err
 
 
-def test_a_persistent_that_cannot_be_recreated_is_said_without_failing_the_deploy(
+def test_a_companion_that_cannot_be_recreated_is_said_without_failing_the_deploy(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The persistent recreate runs while the file still names the OLD image; its failure is a
+    """The companion recreate runs while the file still names the OLD image; its failure is a
     WARNING, never fatal — serve's health is still the judge. Reducing the handler body to `pass`
     keeps the deploy green but silent, which is the only thing this assertion catches."""
     box = Box(up_fails_on=(OLD,))
@@ -332,9 +332,9 @@ def test_a_persistent_that_cannot_be_recreated_is_said_without_failing_the_deplo
     assert deploy(monkeypatch, box) == 0
 
     err = capsys.readouterr().err
-    assert "persistent did not recreate" in err
+    assert "companion did not recreate" in err
     # Box records the recreate before raising, so the failed attempt is in the log anyway.
-    assert box.recreated[0] == ("persistent", OLD)
+    assert box.recreated[0] == ("companion", OLD)
     assert box.image == NEW
 
 

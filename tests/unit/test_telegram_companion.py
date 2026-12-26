@@ -1,7 +1,7 @@
-"""Telegram bind/unbind against the persistent store, through the real Handler.
+"""Telegram bind/unbind against the companion store, through the real Handler.
 
 The store runs on a fake connection (the same injected-connection pattern as
-test_persistent_store.py): no live Postgres, but the binding SQL the handler drives is real.
+test_companion_store.py): no live Postgres, but the binding SQL the handler drives is real.
 The SQLite TelegramStore still owns credentials; only the identity moves to Postgres.
 """
 
@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
+from airlie.companion.store import CompanionStore
 from airlie.config.schema import TelegramRichSpec, TelegramSpec
-from airlie.persistent.store import PersistentStore
 from airlie.serve.telegram.handler import Handler, Update
 from airlie.serve.telegram.store import TelegramStore
 
@@ -34,7 +34,7 @@ class FakeCursor:
 
 
 class FakeConnection:
-    """Answers the identities statements PersistentStore issues, from an in-memory dict."""
+    """Answers the identities statements CompanionStore issues, from an in-memory dict."""
 
     def __init__(self) -> None:
         self.identities: dict[tuple[str, str], str] = {}
@@ -49,7 +49,7 @@ class FakeConnection:
             return FakeCursor([(owner,)] if owner is not None else [])
         if "insert into identities" in sql:
             if self.fail_bind:
-                raise RuntimeError("persistent is down")
+                raise RuntimeError("companion is down")
             self.identities[(params[0], params[1])] = params[2]
             return FakeCursor(rowcount=1)
         if "delete from identities" in sql:
@@ -90,24 +90,24 @@ class FakeAirlie:
         yield {}
 
 
-def make_handler(tmp_path: Path, *, provisioned: dict[str, str] | None, persistent_conn: FakeConnection):
+def make_handler(tmp_path: Path, *, provisioned: dict[str, str] | None, companion_conn: FakeConnection):
     state = TelegramStore(tmp_path / "tg.sqlite")
     bot, airlie = FakeBot(), FakeAirlie()
-    persistent = PersistentStore(connect=lambda: persistent_conn)
+    companion = CompanionStore(connect=lambda: companion_conn)
     handler = Handler(
         bot=bot,  # type: ignore[arg-type]
         airlie=airlie,  # type: ignore[arg-type]
         store=state,
         provisioned=provisioned,
-        persistent=persistent,  # type: ignore[arg-type]
+        companion=companion,  # type: ignore[arg-type]
         telegram_cfg=PLAIN,
     )
-    return handler, state, bot, airlie, persistent_conn
+    return handler, state, bot, airlie, companion_conn
 
 
 def test_link_binds_the_identity_in_postgres_and_keeps_the_credential_in_sqlite(tmp_path: Path) -> None:
     conn = FakeConnection()
-    handler, state, bot, _, _ = make_handler(tmp_path, provisioned={"111": "u-1"}, persistent_conn=conn)
+    handler, state, bot, _, _ = make_handler(tmp_path, provisioned={"111": "u-1"}, companion_conn=conn)
     asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/link secret-code")))
     assert conn.identities == {("telegram", "111"): "u-1"}
     account = state.account("111")
@@ -115,35 +115,35 @@ def test_link_binds_the_identity_in_postgres_and_keeps_the_credential_in_sqlite(
     assert any("Linked as Noah" in text for _, text in bot.sent)
 
 
-def test_link_uses_the_persistent_identity_once_provisioning_is_gone(tmp_path: Path) -> None:
+def test_link_uses_the_companion_identity_once_provisioning_is_gone(tmp_path: Path) -> None:
     conn = FakeConnection()
     conn.identities[("telegram", "111")] = "u-1"
-    handler, state, bot, airlie, _ = make_handler(tmp_path, provisioned={}, persistent_conn=conn)
+    handler, state, bot, airlie, _ = make_handler(tmp_path, provisioned={}, companion_conn=conn)
     asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/link code")))
     assert ("POST", "/v1/auth/telegram/link") in airlie.requests
     assert any("Linked as Noah" in text for _, text in bot.sent)
 
 
 def test_link_for_an_unprovisioned_and_unbound_account_never_reaches_serve(tmp_path: Path) -> None:
-    handler, state, bot, airlie, _ = make_handler(tmp_path, provisioned={}, persistent_conn=FakeConnection())
+    handler, state, bot, airlie, _ = make_handler(tmp_path, provisioned={}, companion_conn=FakeConnection())
     asyncio.run(handler.handle(Update(telegram_user_id="999", chat_id="222", text="/link code")))
     assert airlie.requests == []
     assert any("not in telegram.users" in text for _, text in bot.sent)
 
 
-def test_a_failed_persistent_bind_does_not_undo_the_link(tmp_path: Path) -> None:
+def test_a_failed_companion_bind_does_not_undo_the_link(tmp_path: Path) -> None:
     conn = FakeConnection()
     conn.fail_bind = True
-    handler, state, bot, _, _ = make_handler(tmp_path, provisioned={"111": "u-1"}, persistent_conn=conn)
+    handler, state, bot, _, _ = make_handler(tmp_path, provisioned={"111": "u-1"}, companion_conn=conn)
     asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/link code")))
     assert conn.identities == {}, "the bind failed"
     assert state.account("111") is not None, "serve accepted the link; SQLite keeps it"
     assert any("Linked as Noah" in text for _, text in bot.sent)
 
 
-def test_unlink_confirmation_drops_the_persistent_identity(tmp_path: Path) -> None:
+def test_unlink_confirmation_drops_the_companion_identity(tmp_path: Path) -> None:
     conn = FakeConnection()
-    handler, state, bot, airlie, _ = make_handler(tmp_path, provisioned={"111": "u-1"}, persistent_conn=conn)
+    handler, state, bot, airlie, _ = make_handler(tmp_path, provisioned={"111": "u-1"}, companion_conn=conn)
     state.save_account("111", "u-1", "raw")
     conn.identities[("telegram", "111")] = "u-1"
     asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/unlink")))
@@ -165,7 +165,7 @@ def test_unlink_confirmation_drops_the_persistent_identity(tmp_path: Path) -> No
     assert any("Unlinked." in text for _, text in bot.sent)
 
 
-def test_handler_without_a_persistent_store_links_as_before(tmp_path: Path) -> None:
+def test_handler_without_a_companion_store_links_as_before(tmp_path: Path) -> None:
     state = TelegramStore(tmp_path / "tg.sqlite")
     bot, airlie = FakeBot(), FakeAirlie()
     handler = Handler(
@@ -179,7 +179,7 @@ def test_handler_without_a_persistent_store_links_as_before(tmp_path: Path) -> N
     assert state.account("111") is not None
 
 
-class _FakePersistent:
+class _FakeCompanion:
     def __init__(self) -> None:
         self.closed = False
 
@@ -214,40 +214,40 @@ def _capture_handler(monkeypatch: pytest.MonkeyPatch, seen: dict[str, Any]) -> N
     monkeypatch.setattr(app_module, "Handler", fake_handler)
 
 
-def test_create_app_opens_persistent_from_cfg_and_passes_it_to_the_handler(
+def test_create_app_opens_companion_from_cfg_and_passes_it_to_the_handler(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from airlie.serve.telegram import app as app_module
 
-    fake = _FakePersistent()
-    monkeypatch.setattr(app_module, "open_persistent", lambda spec, env=None: fake)
+    fake = _FakeCompanion()
+    monkeypatch.setattr(app_module, "open_companion", lambda spec, env=None: fake)
     seen: dict[str, Any] = {}
     _capture_handler(monkeypatch, seen)
     app_module.create_app(_telegram_cfg(tmp_path), env={"AIRLIE_TELEGRAM_BOT_TOKEN": "123:abc"})
-    assert seen["persistent"] is fake
+    assert seen["companion"] is fake
 
 
-def test_create_app_honours_an_explicit_none_persistent(
+def test_create_app_honours_an_explicit_none_companion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from airlie.serve.telegram import app as app_module
 
-    monkeypatch.setattr(app_module, "open_persistent", lambda spec, env=None: pytest.fail("must not open"))
+    monkeypatch.setattr(app_module, "open_companion", lambda spec, env=None: pytest.fail("must not open"))
     seen: dict[str, Any] = {}
     _capture_handler(monkeypatch, seen)
     app_module.create_app(
-        _telegram_cfg(tmp_path), env={"AIRLIE_TELEGRAM_BOT_TOKEN": "123:abc"}, persistent=None
+        _telegram_cfg(tmp_path), env={"AIRLIE_TELEGRAM_BOT_TOKEN": "123:abc"}, companion=None
     )
-    assert seen["persistent"] is None
+    assert seen["companion"] is None
 
 
-def test_run_polling_opens_persistent_and_closes_it_on_exit(
+def test_run_polling_opens_companion_and_closes_it_on_exit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from airlie.serve.telegram import app as app_module
 
-    fake = _FakePersistent()
-    monkeypatch.setattr(app_module, "open_persistent", lambda spec, env=None: fake)
+    fake = _FakeCompanion()
+    monkeypatch.setattr(app_module, "open_companion", lambda spec, env=None: fake)
 
     async def no_updates(*args: Any, **kwargs: Any) -> None:
         return None
@@ -256,5 +256,5 @@ def test_run_polling_opens_persistent_and_closes_it_on_exit(
     seen: dict[str, Any] = {}
     _capture_handler(monkeypatch, seen)
     asyncio.run(app_module.run_polling(_telegram_cfg(tmp_path), env={"AIRLIE_TELEGRAM_BOT_TOKEN": "123:abc"}))
-    assert seen["persistent"] is fake
+    assert seen["companion"] is fake
     assert fake.closed

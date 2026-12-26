@@ -726,10 +726,10 @@ class TelegramSpec(Strict):
     miniapp: TelegramMiniAppSpec = Field(default_factory=TelegramMiniAppSpec)
 
 
-class PersistentSpec(Strict):
-    """The persistent bot's store: one Postgres database, per-owner rows, no interface named in it.
+class CompanionSpec(Strict):
+    """The companion's store: one Postgres database, per-owner rows, no interface named in it.
 
-    Telegram is one front end for the persistent bot; this section belongs to none of them. An adapter
+    Telegram is one front end for the companion; this section belongs to none of them. An adapter
     resolves its own external id (a Telegram user id, a web session, ...) to an airlie owner through
     the `identities` table and reads/writes that owner's memory — which is why the store, not the
     adapter, owns the mapping. Off by default: nothing here connects anywhere until enabled and a DSN
@@ -737,7 +737,7 @@ class PersistentSpec(Strict):
 
     enabled: bool = False
     dsn: SecretStr | None = None
-    dsn_env: str = "AIRLIE_PERSISTENT_DSN"
+    dsn_env: str = "AIRLIE_COMPANION_DSN"
 
 
 class BridgeSpec(Strict):
@@ -1660,7 +1660,7 @@ class AirlieConfig(Strict):
     lhr: LhrSpec = Field(default_factory=LhrSpec)
     bridge: BridgeSpec = Field(default_factory=BridgeSpec)
     telegram: TelegramSpec = Field(default_factory=TelegramSpec)
-    persistent: PersistentSpec = Field(default_factory=PersistentSpec)
+    companion: CompanionSpec = Field(default_factory=CompanionSpec)
     manager: ManagerSpec = Field(default_factory=ManagerSpec)
     boxes: BoxesSpec = Field(default_factory=BoxesSpec)
     source_path: Path | None = Field(default=None, exclude=True, description="set by load_config")

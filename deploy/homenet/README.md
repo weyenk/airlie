@@ -1,8 +1,8 @@
 # airlie on homenet (the only prod environment)
 
 This directory is the deploy scaffold for running airlie on the homenet NAS as a Portainer stack:
-`airlie serve` and the Telegram adapter on one digest-pinned image, plus a `persistent` Postgres for
-the persistent store. It is the **apply** side of the update-channel runbook
+`airlie serve` and the Telegram adapter on one digest-pinned image, plus a `companion` Postgres for
+the companion store. It is the **apply** side of the update-channel runbook
 ([`docs/wiki/ops/deploying.md`](../../docs/wiki/ops/deploying.md)): airlie itself never pulls or
 restarts its own runtime — a human or CI runs `scripts/deploy_prod.py` against the stack.
 
@@ -10,7 +10,7 @@ restarts its own runtime — a human or CI runs `scripts/deploy_prod.py` against
 
 | File | What it is |
 | --- | --- |
-| `docker-compose.yml` | the Portainer stack: an `airlie` service and a `telegram` service on one digest-pinned image, a `persistent` Postgres on `postgres:16`, one state volume per service, a health check on serve |
+| `docker-compose.yml` | the Portainer stack: an `airlie` service and a `telegram` service on one digest-pinned image, a `companion` Postgres on `postgres:16`, one state volume per service, a health check on serve |
 | `airlie.yaml` | the config both containers read (mounted at `/etc/airlie/airlie.yaml`) |
 | `../../scripts/deploy_prod.py` | the deploy script: pull → swap → recreate → health-check → rollback |
 | `../../.github/workflows/deploy-prod.yml` | the prod-only CI deploy, run after the pipeline's release job |
@@ -45,20 +45,20 @@ reads `image.pull_digest` from it and deploys that digest.
      serve.
    - `AIRLIE_TELEGRAM_AUDIO_API_KEY` — only if the transcription engine needs a key; one on the LAN
      usually does not. Leave it unset to mean "none".
-   - `AIRLIE_PERSISTENT_PASSWORD` — the persistent Postgres's password. Required, on purpose: a
+   - `AIRLIE_COMPANION_PASSWORD` — the companion Postgres's password. Required, on purpose: a
      default password in git would be the key to every person's memory. It applies **only on the
-     first initialization** of the `persistent-state` volume — changing it later does not change the
-     database's password (same for `AIRLIE_PERSISTENT_USER` / `AIRLIE_PERSISTENT_DB`, which default
-     to `airlie` / `airlie_persistent`: an existing volume keeps what it was first created with). To
-     rotate: `docker exec airlie-persistent psql -U airlie -c "ALTER USER airlie PASSWORD '<new>'"`
-     and update `AIRLIE_PERSISTENT_DSN` to match — or drop the volume, which loses every owner's
+     first initialization** of the `companion-state` volume — changing it later does not change the
+     database's password (same for `AIRLIE_COMPANION_USER` / `AIRLIE_COMPANION_DB`, which default
+     to `airlie` / `airlie_companion`: an existing volume keeps what it was first created with). To
+     rotate: `docker exec airlie-companion psql -U airlie -c "ALTER USER airlie PASSWORD '<new>'"`
+     and update `AIRLIE_COMPANION_DSN` to match — or drop the volume, which loses every owner's
      memories. Generate it alphanumeric (`openssl rand -hex 32`) so the same raw value pastes safely
      into the DSN below.
-   - `AIRLIE_PERSISTENT_DSN` —
-     `postgresql://airlie:<password>@persistent:5432/airlie_persistent`. The password in the URI must
+   - `AIRLIE_COMPANION_DSN` —
+     `postgresql://airlie:<password>@companion:5432/airlie_companion`. The password in the URI must
      be percent-encoded if it contains URI-special characters — a raw `@`, `/` or `%` makes libpq
      misparse the host; an alphanumeric password pastes as-is. Unset or empty with
-     `persistent.enabled: true` is a startup error for whatever opens the store.
+     `companion.enabled: true` is a startup error for whatever opens the store.
 
    **Put the same entries in a `.env` beside `docker-compose.yml`** (`chmod 600`).
    `scripts/deploy_prod.py` runs `docker compose` over SSH, and that reads `.env` and the shell, never
@@ -116,7 +116,7 @@ python3 scripts/deploy_prod.py --digest sha256:<pull-digest> --host homenet
 ```
 
 The script pulls the digest, points the two airlie `image:` lines in the compose file at it, recreates
-persistent, recreates serve and checks its `/health`, then recreates the adapter. The `persistent`
+companion, recreates serve and checks its `/health`, then recreates the adapter. The `companion`
 service's `postgres:16` line is outside the script's scope — it never takes a release digest. Before
 recreating anything, the script verifies that both airlie lines name the new reference: on a box whose
 image lines it does not recognise (a handbuild, a quoted value, a foreign registry) the deploy fails
@@ -129,11 +129,11 @@ running a new serve beside a stale adapter has shipped half a release. That also
 directory's `docker-compose.yml` must define all three services: the script refuses, before it changes
 anything, when one is missing.
 
-**On a box that already runs airlie, add the `telegram` and `persistent` services to its compose file;
+**On a box that already runs airlie, add the `telegram` and `companion` services to its compose file;
 do not replace the file.** This one keeps state in the named volume `airlie-state` and reads
 `./airlie.yaml`. A stack that bind-mounts other paths would come up on an empty volume, with its
 accounts, threads and board out of sight. Give the new airlie-image service the same config, prompts
-and state mounts that box's `airlie` service has; `persistent` brings its own volume. A box whose
+and state mounts that box's `airlie` service has; `companion` brings its own volume. A box whose
 airlie image lines name a handbuild (no `ghcr.io/weyenk/airlie` prefix) is refused too: the script
 can neither rewrite nor roll back to a reference it does not recognise — point those lines at a
 registry reference first.
