@@ -785,6 +785,8 @@ class Handler:
             text = await self._transcribe_voice(data, update, voice_name)
             if text is None:
                 return
+            if update.text:  # the note's own caption is part of what the person said
+                text = f"{text}\n\n{update.text}"
             await self._turn(update, account, text)
             return
         base = self._chat_row(update, account)
@@ -797,7 +799,7 @@ class Handler:
             update,
             account,
             row,
-            "",
+            update.text,  # the photo's or document's caption is what the person asked for
             model=base.model,
             files=[
                 {

@@ -459,6 +459,99 @@ class TestWebhookApp:
         assert any("did the trade go through" in text for _, text in bot.sent)
         state.close()
 
+    def test_a_voice_note_caption_joins_the_transcript(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The caption on a voice note is part of what the person said: the transcript alone used to
+        become the turn, so the caption never reached the model."""
+        import asyncio
+        import json
+
+        import httpx
+
+        from airlie.media.providers.openai_transcription import OpenAITranscriptionEngine
+        from airlie.serve.telegram import audio as audio_module
+        from airlie.serve.telegram.audio import VoiceNotes
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        def engine(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"text": "did the trade go through"})
+
+        monkeypatch.setattr(
+            audio_module,
+            "get_engine",
+            lambda name: OpenAITranscriptionEngine(transport=httpx.MockTransport(engine)),
+        )
+        monkeypatch.setenv("AIRLIE_TELEGRAM_AUDIO_API_KEY", "stt-key")
+
+        class FakeBot:
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                return None
+
+            async def get_file(self, file_id):
+                return {"file_path": "voice/1.ogg"}
+
+            async def download_file(self, path):
+                return b"OggS\x00\x02opus-bytes"
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
+                return None
+
+        class FakeAirlie:
+            def __init__(self) -> None:
+                self.turns: list[Any] = []
+
+            async def request(self, method, path, token, body=None):
+                return {}
+
+            async def stream(self, path, token, body):
+                self.turns.append(body)
+                return
+                yield {}
+
+        airlie = FakeAirlie()
+        voice = VoiceNotes(
+            TelegramAudioSpec(
+                provider="openai_transcription",
+                model="parakeet-tdt-0.6b-v3",
+                base_url="http://engine:8000/v1",
+            )
+        )
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        handler = Handler(
+            telegram_cfg=PLAIN,
+            bot=FakeBot(),
+            airlie=airlie,
+            store=state,
+            voice=voice,
+            provisioned={"111": "u-1"},
+        )
+
+        asyncio.run(
+            handler.handle(
+                Update(
+                    telegram_user_id="111",
+                    chat_id="222",
+                    voice_file_id="v1",
+                    text="and mention the trade deadline",
+                )
+            )
+        )
+
+        assert airlie.turns, "the voice note never became a turn on serve"
+        assert any(
+            "did the trade go through" in json.dumps(turn) and "trade deadline" in json.dumps(turn)
+            for turn in airlie.turns
+        )
+        state.close()
+
     @pytest.mark.parametrize(
         ("message", "file_path", "expected"),
         [
@@ -2442,6 +2535,57 @@ class TestRefusedTurnsAndModelPicks:
         (upload, turn) = seen[0], seen[1]
         assert upload.url.path == "/v1/airlie/uploads" and upload.content == b"\x89PNG-bytes"
         assert turn.url.path == "/v1/airlie/chat/turn" and b"up1" in turn.content
+        state.close()
+
+    def test_a_photo_caption_rides_with_the_picture(self, tmp_path: Path) -> None:
+        """The caption is what the person asked for: a photo sent with 'make him a viking' used to reach
+        serve with empty text, so the model saw the picture and never the request."""
+        import asyncio
+
+        import httpx
+
+        from airlie.serve.telegram.clients import AirlieClient
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        seen: list[httpx.Request] = []
+
+        def serve(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            if request.url.path == "/v1/airlie/uploads":
+                return httpx.Response(201, json={"id": "up1"})
+            return httpx.Response(200, json={})
+
+        class FakeBot:
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                return None
+
+            async def get_file(self, file_id):
+                return {"file_path": "photos/old.jpg"}
+
+            async def download_file(self, path):
+                return b"\x89PNG-bytes"
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
+                return None
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        client = AirlieClient("http://serve:8090", transport=httpx.MockTransport(serve))
+        handler = Handler(telegram_cfg=PLAIN, bot=FakeBot(), airlie=client, store=state, voice=None)
+        asyncio.run(
+            handler.handle(
+                Update(telegram_user_id="111", chat_id="222", photo_file_id="p1", text="make him a viking")
+            )
+        )
+        turn = next(r for r in seen if r.url.path == "/v1/airlie/chat/turn")
+        assert b"make him a viking" in turn.content  # the caption reaches the turn, beside the file part
+        assert b"up1" in turn.content
         state.close()
 
 
