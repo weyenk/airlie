@@ -32,7 +32,7 @@ from airlie.serve.telegram.clients import (
     TelegramBot,
 )
 from airlie.serve.telegram.store import ChatRow, TelegramStore, TopicChatRow
-from airlie.tools.image_gen import UPLOAD_ID
+from airlie.tools.image_gen import stored_upload_id
 
 log = logging.getLogger("airlie.telegram")
 
@@ -1048,11 +1048,11 @@ class Handler:
     async def _deliver_image(self, update: Update, account: Any, output: str) -> None:
         """The turn rendered a picture: fetch it from serve and send it as a photo while the turn still
         runs — the model's reply text arrives after as the summary, the way the old qwen bot did."""
-        found = UPLOAD_ID.search(output)
-        if found is None:
+        upload_id = stored_upload_id(output)
+        if upload_id is None:
             return
         try:
-            data = await self.airlie.get_bytes(f"/v1/airlie/uploads/{found.group(0)}", account.airlie_token)
+            data = await self.airlie.get_bytes(f"/v1/airlie/uploads/{upload_id}", account.airlie_token)
         except AirlieHTTP as e:
             log.warning("generated image fetch failed: %s", e)
             return
