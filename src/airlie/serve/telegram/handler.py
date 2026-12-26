@@ -32,6 +32,7 @@ from airlie.serve.telegram.clients import (
     TelegramBot,
 )
 from airlie.serve.telegram.store import ChatRow, TelegramStore, TopicChatRow
+from airlie.tools.image_gen import UPLOAD_ID
 
 log = logging.getLogger("airlie.telegram")
 
@@ -1022,6 +1023,10 @@ class Handler:
                     "tool": event.get("toolName"),
                     "arguments": event.get("input"),
                 }
+            elif kind == "tool-output-available":
+                # The input event named the tool before this one; a generated picture rides here.
+                if inputs.get(str(event.get("toolCallId", "")), {}).get("tool") == "generate_image":
+                    await self._deliver_image(update, account, str(event.get("output") or ""))
             elif kind == "data-approval":
                 raw = event.get("data")
                 data = raw if isinstance(raw, dict) else {}
@@ -1037,6 +1042,22 @@ class Handler:
             detail = details.get(approval_id) or inputs.get(call_id) or {}
             await self._ask(update, account, row, approval_id, detail)
         return "".join(reply_parts).strip()
+
+    async def _deliver_image(self, update: Update, account: Any, output: str) -> None:
+        """The turn rendered a picture: fetch it from serve and send it as a photo while the turn still
+        runs — the model's reply text arrives after as the summary, the way the old qwen bot did."""
+        found = UPLOAD_ID.search(output)
+        if found is None:
+            return
+        try:
+            data = await self.airlie.get_bytes(f"/v1/airlie/uploads/{found.group(0)}", account.airlie_token)
+        except AirlieHTTP as e:
+            log.warning("generated image fetch failed: %s", e)
+            return
+        try:
+            await self.bot.send_photo(update.chat_id, data, message_thread_id=self._topic_thread(update))
+        except TelegramAPI as e:
+            log.warning("generated image send failed: %s", e)
 
     async def _ask(
         self,

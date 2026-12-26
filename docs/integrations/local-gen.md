@@ -116,6 +116,12 @@ Wan A14B-class checkpoints next to pinned chat models on 128 GB.
 
 ## Airlie
 
-No airlie engine spawn for gen. Optional later: HTTP client tools pointed at
-`:8001` only. Existing `engines.image` / `engines.video` `weights_only` entries
+No airlie engine spawn for gen. The `generate_image` chat tool is the client:
+config `tools.image_gen` (`base_url` pointing here, `model`, `size`,
+`api_key_env` — default `RAPID_MLX_API_KEY`). A config without `base_url` never
+sees the tool, and a chat offers it only when `chat.kinds.<kind>.tools` lists it.
+The picture is stored through the uploads store, sent as a Telegram photo by the
+adapter, and linked by the web chat. `RAPID_MLX_TRUSTED_HOSTS` must include every
+host clients send in their `Host` header (including `192.168.4.34` for the NAS
+Telegram bot). Existing `engines.image` / `engines.video` `weights_only` entries
 are catalog leftovers, not this path.

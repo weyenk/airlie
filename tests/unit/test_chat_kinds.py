@@ -65,7 +65,17 @@ def test_plain_registry_has_no_file_shell_or_task_tool(
 
     assert not set(reg.names()) & FORBIDDEN
     assert not PLAIN_TOOLS & FORBIDDEN
-    assert {"web_search", "web_fetch", "skill", "todo", "offer_repository", "review"} == PLAIN_TOOLS
+    # generate_image is plain-legal: it renders on the deployment's gen server and writes no repository,
+    # though a config only holds it when it opts in (the default plain list leaves it out).
+    assert {
+        "web_search",
+        "web_fetch",
+        "skill",
+        "todo",
+        "offer_repository",
+        "review",
+        "generate_image",
+    } == PLAIN_TOOLS
     assert REPOSITORY_TOOLS == KNOWN_CHAT_TOOLS and FORBIDDEN <= REPOSITORY_TOOLS
 
 

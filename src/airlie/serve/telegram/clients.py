@@ -68,6 +68,35 @@ class TelegramBot:
             raise TelegramAPI(f"telegram {method} failed: {data.get('description', response.status_code)}")
         return data.get("result")
 
+    async def send_photo(
+        self,
+        chat_id: int | str,
+        data: bytes,
+        *,
+        caption: str = "",
+        message_thread_id: int | None = None,
+    ) -> Any:
+        """One picture as multipart sendPhoto: the Bot API takes the file as form data, so this is the
+        one method that does not ride `call`'s JSON."""
+        payload: dict[str, Any] = {"chat_id": chat_id}
+        if caption:
+            payload["caption"] = caption
+        if message_thread_id:
+            payload["message_thread_id"] = message_thread_id
+        try:
+            response = await self._client.post(
+                "/sendPhoto", data=payload, files={"photo": ("image.png", data, "image/png")}
+            )
+        except httpx.HTTPError as e:
+            raise TelegramAPI(f"telegram sendPhoto failed: {type(e).__name__}") from e
+        try:
+            body = response.json()
+        except ValueError as e:
+            raise TelegramAPI(f"telegram sendPhoto answered non-JSON ({response.status_code})") from e
+        if response.status_code != 200 or not body.get("ok"):
+            raise TelegramAPI(f"telegram sendPhoto failed: {body.get('description', response.status_code)}")
+        return body.get("result")
+
     async def send_message(
         self,
         chat_id: int | str,
@@ -383,6 +412,17 @@ class AirlieClient:
         if response.status_code >= 400:
             raise AirlieHTTP(response.status_code, response.text)
         return response.json() if response.content else None
+
+    async def get_bytes(self, path: str, token: str | None) -> bytes:
+        """A binary answer (an uploaded picture): the body as bytes, the same 4xx seam as `request`."""
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        try:
+            response = await self._client.get(path, headers=headers)
+        except httpx.HTTPError as e:
+            raise AirlieHTTP(0, f"{type(e).__name__}: could not reach airlie serve") from e
+        if response.status_code >= 400:
+            raise AirlieHTTP(response.status_code, response.text)
+        return response.content
 
     async def stream(self, path: str, token: str, body: Any) -> AsyncIterator[dict[str, Any]]:
         """POST that answers as an SSE stream: each `data:` line is one JSON event. The stream ends at
