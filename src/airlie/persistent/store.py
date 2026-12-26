@@ -15,7 +15,6 @@ already has), so tests exercise the SQL against a fake without a live Postgres.
 from __future__ import annotations
 
 import os
-import time
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
@@ -83,7 +82,6 @@ class PersistentStore:
         dsn: str | None = None,
         *,
         connect: Callable[..., Connection] | None = None,
-        now: Callable[[], float] = time.time,
     ) -> None:
         if connect is not None:
             self._conn = connect()
@@ -92,8 +90,11 @@ class PersistentStore:
 
             if dsn is None:
                 raise PersistentError("PersistentStore needs a DSN or an injected connect")
-            self._conn = psycopg.connect(dsn, autocommit=True)
-        self._now = now
+            # connect_timeout bounds the constructor: a DSN naming a blackholed host would
+            # otherwise block for the OS TCP timeout (measured: 75 s) with nothing logged — a
+            # hung adapter that looks up. Timestamps stay server-side (now() in the DDL and the
+            # writes): one clock for every process that opens the store.
+            self._conn = psycopg.connect(dsn, autocommit=True, connect_timeout=5)
         for statement in DDL:
             self._conn.execute(statement)
 
@@ -102,9 +103,10 @@ class PersistentStore:
 
     # ---- identities: (channel, external_id) -> owner ----
     @staticmethod
-    def _require(*parts: str) -> None:
+    def _require(names: tuple[str, ...], *parts: str) -> None:
         if any(not part.strip() for part in parts):
-            raise ValueError("channel, external_id and owner must all be non-empty")
+            joined = f"{', '.join(names[:-1])} and {names[-1]}" if len(names) > 1 else names[0]
+            raise ValueError(f"{joined} must all be non-empty")
 
     def resolve(self, channel: str, external_id: str) -> str | None:
         """The owner this interface id acts as, or None when it is not bound."""
@@ -116,7 +118,7 @@ class PersistentStore:
 
     def bind(self, channel: str, external_id: str, owner: str) -> None:
         """Bind (or rebind) an external id to an owner: a rebind is a fresh identity, not a merge."""
-        self._require(channel, external_id, owner)
+        self._require(("channel", "external_id", "owner"), channel, external_id, owner)
         self._conn.execute(
             "insert into identities (channel, external_id, owner) values (%s, %s, %s) "
             "on conflict (channel, external_id) do update set owner = excluded.owner",
@@ -135,7 +137,7 @@ class PersistentStore:
 
     # ---- memory: opaque payloads per owner ----
     def put_memory(self, owner: str, key: str, payload: bytes) -> None:
-        self._require(owner, key)
+        self._require(("owner", "key"), owner, key)
         self._conn.execute(
             "insert into memory (owner, key, payload) values (%s, %s, %s) "
             "on conflict (owner, key) do update set payload = excluded.payload, "
