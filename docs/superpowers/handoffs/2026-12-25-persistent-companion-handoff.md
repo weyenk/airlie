@@ -8,13 +8,22 @@ undecided — dots / muse / duets; code says `persistent` for now). Full design:
 
 ## Verified state
 
-- **Slice 1 is committed and in PR #338** (`feat/persistent-companion`, `1de5b466`,
-  base `be2bc94e`). Gate was green before commit: `uv sync --frozen`, `ruff check`,
+- **Slice 1 is committed and in PR #338** (`feat/persistent-companion`, base `be2bc94e`).
+  Gate was green before the slice-1 commit: `uv sync --frozen`, `ruff check`,
   `ruff format --check`, `mypy` (347 files), full pytest with
   `AIRLIE_TEST_BUDGET_MS=1000` (4970 passed, 2 skipped, 1 xfailed), `task web:gate`.
-- **A background review of #338 is running** (airlie-reviewer, non-Glimmer model
-  grade). Do not edit the reviewed code until it reports; if you must, re-verify
-  against `git diff main...HEAD` first.
+- **The background review of #338 reported (2026-12-26)** — 15 findings (R1-1…R1-15), each
+  triaged in its thread; the fixes are committed on this branch with the gate re-run over them.
+  Fixed here: the deploy preflight's unguarded ssh call (clean refusal, not a traceback), the
+  image rewrite's silent no-op (a postcondition now verifies both airlie lines name the new
+  reference), the rollback read's dependence on service order (airlie-prefix scoped, with a clean
+  refusal when the box names no airlie line), serve's hard gate on persistent (dropped until
+  slice 2 wires a consumer), the store's dead `now` seam, the missing `connect_timeout`,
+  field-blind validation errors, the stale compose/README/test claims about "two services, one
+  image" and "rewrites every image: line", and the test gaps the review named (the persistent
+  recreate WARNING, the DSN precedence, the emitted SQL's conflict clauses). Triaged to slice 2:
+  the telegram service's DSN entry (a prerequisite for the wiring below) and the real-Postgres
+  integration test (Risks).
 - **Nothing on the NAS has changed.** Live boxes at handoff time (verified 2026-12-25
   via SSH, read-only): `qwen-telegram` and `apple-bridge` still running on
   `ghcr.io/weyenk/qwen-telegram:latest`; `apple-db` (`postgres:16`, healthy,
@@ -50,15 +59,47 @@ undecided — dots / muse / duets; code says `persistent` for now). Full design:
 
 ### 0. Before anything else on the NAS (operator actions, no code)
 
-1. Set stack Env: `AIRLIE_PERSISTENT_PASSWORD` (new password, not the old
-   `apple-db` one) and `AIRLIE_PERSISTENT_DSN=postgresql://airlie:<password>@persistent:5432/airlie_persistent`.
-   Never commit either; Portainer stack Env only.
-2. Deploy a release built from #338 (`scripts/deploy_prod.py --digest …`); it
+1. **Hand-add the `persistent` service block and the `persistent-state` volume to the box's own
+   compose file** (`/volume1/Docker/airlie/docker-compose.yml`), copying them from this release's
+   `deploy/homenet/docker-compose.yml` — keeping the box file's own mounts, ports and image lines
+   (the box runs a handbuild plus a preview container that a wholesale copy would clobber). This is
+   the one hand edit the compose header's "do not edit by hand" rule does not forbid: that rule
+   covers the two airlie image lines the script owns; the persistent block, like its `postgres:16`
+   line, is hand-maintained. The deploy script's preflight refuses with exit 2, before any
+   mutation, while the file defines no `persistent` service — the deploy below fails as written
+   without this step.
+2. Set the stack Env **in both places**: Portainer's stack Env *and* a `.env` beside the box's
+   compose file (`chmod 600`). The two have different reach: a Portainer-managed stack starts with
+   Portainer's Env, but `deploy_prod.py` runs compose over SSH, which reads `.env` and the shell —
+   a variable set only in Portainer is blank in every container the script recreates, and the first
+   compose command dies on `${AIRLIE_PERSISTENT_PASSWORD:?}`. Entries:
+   `AIRLIE_PERSISTENT_PASSWORD` (new password, not the old `apple-db` one) and
+   `AIRLIE_PERSISTENT_DSN=postgresql://airlie:<password>@persistent:5432/airlie_persistent`.
+   Never commit either. Generate the password alphanumeric (`openssl rand -hex 32`): the DSN
+   template pastes it verbatim into the URI, and a raw `@`, `/` or `%` makes libpq misparse the
+   host (percent-encoding is the alternative only if you insist on a special character).
+   `POSTGRES_PASSWORD` applies **only on the volume's first initialization** — rotating it later
+   does not change the database's password. To rotate: `docker exec airlie-persistent psql -U
+   airlie -c "ALTER USER airlie PASSWORD '<new>'"`, then update the DSN to match (dropping the
+   volume loses every owner's memories).
+3. Deploy a release built from #338 (`scripts/deploy_prod.py --digest …`); it
    recreates `persistent` first, then serve. Verify with `docker ps -a` (not just
-   `docker ps`) plus the `curl /health` check, then confirm serve still answers.
+   `docker ps`) plus the `curl /health` check, then confirm serve still answers. If the box's
+   airlie image lines name a handbuild (no `ghcr.io/weyenk/airlie` prefix), the script refuses —
+   it can read no rollback target and cannot rewrite a line it does not recognise; point them at a
+   registry reference first. Note the first hop off a handbuild has no meaningful rollback: the
+   handbuild is not in the registry.
 
 ### 1. Slice 2 — Telegram bindings onto the store
 
+- **Prerequisite — compose:** the `telegram` service needs `AIRLIE_PERSISTENT_DSN` in its
+  environment before this wiring lands (`deploy/homenet/docker-compose.yml`, as a `${…}` stack Env
+  entry — never a literal). An empty passthrough is not enough: with `persistent.enabled: true`,
+  `dsn_from_config` raises, and `PersistentStore` connects in its constructor — the adapter would
+  refuse to boot and crash-loop under `restart: unless-stopped`, while a deploy is judged on serve's
+  `/health` alone. Nothing calls the store today, which is why the gap is inert until the wiring
+  lands; revisit serve's own `depends_on` on persistent at the same time (dropped in slice 1: a
+  healthy-gate over a store nothing opens would make one unhealthy database a whole-product outage).
 - Wire `open_persistent(cfg.persistent)` into `src/airlie/serve/telegram/app.py`
   (`create_app` and `run_polling`) the way `TelegramStore(state_path(cfg))` is
   wired today; pass it into `Handler`.
@@ -114,7 +155,7 @@ undecided — dots / muse / duets; code says `persistent` for now). Full design:
 ## How to pick this up
 
 ```sh
-git checkout feat/persistent-companion      # PR #338; review pending — check first
+git checkout feat/persistent-companion      # PR #338; review reported and addressed — Verified state
 uv run pytest -q tests/unit/test_persistent_store.py tests/unit/test_homenet_stack.py tests/unit/test_deploy_prod.py
 ```
 
