@@ -152,6 +152,7 @@ telegram:
 | `/business rights` | The business connections and rights this bot was granted |
 | `/miniapp menu` | Point the chat menu button at the configured Mini App |
 | `/chat` | Back to plain chat |
+| `/model [name]` | The models this chat can use; `name` sets one — checked against the offered models and stored at its exact id, so a case-misspelled name cannot pin the chat to a refusal |
 | `/repos`, `/repo <owner/name>` | List repositories; choose one |
 | `/where`, `/where <name>` | List places a repository chat may run; choose one |
 | a photo, voice note or document | Rides along as an attachment |
@@ -187,6 +188,10 @@ Two consequences of that:
   whole, and a preview is not worth losing an answer over. The finished message carries the formatting.
 - **Previews are private-chat only.** Wherever Telegram refuses a draft, the adapter logs it, keeps the
   typing indicator, and answers in one message at the end — how every reply looked before drafts existed.
+
+A turn serve refuses before it streams — a model pick it does not allow, a refusal of its own — is sent as
+an ordinary message naming the refusal. That send is what drops the empty "Thinking…" preview, so the person
+never stares at a draft that was never going to fill.
 
 Every draft carries a **Stop** button. Pressing it reaches the adapter as a `stopped_message_generation`
 update, which becomes `POST /v1/airlie/chat/threads/<id>/stop` sent as that person: generation is

@@ -2251,3 +2251,86 @@ class TestChatsModelMigration:
         store.set_model(row, "gpt-x")
         assert store.chat("111", "222").model == "gpt-x"
         store.close()
+
+
+class TestRefusedTurnsAndModelPicks:
+    """The two ways a turn used to end in silence: serve refusing the pick before it streamed left the
+    person staring at an empty preview, and /model stored any name the server would later 400 on."""
+
+    def _handler(self, tmp_path: Path, bot: Any, airlie: Any):
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        return Handler(telegram_cfg=PLAIN, bot=bot, airlie=airlie, store=state, voice=None), state
+
+    def test_a_turn_serve_refuses_is_said_to_the_person(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.clients import AirlieHTTP
+        from airlie.serve.telegram.handler import Update
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[tuple[str, str]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                self.sent.append((str(chat_id), text))
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
+                return None
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                return {}
+
+            async def stream(self, path, token, body):
+                raise AirlieHTTP(400, '{"error":"model \'uncensored\' is not allowed in airlie"}')
+                yield {}
+
+        bot = FakeBot()
+        handler, state = self._handler(tmp_path, bot, FakeAirlie())
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="are you there?")))
+        assert any("airlie said 400" in text and "uncensored" in text for _, text in bot.sent)
+        state.close()
+
+    def test_a_model_pick_is_stored_at_the_allowed_id_and_unknown_names_are_refused(
+        self, tmp_path: Path
+    ) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.handler import Update
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[tuple[str, str]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                self.sent.append((str(chat_id), text))
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                assert path == "/v1/airlie/chat/options"
+                return {"models": [{"id": "Qwen4"}, {"id": "Uncensored"}]}
+
+            async def stream(self, path, token, body):
+                return
+                yield {}
+
+        bot = FakeBot()
+        handler, state = self._handler(tmp_path, bot, FakeAirlie())
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/model uncensored")))
+        assert state.chat("111", "222").model == "Uncensored"
+        assert any("Model set to Uncensored" in text for _, text in bot.sent)
+
+        bot.sent.clear()
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="/model klingon")))
+        assert state.chat("111", "222").model == "Uncensored"  # a refused pick does not move the pin
+        assert any("is not one of the models" in text and "Uncensored" in text for _, text in bot.sent)
+        state.close()
