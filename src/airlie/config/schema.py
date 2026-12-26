@@ -280,7 +280,7 @@ CHAT_TOOLS = frozenset(
     {
         "read_file", "write_file", "edit_file", "list_dir", "grep", "shell", "run_tests", "git", "compute",
         "skill", "todo", "task", "web_search", "web_fetch", "push_branch", "open_pr", "offer_repository",
-        "review",
+        "review", "generate_image",
     }
 )  # fmt: skip
 ALWAYS_ASK = frozenset({"push_branch", "open_pr", "build_image"})
@@ -779,7 +779,25 @@ class BridgeSpec(Strict):
     )
 
 
+class ImageGenSpec(Strict):
+    """The `generate_image` tool's endpoint: an OpenAI-shaped images server (Rapid-MLX on the Studio,
+    docs/integrations/local-gen.md). An empty `base_url` leaves the tool unregistered, so a deployment
+    without a gen server never offers it."""
+
+    base_url: str = Field(
+        default="", description="the server's OpenAI-shaped root, e.g. http://192.168.4.34:8001/v1"
+    )
+    api_key_env: str = Field(
+        default="RAPID_MLX_API_KEY",
+        description="the env holding the server's Bearer key; empty means none",
+    )
+    model: str = Field(default="flux2-klein-4b", description="the checkpoint to render with")
+    size: str = Field(default="1024x1024", description="the WxH sent with every request")
+    timeout_s: float = Field(default=180.0, ge=1, description="a diffusion run is slower than a chat turn")
+
+
 class ToolsSpec(Strict):
+    image_gen: ImageGenSpec = Field(default_factory=ImageGenSpec)
     builtin: list[str] = Field(
         default_factory=lambda: [
             "read_file",

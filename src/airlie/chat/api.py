@@ -53,10 +53,11 @@ from airlie.models.allowlist import ModelAllowlist
 from airlie.models.live import LiveModelsError
 from airlie.models.resolve import resolve_model
 from airlie.serve.bridge.clock import Clock, RealClock
-from airlie.serve.uploads import TooManyAttachments
+from airlie.serve.uploads import TooManyAttachments, UploadStore
 from airlie.skills.library import Skill
 from airlie.sources.access import RepoAccess
 from airlie.story.publish import PublishError
+from airlie.tools.image_gen import GenerateImage
 from airlie.tools.protocol import Tool, ToolContext
 
 if TYPE_CHECKING:
@@ -396,6 +397,7 @@ def chat_router(
     library_error: str | None = None,
     manager: Manager,
     attach: Attach,
+    uploads: UploadStore | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     clock: Clock | None = None,
     busy: Busy | None = None,
@@ -749,6 +751,14 @@ def chat_router(
             )
         except KindUnavailable as e:
             return error(str(e), 400)
+        if uploads is not None:
+            # The gen tool rides the kind's tool list, and only when a server is configured: a deployment
+            # without one never sees the name.
+            listed = cfg.chat.kinds.plain.tools if thread.kind == "plain" else cfg.chat.kinds.repository.tools
+            if "generate_image" in listed:
+                image = GenerateImage(cfg, uploads, str(principal.user_id))
+                if image.usable:
+                    registry.add(image)
         guard(registry, confirmations, thread.id, thread.kind)  # a listed tool cannot run without a yes
         around: Callable[[], Any] | None = None
         if chat is not None and repo_sessions is not None:  # the VM is held for the turn, inside the stream

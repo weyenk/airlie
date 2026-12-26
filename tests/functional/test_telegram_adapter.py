@@ -2335,6 +2335,66 @@ class TestRefusedTurnsAndModelPicks:
         assert any("is not one of the models" in text and "Uncensored" in text for _, text in bot.sent)
         state.close()
 
+    def test_a_generated_picture_is_sent_as_a_photo_while_the_turn_runs(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        uid = "a" * 32
+        png = b"\x89PNG\r\n\x1a\n" + b"payload"
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[tuple[str, str]] = []
+                self.photos: list[tuple[str, bytes]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                self.sent.append((str(chat_id), text))
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
+                return None
+
+            async def send_photo(self, chat_id, data, *, caption="", message_thread_id=None):
+                self.photos.append((str(chat_id), data))
+
+        class FakeAirlie:
+            async def request(self, method, path, token, body=None):
+                return {}
+
+            async def get_bytes(self, path, token):
+                assert path == f"/v1/airlie/uploads/{uid}"
+                return png
+
+            async def stream(self, path, token, body):
+                yield {
+                    "type": "tool-input-available",
+                    "toolCallId": "c1",
+                    "toolName": "generate_image",
+                    "input": {"prompt": "a cat"},
+                }
+                yield {
+                    "type": "tool-output-available",
+                    "toolCallId": "c1",
+                    "output": f"image rendered and stored: upload {uid} at /v1/airlie/uploads/{uid} "
+                    "(image/png, 16 bytes). Describe it in your reply.",
+                }
+                yield {"type": "text-delta", "delta": "a cat, done"}
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        bot = FakeBot()
+        handler = Handler(telegram_cfg=PLAIN, bot=bot, airlie=FakeAirlie(), store=state, voice=None)
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="draw me a cat")))
+        assert bot.photos == [("222", png)]
+        assert any("a cat, done" in text for _, text in bot.sent)
+        state.close()
+
     def test_a_photo_rides_up_as_raw_bytes_and_the_turn_sees_the_upload_url(self, tmp_path: Path) -> None:
         """The photo path end to end inside one process, through the REAL AirlieClient: the uploads route
         streams a raw body, so bytes sent as JSON fail here the way they failed on the box — the
@@ -2383,3 +2443,25 @@ class TestRefusedTurnsAndModelPicks:
         assert upload.url.path == "/v1/airlie/uploads" and upload.content == b"\x89PNG-bytes"
         assert turn.url.path == "/v1/airlie/chat/turn" and b"up1" in turn.content
         state.close()
+
+
+def test_send_photo_rides_multipart_not_json() -> None:
+    import asyncio
+
+    import httpx
+
+    from airlie.serve.telegram.clients import TelegramBot
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+    bot = TelegramBot("123:tok", transport=httpx.MockTransport(handler))
+    out = asyncio.run(bot.send_photo("222", b"\x89PNG-bytes", caption="hi"))
+    assert out == {"message_id": 1}
+    req = seen[0]
+    assert req.url.path.endswith("/sendPhoto")
+    assert req.headers["content-type"].startswith("multipart/form-data")
+    assert b"\x89PNG-bytes" in req.content

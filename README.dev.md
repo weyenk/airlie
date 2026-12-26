@@ -465,6 +465,10 @@ command; it needs macOS 26 or later; there is no `softnet install`).
 - **`task` tool.** A fresh-context subagent on one of `chat.task.roles`, in the same VM (repository chats),
   holding its engine through the manager; plain chats get the same tool for delegation and for a `model`
   pick, and its subagent only answers there. It has no `task`, push or PR tool.
+- **`generate_image` tool.** Renders a picture on the deployment's gen server (`tools.image_gen`: an
+  OpenAI-shaped images endpoint — Rapid-MLX on the Studio, `docs/integrations/local-gen.md`) and stores it
+  with the chat's attachments; the Telegram adapter sends it as a photo, the web chat links it. A config
+  without `base_url` never sees the tool, and a chat offers it only when `chat.kinds.<kind>.tools` lists it.
 - **A paired Mac.** A person pairs a Mac with a one-time code (`airlie device pair`). The Mac dials out.
   Repository chats on that Mac skip the server mirror. A push or a pull request is signed with the passkey
   saved at pairing, on `/approve-push/<id>`, and the Mac checks that signature itself. Without a passkey, or

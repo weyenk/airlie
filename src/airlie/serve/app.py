@@ -1238,6 +1238,7 @@ def create_app(
             library_error=library_error,
             manager=manager,
             attach=attach_for,
+            uploads=uploads,
             transport=transport,
             busy=chat_busy,
             repo_sessions=repo_chats,
