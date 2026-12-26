@@ -1,16 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
-import { Plus, X } from "lucide-vue-next";
+import { MessageSquarePlus, SlidersHorizontal, Workflow, X } from "lucide-vue-next";
+import { groupChats } from "./groups";
 import PanelChatRow from "./PanelChatRow.vue";
-import PanelRepository from "./PanelRepository.vue";
-import PinPicker from "./PinPicker.vue";
 import ConnectSource from "./ConnectSource.vue";
-import EmptyState from "@/components/EmptyState.vue";
 import ErrorBanner from "@/components/ErrorBanner.vue";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/composables/useConfirm";
-import { usePins } from "@/stores/pins";
 import { useChatStore } from "@/stores/chat";
 import { useRepositories } from "@/stores/repositories";
 import { unlink } from "@/api/sources";
@@ -21,41 +18,24 @@ const emit = defineEmits<{ pick: [id: string]; close: [] }>();
 
 const router = useRouter();
 const sessions = useSessions();
-const pins = usePins();
 const repositories = useRepositories();
 const chat = useChatStore();
 const failed = ref<Error | undefined>();
 
-const extraRepos = computed(() => new Set(repositories.view?.extras ?? []));
-const groups = computed(() => sessions.grouped(repositories.shown));
-/** Plain chats: show the six most recent; older ones are out of scope for this panel. */
-const PLAIN_CHAT_LIMIT = 6;
-const plainChatsShown = computed(() => groups.value.plain.slice(0, PLAIN_CHAT_LIMIT));
-const error = computed(() => failed.value ?? sessions.error ?? pins.error ?? repositories.error);
-const empty = computed(
-  () =>
-    sessions.loaded &&
-    repositories.loaded &&
-    repositories.shown.length === 0 &&
-    sessions.rows.length === 0 &&
-    !repositories.view?.sources.some((s) => !s.linked),
-);
+const groups = computed(() => groupChats(sessions.rows));
+const error = computed(() => failed.value ?? sessions.error ?? repositories.error);
 
 function pick(id: string): void {
   void router.push(`/chat/${encodeURIComponent(id)}`);
   emit("pick", id);
 }
 
-async function create(kind: "plain" | "repository", repo?: string, backend?: string): Promise<void> {
-  failed.value = undefined;
-  try {
-    pick((await sessions.create(kind, repo, backend)).id);
-  } catch (e) {
-    failed.value = e instanceof Error ? e : new Error(String(e));
-  }
+function newChat(): void {
+  void router.push("/new");
+  emit("pick", "new");
 }
 
-const flat = computed(() => [...groups.value.pinned, ...groups.value.other].flatMap((g) => g.sessions).concat(groups.value.plain));
+const flat = computed(() => groups.value.flatMap((g) => g.chats));
 
 async function remove(id: string): Promise<void> {
   const row = sessions.rows.find((r) => r.id === id);
@@ -85,11 +65,10 @@ async function pinWorktree(id: string, pinned: boolean): Promise<void> {
   }
 }
 
-async function unpin(repo: string): Promise<void> {
+async function pinChat(id: string, pinned: boolean): Promise<void> {
   failed.value = undefined;
   try {
-    await pins.unpin(repo);
-    await repositories.reload();
+    await sessions.pinChat(id, pinned);
   } catch (e) {
     failed.value = e instanceof Error ? e : new Error(String(e));
   }
@@ -98,7 +77,6 @@ async function unpin(repo: string): Promise<void> {
 function retry(): void {
   failed.value = undefined;
   void sessions.refresh();
-  void pins.refresh();
   void repositories.reload();
 }
 
@@ -111,19 +89,6 @@ async function disconnect(source: string): Promise<void> {
     failed.value = e instanceof Error ? e : new Error(String(e));
   }
 }
-
-async function refreshRepositories(): Promise<void> {
-  failed.value = undefined;
-  try {
-    await repositories.refresh();
-  } catch (e) {
-    failed.value = e instanceof Error ? e : new Error(String(e));
-  }
-}
-
-function onLinked(): void {
-  failed.value = undefined;
-}
 </script>
 
 <template>
@@ -133,12 +98,24 @@ function onLinked(): void {
       <Button variant="ghost" size="icon-xs" aria-label="Close the panel" class="max-[640px]:hidden" @click="emit('close')"><X /></Button>
     </div>
 
+    <div class="flex shrink-0 flex-col gap-0.5 px-1">
+      <Button variant="ghost" class="justify-start gap-2" aria-label="New chat" @click="newChat">
+        <MessageSquarePlus class="size-4" />New Chat
+      </Button>
+      <Button variant="ghost" class="justify-start gap-2" disabled aria-label="Automations">
+        <Workflow class="size-4" />Automations <span class="ml-auto text-xs text-muted-foreground">Soon</span>
+      </Button>
+      <Button variant="ghost" class="justify-start gap-2" disabled aria-label="Customize">
+        <SlidersHorizontal class="size-4" />Customize <span class="ml-auto text-xs text-muted-foreground">Soon</span>
+      </Button>
+    </div>
+
     <div v-if="error" class="flex shrink-0 flex-col gap-1.5 px-1.5">
       <ErrorBanner :error="error" />
       <Button size="sm" variant="outline" @click="retry">Retry</Button>
     </div>
     <p
-      v-if="(!sessions.loaded || !repositories.loaded) && !sessions.error && !repositories.error"
+      v-if="!sessions.loaded && !sessions.error"
       role="status"
       class="shrink-0 px-2 py-3 text-[13px] text-muted-foreground"
     >
@@ -147,12 +124,19 @@ function onLinked(): void {
 
     <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
       <template v-if="sessions.loaded">
-        <section aria-label="Plain chats" class="flex flex-col gap-0.5">
-        <div class="flex items-center gap-1 px-2 pt-3">
-          <h3 class="grow text-[11px] font-bold tracking-wider text-muted-foreground uppercase">Chats</h3>
-          <Button variant="ghost" size="icon-xs" aria-label="New chat" @click="create('plain')"><Plus /></Button>
-        </div>
-        <PanelChatRow v-for="s in plainChatsShown" :key="s.id" :session="s" :current="s.id === currentId" @pick="pick(s.id)" @remove="remove(s.id)" />
+        <section v-for="g in groups" :key="g.name" :aria-label="g.name" class="flex flex-col gap-0.5">
+          <h3 class="px-2 pt-3 text-[11px] font-bold tracking-wider text-muted-foreground uppercase">{{ g.name }}</h3>
+          <PanelChatRow
+            v-for="s in g.chats"
+            :key="s.id"
+            :session="s"
+            :current="s.id === currentId"
+            @pick="pick(s.id)"
+            @remove="remove(s.id)"
+            @pin="pinWorktree"
+            @pin-chat="pinChat"
+          />
+        </section>
         <button
           v-if="chat.thread.length"
           type="button"
@@ -163,61 +147,16 @@ function onLinked(): void {
         >
           Legacy chat
         </button>
-        </section>
-      </template>
-
-      <template v-if="sessions.loaded && repositories.loaded">
-        <template v-for="source in repositories.view?.sources ?? []" :key="`repos-${source.name}`">
-        <template v-if="source.linked">
-          <PanelRepository
-            v-for="g in groups.pinned.filter((group) => source.repositories.some((r) => r.repo === group.repo))"
-            :key="g.repo"
-            :group="g"
-            :current-id="currentId"
-            pinned
-            :extra="extraRepos.has(g.repo)"
-            @new="(repo, backend) => create('repository', repo, backend)"
-            @pick="pick"
-            @unpin="unpin"
-            @remove="remove" @pin="pinWorktree"
-          />
-          <div class="px-2 pt-2">
-            <Button size="sm" variant="outline" data-test="refresh-repos" @click="refreshRepositories">Refresh repositories</Button>
-          </div>
-        </template>
-      </template>
-
-      <PanelRepository
-        v-for="g in groups.pinned.filter((group) => extraRepos.has(group.repo))"
-        :key="`extra-${g.repo}`"
-        :group="g"
-        :current-id="currentId"
-        pinned
-        extra
-        @new="(repo, backend) => create('repository', repo, backend)"
-        @pick="pick"
-        @unpin="unpin"
-        @remove="remove" @pin="pinWorktree"
-      />
-        <EmptyState v-if="empty" text="Pin a repository to start a chat in a VM" />
-      </template>
-      <PinPicker />
-
-      <template v-if="sessions.loaded">
-        <section v-if="groups.other.length" aria-label="Other repositories" class="flex flex-col gap-0.5">
-          <h3 class="px-2 pt-3 text-[11px] font-bold tracking-wider text-muted-foreground uppercase">Other repositories</h3>
-          <PanelRepository v-for="g in groups.other" :key="g.repo" :group="g" :current-id="currentId" :pinned="false" @new="(repo, backend) => create('repository', repo, backend)" @pick="pick" @remove="remove" @pin="pinWorktree" />
-        </section>
       </template>
     </div>
 
     <footer
-      v-if="sessions.loaded && repositories.loaded"
+      v-if="repositories.loaded"
       data-test="github-footer"
       class="mt-auto shrink-0 border-t border-border pt-2"
     >
       <template v-for="source in repositories.view?.sources ?? []" :key="`source-${source.name}`">
-        <ConnectSource v-if="!source.linked" :source="source" @linked="onLinked" />
+        <ConnectSource v-if="!source.linked" :source="source" @linked="() => undefined" />
         <section v-else :aria-label="source.title" class="flex flex-col gap-0.5">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 text-xs text-muted-foreground">
             <span>GitHub: @{{ source.login }}</span>

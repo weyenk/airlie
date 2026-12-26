@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 import logging
 import shlex
 import time
@@ -54,6 +55,10 @@ HELP = (
     "/business — rights and delete for a connected business account\n"
     "/miniapp menu — point this chat's menu button at the mini app\n"
     "/chat — go back to plain chat\n"
+    "/repos — repositories you can use\n"
+    "/repo <owner/name> — work in that repository\n"
+    "/where — where a repository chat may run\n"
+    "/where <name> — run on that Mac or on airlie\n"
     "/model [name] — show the models this chat can use, or set one\n"
     "/help — this text"
 )
@@ -77,6 +82,7 @@ class Update:
 
     telegram_user_id: str
     chat_id: str
+    chat_type: str = "private"
     text: str = ""
     callback_id: str = ""
     callback_data: str = ""
@@ -139,6 +145,52 @@ class _Draft:
     stop_requested: bool = False
 
 
+PRIVATE_ONLY = "That only works in a private chat with the bot."
+PRIVATE_COMMANDS = frozenset({"/link", "/repos", "/repo", "/where"})
+PRIVATE_TAPS = frozenset({"approve", "deny", "where"})
+
+
+def needs_private_chat(update: Update) -> bool:
+    """Whether a person asked for something a group must not see or steer: linking an account, choosing
+    where a repository task runs, or answering a tool approval. An allowed peer bot still links itself
+    where it speaks, because bots have no private chat with each other."""
+    if update.chat_type == "private" or update.sender_is_bot or update.kind != "message":
+        return False
+    if update.callback_data:
+        return update.callback_data.partition(":")[0] in PRIVATE_TAPS
+    if not update.text.startswith("/"):
+        return False
+    return update.text.split(maxsplit=1)[0].partition("@")[0].lower() in PRIVATE_COMMANDS
+
+
+def _repo_names(listed: Any) -> list[str]:
+    names: list[str] = []
+    if isinstance(listed, dict):
+        for source in listed.get("sources") or []:
+            for repo in source.get("repositories") or []:
+                name = str(repo.get("repo") or repo.get("name") or "")
+                if name and name not in names:
+                    names.append(name)
+    return names
+
+
+def approval_text(tool: str, arguments: Any, *, repo: str | None, machine: str | None) -> str:
+    """What the person is asked to approve: the tool, the exact call, the repository and the machine."""
+    command = arguments.get("command") if isinstance(arguments, dict) else None
+    if isinstance(command, str) and command.strip():
+        call = arguments["command"]
+    elif arguments:
+        call = json.dumps(arguments, ensure_ascii=False, sort_keys=True)
+    else:
+        call = "(no arguments)"
+    lines = [f"Approve {tool}?", f"Command: {call}"]
+    if repo:
+        lines.append(f"Repository: {repo}")
+    if machine:
+        lines.append(f"Machine: {machine}")
+    return "\n".join(lines)
+
+
 class Handler:
     def __init__(
         self,
@@ -172,9 +224,18 @@ class Handler:
         topic = self._topic_thread(update)
         reset = REPLY_TOPIC.set((str(update.chat_id), topic) if topic else None)
         try:
-            await self._route(update)
+            if needs_private_chat(update):
+                await self._refuse_outside_private(update)
+            else:
+                await self._route(update)
         finally:
             REPLY_TOPIC.reset(reset)
+
+    async def _refuse_outside_private(self, update: Update) -> None:
+        if update.callback_data:
+            await self.bot.answer_callback(update.callback_id, PRIVATE_ONLY)
+        else:
+            await self._send(update, PRIVATE_ONLY)
 
     async def _route(self, update: Update) -> None:
         account = self.store.account(update.telegram_user_id)
@@ -312,6 +373,8 @@ class Handler:
                     await self.bot.send_message(update.chat_id, "Mini app is not configured.")
             elif command == "/chat":
                 await self._chat(update, account)
+            elif command in ("/repos", "/repo", "/where"):
+                await self._place(update, account, command, args)
             elif command == "/model":
                 await self._model(update, account, args)
             else:
@@ -473,12 +536,87 @@ class Handler:
             f"Squad {row['name']} selected. Your next message runs it with this as the brief.",
         )
 
+    async def _place(self, update: Update, account: Any, command: str, args: list[str]) -> None:
+        if account is None:
+            await self.bot.send_message(update.chat_id, "This account is not linked.")
+            return
+        row = self._chat_row(update, account)
+        if command == "/repos":
+            listed = await self.airlie.request("GET", "/v1/airlie/chat/repositories", account.airlie_token)
+            names = _repo_names(listed)
+            locations = await self.airlie.request("GET", "/v1/airlie/chat/locations", account.airlie_token)
+            if isinstance(locations, dict):
+                for loc in locations.get("locations") or []:
+                    for repo in loc.get("repos") or []:
+                        name = str(repo.get("name") or "")
+                        if name.startswith("local/") and name not in names:
+                            names.append(name)
+            await self.bot.send_message(update.chat_id, "\n".join(names) or "No repositories.")
+            return
+        if command == "/repo":
+            if len(args) != 1:
+                await self.bot.send_message(update.chat_id, "Usage: /repo <owner/name>")
+                return
+            self._reselect(row, f"repo:{args[0]}")
+            await self._ask_where(update, account, args[0])
+            return
+        locations = await self._locations(account)
+        if not args:
+            lines = [f"{loc['name']} ({loc['id']})" for loc in locations]
+            await self.bot.send_message(update.chat_id, "\n".join(lines) or "No locations.")
+            return
+        chosen = next((loc for loc in locations if args[0] in (loc["id"], loc["name"])), None)
+        if chosen is None:
+            await self.bot.send_message(update.chat_id, "That location is not one you can use.")
+            return
+        repo = row.selection.split(":", 1)[1].split("|", 1)[0] if row.selection.startswith("repo:") else ""
+        if not repo:
+            await self.bot.send_message(update.chat_id, "Choose a repository first: /repo <owner/name>")
+            return
+        mode = "worktree" if chosen.get("type") == "mac" else ""
+        self._reselect(row, f"repo:{repo}|{chosen['id']}|{mode}")
+        await self.bot.send_message(update.chat_id, f"{repo} will run on {chosen['name']}.")
+
+    def _reselect(self, row: ChatRow, selection: str) -> None:
+        """Change what the chat acts on. A repository thread is bound to one repository and one machine
+        when serve opens it, so choosing again leaves that thread; keeping it would run the next task in
+        the repository chosen before."""
+        if row.kind == "repository":
+            self.store.replace_thread(row, self.store.new_thread_id(), "plain", selection)
+        else:
+            self.store.set_selection(row, selection)
+
+    async def _locations(self, account: Any) -> list[dict[str, Any]]:
+        listed = await self.airlie.request("GET", "/v1/airlie/chat/locations", account.airlie_token)
+        if not isinstance(listed, dict):
+            return []
+        return [loc for loc in listed.get("locations") or [] if isinstance(loc, dict)]
+
+    async def _ask_where(self, update: Update, account: Any, repo: str) -> None:
+        locations = [
+            loc for loc in await self._locations(account) if loc.get("status") in ("available", "online")
+        ]
+        if len(locations) == 1:
+            mode = "worktree" if locations[0].get("type") == "mac" else ""
+            row = self._chat_row(update, account)
+            self.store.set_selection(row, f"repo:{repo}|{locations[0]['id']}|{mode}")
+            await self.bot.send_message(
+                update.chat_id, f"{repo} will run on {locations[0]['name']}. Send the task."
+            )
+            return
+        buttons = [(str(loc["name"])[:40], f"where:{loc['id']}") for loc in locations[:8]]
+        await self.bot.send_message(
+            update.chat_id,
+            f"Where should {repo} run?",
+            reply_markup=self._markup(buttons) if buttons else None,
+        )
+
     async def _chat(self, update: Update, account: Any) -> None:
         if account is None:
             await self._send(update, "This account is not linked.")
             return
         row = self._chat_row(update, account)
-        self.store.set_selection(row, "")
+        self._reselect(row, "")
         await self._send(update, "Back to plain chat. /agent <name> or /squad <name> picks one.")
 
     # ---- model ----
@@ -523,9 +661,10 @@ class Handler:
         Agent/squad selection stays on the chat's row — picking an agent is a chat-level act — while the
         topic only decides which thread the turn's messages live in and where its reply lands. With
         telegram.topics.enabled off, a forum chat has no topic mapping at all: every message rides the
-        chat's own thread.
+        chat's own thread. A repository chat keeps its one thread in every topic: serve opened it for that
+        repository, and a topic's own thread would be one serve never made.
         """
-        if not update.message_thread_id or not self.cfg.topics.enabled:
+        if base.kind == "repository" or not update.message_thread_id or not self.cfg.topics.enabled:
             return base
         return await topics.resolve_thread(
             self.store,
@@ -554,6 +693,12 @@ class Handler:
 
     async def _turn(self, update: Update, account: Any, text: str) -> None:
         base = self._chat_row(update, account)
+        if base.selection.startswith("repo:"):
+            if base.selection.count("|") < 2:
+                await self._send(update, "Where should this run? Send /where.")
+                return
+            if base.kind != "repository":
+                base = await self._open_repo_chat(update, account, base)
         row = await self._row_for(update, base)
         selection = base.selection
         if selection.startswith("squad:"):
@@ -567,6 +712,16 @@ class Handler:
             return
         prefix = f"@{selection.split(':', 1)[1]} " if selection.startswith("agent:") else ""
         await self._stream_turn(update, account, row, f"{prefix}{text}", model=base.model)
+
+    async def _open_repo_chat(self, update: Update, account: Any, row: ChatRow) -> ChatRow:
+        _kind, rest = row.selection.split(":", 1)
+        repo, backend, mode = rest.split("|", 2)
+        body: dict[str, Any] = {"kind": "repository", "repo": repo, "backend": backend}
+        if mode:
+            body["working_mode"] = mode
+        made = await self.airlie.request("POST", "/v1/airlie/chat/threads", account.airlie_token, body=body)
+        assert isinstance(made, dict)
+        return self.store.replace_thread(row, str(made["id"]), "repository", row.selection)
 
     async def _attachment(self, update: Update, account: Any) -> None:
         file_id = update.photo_file_id or update.voice_file_id or update.document_file_id
@@ -646,49 +801,32 @@ class Handler:
         body: dict[str, Any] = {"id": row.thread_id, "kind": row.kind, "messages": [message]}
         if model:
             body["model"] = model
+        # A repository task reports its status only: its text can quote files and command output, and
+        # those stay out of Telegram. A preview would stream exactly that, so it gets no draft.
+        repository = row.kind == "repository"
         draft_id = next(self._draft_ids)
         key = (str(update.chat_id), draft_id)
-        draft = _Draft(thread_id=row.thread_id)
+        draft = _Draft(thread_id=row.thread_id, supported=not repository)
         self._drafts[key] = draft
         topic_thread = self._topic_thread(update)
         await self._open_draft(update.chat_id, draft_id, draft, topic_thread)
+        if repository:
+            await self._send(update, "Task started.")
         typing = asyncio.create_task(self._keep_typing(update.chat_id, topic_thread))
-        reply_parts: list[str] = []
         try:
-            async for event in self.airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
-                if draft.stop_requested:
-                    # The button already told serve to cancel. Leaving at the top of the loop — rather
-                    # than after handling one more event — keeps text that arrived after the press out of
-                    # the reply the person chose to end.
-                    break
-                kind = event.get("type", "")
-                if kind == "text-delta":
-                    # The stream's deltas carry `delta` (chat/stream.py `_delta`); `text` is the
-                    # *message part's* field, not the event's, and reading it sent an empty reply.
-                    reply_parts.append(str(event.get("delta", "")))
-                    await self._push_draft(
-                        update.chat_id, draft_id, draft, "".join(reply_parts), topic_thread
-                    )
-                elif kind == "tool-approval-request":
-                    approval_id = str(event.get("approvalId", ""))
-                    self.store.save_approval(approval_id, row.thread_id)
-                    token = uuid.uuid4().hex
-                    self.store.save_confirmation(token, update.telegram_user_id, "approve", approval_id)
-                    await self._send(
-                        update,
-                        "A tool wants to run. Approve or deny:",
-                        reply_markup=self._markup(
-                            [("Approve", f"approve:{token}"), ("Deny", f"deny:{token}")]
-                        ),
-                    )
-                elif kind == "error":
-                    reply_parts.append(f"\n[error] {event.get('errorText', '')}")
+            reply = await self._follow(update, account, row, body, draft=draft, draft_id=draft_id)
         finally:
             typing.cancel()
             await asyncio.gather(typing, return_exceptions=True)
             self._drafts.pop(key, None)
             self.store.end_turn(row.thread_id)
-        reply = "".join(reply_parts).strip()
+        if repository:
+            lowered = reply.lower()
+            if "not connected" in lowered or "paused" in lowered:
+                await self._send(update, "Task paused.")
+            else:
+                await self._send(update, "Task finished.")
+            return
         if draft.stop_requested:
             # The preview goes away when generation stops, so this send is the copy the person keeps —
             # and the only sign the press worked when nothing had been written yet.
@@ -781,10 +919,140 @@ class Handler:
         except AirlieHTTP as e:
             await self._send(update, f"airlie said {e.status}: {e.body[:300]}")
 
+    async def _follow(
+        self,
+        update: Update,
+        account: Any,
+        row: ChatRow | TopicChatRow,
+        body: dict[str, Any],
+        *,
+        draft: _Draft | None = None,
+        draft_id: int = 0,
+    ) -> str:
+        """Read one turn stream: collect the reply, refresh its preview when it has one, and ask about
+        each approval the stream raises."""
+        reply_parts: list[str] = []
+        # The request arrives before the data part that names the tool and the command
+        # (chat/turn.py). Keep both until the pair is complete, and ask once.
+        inputs: dict[str, dict[str, Any]] = {}
+        waiting: tuple[str, str] | None = None
+        details: dict[str, dict[str, Any]] = {}
+
+        async def ask_if_ready() -> None:
+            nonlocal waiting
+            if waiting is None:
+                return
+            approval_id, call_id = waiting
+            detail = details.pop(approval_id, None)
+            if detail is None:
+                return
+            waiting = None
+            if not detail.get("tool") and call_id in inputs:
+                detail = {**detail, **inputs[call_id]}
+            await self._ask(update, account, row, approval_id, detail)
+
+        async for event in self.airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
+            if draft is not None and draft.stop_requested:
+                # The button already told serve to cancel. Leaving at the top of the loop — rather than
+                # after handling one more event — keeps text that arrived after the press out of the
+                # reply the person chose to end.
+                return "".join(reply_parts).strip()
+            kind = event.get("type", "")
+            if kind == "text-delta":
+                # The stream's deltas carry `delta` (chat/stream.py `_delta`); `text` is the
+                # *message part's* field, not the event's, and reading it sent an empty reply.
+                reply_parts.append(str(event.get("delta", "")))
+                if draft is not None:
+                    await self._push_draft(
+                        update.chat_id, draft_id, draft, "".join(reply_parts), self._topic_thread(update)
+                    )
+            elif kind == "tool-input-available":
+                inputs[str(event.get("toolCallId", ""))] = {
+                    "tool": event.get("toolName"),
+                    "arguments": event.get("input"),
+                }
+            elif kind == "data-approval":
+                raw = event.get("data")
+                data = raw if isinstance(raw, dict) else {}
+                details[str(data.get("id", ""))] = data
+                await ask_if_ready()
+            elif kind == "tool-approval-request":
+                waiting = (str(event.get("approvalId", "")), str(event.get("toolCallId", "")))
+                await ask_if_ready()
+            elif kind == "error":
+                reply_parts.append(f"\n[error] {event.get('errorText', '')}")
+        if waiting is not None:
+            approval_id, call_id = waiting
+            detail = details.get(approval_id) or inputs.get(call_id) or {}
+            await self._ask(update, account, row, approval_id, detail)
+        return "".join(reply_parts).strip()
+
+    async def _ask(
+        self,
+        update: Update,
+        account: Any,
+        row: ChatRow | TopicChatRow,
+        approval_id: str,
+        detail: dict[str, Any],
+    ) -> None:
+        if update.chat_type != "private":
+            # The exact command is not for a group to read, and a tap there is refused anyway.
+            await self._send(update, "A tool needs your approval. Ask again in a private chat with the bot.")
+            return
+        self.store.save_approval(approval_id, row.thread_id, str(detail.get("tool") or ""))
+        token = uuid.uuid4().hex
+        self.store.save_confirmation(token, update.telegram_user_id, "approve", approval_id)
+        repo, machine = await self._where(account, row)
+        tool = str(detail.get("tool") or "a tool")
+        raw_arguments = detail.get("arguments")
+        arguments: dict[str, Any] = raw_arguments if isinstance(raw_arguments, dict) else {}
+        path = str(arguments.get("approval_path") or "")
+        if path.startswith("/approve-push/"):
+            # A push or a pull request is signed on the approval page. A tap here cannot stand in for that.
+            link = self.airlie.base_url + path
+            text = approval_text(tool, arguments, repo=repo, machine=machine)
+            await self._send(
+                update,
+                f"{text}\nSign this request: {link}\n"
+                "If that page cannot be opened, the push waits at the Mac.",
+                reply_markup=self._markup([("Deny", f"deny:{token}")]),
+            )
+            return
+        await self._send(
+            update,
+            approval_text(tool, detail.get("arguments"), repo=repo, machine=machine),
+            reply_markup=self._markup([("Approve", f"approve:{token}"), ("Deny", f"deny:{token}")]),
+        )
+
+    async def _where(self, account: Any, row: ChatRow | TopicChatRow) -> tuple[str | None, str | None]:
+        """The repository and the machine this chat runs on, when the thread says."""
+        try:
+            thread = await self.airlie.request(
+                "GET", f"/v1/airlie/chat/threads/{row.thread_id}", account.airlie_token
+            )
+        except AirlieHTTP:
+            return None, None
+        if not isinstance(thread, dict):
+            return None, None
+        repo = thread.get("repo")
+        backend = thread.get("backend")
+        machine = None
+        if isinstance(backend, str) and backend:
+            names = {
+                "tart": "a VM on airlie",
+                "docker": "a Docker container on airlie",
+                "local": "the airlie server",
+            }
+            machine = names.get(backend, backend)
+        return (str(repo) if repo else None), machine
+
     async def _callback(self, update: Update, account: Any) -> None:
         action, _, target = update.callback_data.partition(":")
         if action in ("approve", "deny"):
             await self._answer_approval(update, account, target, approved=action == "approve")
+        elif action == "where" and account is not None:
+            await self._place(update, account, "/where", [target])
+            await self.bot.answer_callback(update.callback_id, "Chosen")
         elif action == "confirm":
             pending = self.store.confirmation(target)
             if pending is None:
@@ -828,16 +1096,14 @@ class Handler:
             "approvals": [{"id": pending.target, "approved": approved}],
         }
         self.store.start_turn(thread_id, update.telegram_user_id)
-        reply_parts: list[str] = []
         try:
-            async for event in self.airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
-                if event.get("type") == "text-delta":
-                    reply_parts.append(str(event.get("delta", "")))
+            reply = await self._follow(update, account, row, body)
         finally:
             self.store.end_turn(thread_id)
         await self.bot.answer_callback(update.callback_id, "Approved" if approved else "Denied")
-        reply = "".join(reply_parts).strip()
-        if reply:
+        if row.kind == "repository":
+            await self._send(update, "Task finished." if approved else "Denied.")
+        elif reply:
             await self._final_send(update, reply)
 
     async def _confirmed_action(self, update: Update, account: Any, pending: Any) -> None:

@@ -67,6 +67,7 @@ const initials = computed(() => {
         <DropdownMenuLabel>{{ session.me?.name }}</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem class="min-[641px]:hidden" as-child><ThemeToggle /></DropdownMenuItem>
+        <DropdownMenuItem data-test="settings" as-child><RouterLink to="/settings">Settings</RouterLink></DropdownMenuItem>
         <DropdownMenuItem data-test="notifications" @select="notificationsOpen = true">Notifications</DropdownMenuItem>
         <DropdownMenuItem v-if="session.me && session.me.via !== 'api-key'" data-test="password" @select="passwordOpen = true">Email and password</DropdownMenuItem>
         <DropdownMenuItem data-test="sign-out" @select="session.signOut()">Sign out</DropdownMenuItem>

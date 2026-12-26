@@ -26,113 +26,53 @@ async function open(currentId: string | null = null) {
   useFeedStore().start();
   const r = router();
   confirmDialog = mount(ConfirmDialog, { attachTo: document.body });
-  const w = mount(ChatPanel, { props: { currentId }, global: { plugins: [r] }, attachTo: document.body }); // a form submits only when it is in the document
+  const w = mount(ChatPanel, { props: { currentId }, global: { plugins: [r] }, attachTo: document.body });
   await flushPromises();
   return { w, r };
 }
 
 let confirmDialog: ReturnType<typeof mount> | undefined;
 afterEach(() => {
-  confirmDialog?.unmount(); // one dialog for the app: a stale one would answer the next question
+  confirmDialog?.unmount();
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
-const REPO = (id: string, repo: string, updated: number, title = "") =>
-  thread(id, { kind: "repository", repo, branch: `airlie/chat-${id}`, title, updated });
+const button = (w: Awaited<ReturnType<typeof open>>["w"], name: string) =>
+  w.findAll("button").find((b) => b.attributes("aria-label") === name || b.text() === name)!;
 
-const button = (w: Awaited<ReturnType<typeof open>>["w"], name: string) => w.findAll("button").find((b) => b.attributes("aria-label") === name || b.text() === name)!;
-const rowTitles = (w: Awaited<ReturnType<typeof open>>["w"], group: string) =>
-  w.get(`section[aria-label="${group}"]`).findAll("button:not([aria-label]) > span:first-child > span:first-child").map((t) => t.text());
-
-test("each pinned repository lists its chats, newest first", async () => {
-  panelServer({
-    pins: ["acme/api", "acme/web"],
-    threads: [REPO("a", "acme/api", 10, "older"), REPO("b", "acme/api", 20, "newer"), REPO("c", "acme/web", 5, "web chat")],
-  });
-  const { w } = await open();
-  const h3s = w.findAll("h3").map((h) => h.text());
-  expect(h3s.indexOf("Chats")).toBeLessThan(h3s.indexOf("acme/api"));
-  expect(h3s.indexOf("Chats")).toBeLessThan(h3s.indexOf("acme/web"));
-  expect(rowTitles(w, "acme/api")).toEqual(["newer", "older"]);
-  expect(rowTitles(w, "acme/web")).toEqual(["web chat"]);
-});
-
-test("a pinned repository with no chats yet is still listed", async () => {
-  panelServer({ pins: ["acme/api"], threads: [thread("p1", { title: "plain" })] });
-  const { w } = await open();
-  expect(w.find('section[aria-label="acme/api"]').exists()).toBe(true);
-});
-
-test("new under a repository makes a repository chat and opens it", async () => {
-  const server = panelServer({ pins: ["acme/api"] });
-  const { w, r } = await open();
-  await button(w, "New chat in acme/api").trigger("click");
-  await flushPromises();
-  expect(server.calls).toContainEqual({
-    method: "POST",
-    url: "/v1/airlie/chat/threads",
-    body: { kind: "repository", repo: "acme/api" },
-  });
-  expect(r.currentRoute.value.fullPath).toBe("/chat/new-1");
-  expect(w.emitted("pick")).toEqual([["new-1"]]);
-});
-
-test("new under chats makes a plain chat and opens it", async () => {
-  const server = panelServer();
-  const { w, r } = await open();
-  await button(w, "New chat").trigger("click");
-  await flushPromises();
-  expect(server.calls).toContainEqual({ method: "POST", url: "/v1/airlie/chat/threads", body: { kind: "plain" } });
-  expect(r.currentRoute.value.fullPath).toBe("/chat/new-1");
-});
-
-test("a chat that could not be made shows why", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === "/v1/events") return new Promise<Response>(() => {});
-    if (url.startsWith("/v1/airlie/chat/repositories")) {
-      return Response.json({ sources: [{ name: "github_app", title: "GitHub", linked: false, login: null, repositories: [], error: null, listed_at: null }], extras: [], extra_candidates: [] });
-    }
-    if (init?.method === "POST") return Response.json({ detail: "no VM is free" }, { status: 409 });
-    return Response.json(url.endsWith("pins") ? { pins: [] } : url.endsWith("names") ? { repos: [] } : []);
-  }));
-  const { w, r } = await open();
-  await button(w, "New chat").trigger("click");
-  await flushPromises();
-  expect(w.get('[role="alert"]').text()).toContain("no VM is free");
-  expect(r.currentRoute.value.fullPath).toBe("/");
-});
-
-test("pinning and unpinning move a repository between its group and other repositories", async () => {
-  panelServer({ repos: ["acme/api"], threads: [REPO("a", "acme/api", 10, "api chat")] });
-  const { w } = await open();
-  expect(w.find('section[aria-label="Other repositories"]').text()).toContain("api chat");
-
-  await w.get('[role="combobox"]').setValue("acme/api");
-  await button(w, "Pin").trigger("click");
-  await flushPromises();
-  expect(w.find('section[aria-label="Other repositories"]').exists()).toBe(false);
-  expect(rowTitles(w, "acme/api")).toEqual(["api chat"]);
-
-  await button(w, "Unpin acme/api").trigger("click");
-  await flushPromises();
-  expect(w.find('section[aria-label="Other repositories"]').text()).toContain("api chat");
-});
-
-test("chats of an unpinned repository stay listed under other repositories", async () => {
-  panelServer({ pins: ["acme/api"], threads: [REPO("g", "gone/repo", 10, "orphan chat")] });
-  const { w } = await open();
-  const other = w.get('section[aria-label="Other repositories"]');
-  expect(other.text()).toContain("gone/repo");
-  expect(other.text()).toContain("orphan chat");
-  expect(other.find('[aria-label="Unpin gone/repo"]').exists()).toBe(false);
-});
-
-test("with no pins and no chats it says pin a repository to start a chat in a VM", async () => {
+test("the panel offers New Chat, and Automations and Customize marked Soon", async () => {
   panelServer();
+  const { w, r } = await open();
+  expect(button(w, "Automations").attributes("disabled")).toBeDefined();
+  expect(button(w, "Customize").attributes("disabled")).toBeDefined();
+  expect(w.text()).toContain("Soon");
+  await button(w, "New chat").trigger("click");
+  await flushPromises();
+  expect(r.currentRoute.value.fullPath).toBe("/new");
+});
+
+test("chats are grouped by pin and local time, with no repository names", async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 24, 15, 0, 0), toFake: ["Date"] });
+  const day = (d: number, h = 12) => new Date(2026, 11, d, h).getTime() / 1000;
+  panelServer({
+    threads: [
+      thread("p", { title: "pinned one", pinned: true, updated: day(1), kind: "repository", repo: "acme/api" }),
+      thread("t", { title: "today one", updated: day(24) }),
+      thread("y", { title: "yesterday one", updated: day(23) }),
+      thread("w", { title: "week one", updated: day(20) }),
+      thread("o", { title: "old one", updated: day(1) }),
+    ],
+  });
   const { w } = await open();
-  expect(w.text()).toContain("Connect GitHub");
-  expect(w.find('section[aria-label="Other repositories"]').exists()).toBe(false);
+  expect(w.find('section[aria-label="Pinned"]').text()).toContain("pinned one");
+  expect(w.find('section[aria-label="Today"]').text()).toContain("today one");
+  expect(w.find('section[aria-label="Yesterday"]').text()).toContain("yesterday one");
+  expect(w.find('section[aria-label="Last 7 Days"]').text()).toContain("week one");
+  expect(w.find('section[aria-label="Older"]').text()).toContain("old one");
+  expect(w.text()).not.toContain("acme/api");
+  expect(w.findAll('[data-test="chat-row"]')).toHaveLength(5);
 });
 
 test("a failed load shows the error with retry", async () => {
@@ -153,8 +93,7 @@ test("while loading it shows no stale rows", async () => {
   const w = mount(ChatPanel, { props: { currentId: null }, global: { plugins: [router()] } });
   await flushPromises();
   expect(w.get('[role="status"]').text()).toBe("Loading chats");
-  expect(w.text()).not.toContain("Pin a repository to start");
-  expect(w.find('[aria-label="New chat"]').exists()).toBe(false);
+  expect(w.find('[data-test="chat-row"]').exists()).toBe(false);
 });
 
 test("the current chat is marked current", async () => {
@@ -181,6 +120,18 @@ test("a chat hint refetches the list", async () => {
   feed.opts?.onChange({ topic: "chat", key: null });
   await flushPromises();
   expect(w.text()).toContain("from another device");
+});
+
+test("pinning a chat moves it to Pinned", async () => {
+  const server = panelServer({ threads: [thread("c1", { title: "one", updated: Date.now() / 1000 })] });
+  const { w } = await open();
+  const row = w.get('[data-test="chat-row"]');
+  await row.get('[aria-label="Chat actions"]').trigger("keydown", { key: "Enter" });
+  await flushPromises();
+  [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Pin chat")!.click();
+  await flushPromises();
+  expect(server.calls).toContainEqual({ method: "PATCH", url: "/v1/airlie/chat/threads/c1", body: { pinned: true } });
+  expect(w.find('section[aria-label="Pinned"]').text()).toContain("one");
 });
 
 async function deleteChat(w: Awaited<ReturnType<typeof open>>["w"], title: string, confirm = true) {
@@ -243,14 +194,7 @@ test("the close button asks to close", async () => {
   expect(w.emitted("close")).toHaveLength(1);
 });
 
-test("an unlinked person sees connect github and their extras", async () => {
-  panelServer({ repos: ["local/only"], pins: ["local/only"] });
-  const { w } = await open();
-  expect(w.text()).toContain("Connect GitHub");
-  expect(w.find('section[aria-label="local/only"]').exists()).toBe(true);
-});
-
-test("connect shows the code and the link then the repositories once approved", async () => {
+test("connect shows the code and the link then the account once approved", async () => {
   vi.useFakeTimers();
   const server = panelServer({ link: { pollsBeforeLinked: 1, interval: 5 } });
   const { w } = await open();
@@ -262,10 +206,9 @@ test("connect shows the code and the link then the repositories once approved", 
   await flushPromises();
   await vi.advanceTimersByTimeAsync(5000);
   await flushPromises();
-  expect(w.find('section[aria-label="weyenk/airlie"]').exists()).toBe(true);
+  expect(w.text()).toContain("@weyenk");
   const polls = server.calls.filter((c) => c.method === "POST" && c.url.includes("/link/link-1"));
   expect(polls).toHaveLength(2);
-  vi.useRealTimers();
 });
 
 test("a slow_down waits the new interval", async () => {
@@ -276,13 +219,12 @@ test("a slow_down waits the new interval", async () => {
   await flushPromises();
   await vi.runAllTimersAsync();
   await flushPromises();
-  expect(w.find('section[aria-label="weyenk/airlie"]').exists()).toBe(true);
-  vi.useRealTimers();
+  expect(w.text()).toContain("@weyenk");
 });
 
 test("a declined code says so and offers start again", async () => {
   vi.useFakeTimers();
-  const server = panelServer({ link: { decline: true } });
+  panelServer({ link: { decline: true } });
   const { w } = await open();
   await w.findAll("button").find((b) => b.text() === "Connect GitHub")!.trigger("click");
   await flushPromises();
@@ -290,8 +232,6 @@ test("a declined code says so and offers start again", async () => {
   await flushPromises();
   expect(w.text()).toContain("you declined on GitHub");
   expect(w.text()).toContain("Start again");
-  expect(server.link.decline).toBe(true);
-  vi.useRealTimers();
 });
 
 test("an expired code offers start again", async () => {
@@ -304,7 +244,6 @@ test("an expired code offers start again", async () => {
   await flushPromises();
   expect(w.text()).toContain("the code expired: start again");
   expect(w.text()).toContain("Start again");
-  vi.useRealTimers();
 });
 
 test("a link lost to a restart offers start again", async () => {
@@ -317,7 +256,6 @@ test("a link lost to a restart offers start again", async () => {
   await flushPromises();
   expect(w.text()).toContain("The code is gone: start again");
   expect(w.find('[role="alert"]').exists()).toBe(false);
-  vi.useRealTimers();
 });
 
 test("coming back to the page polls at once", async () => {
@@ -335,35 +273,16 @@ test("coming back to the page polls at once", async () => {
   await flushPromises();
   const pollsAfter = server.calls.filter((c) => c.url.includes("/link/link-1")).length;
   expect(pollsAfter).toBeGreaterThan(pollsBefore);
-  vi.useRealTimers();
 });
 
-test("refresh repositories asks with refresh true", async () => {
-  const server = panelServer({ linked: true, login: "weyenk", githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }] });
-  const { w } = await open();
-  await w.get('[data-test="refresh-repos"]').trigger("click");
-  await flushPromises();
-  expect(server.calls.some((c) => c.url === "/v1/airlie/chat/repositories?refresh=true")).toBe(true);
-});
-
-test("a source error shows its line and keeps the last list", async () => {
-  panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
-    sourceError: "GitHub is slow right now",
-  });
+test("a source error shows its line", async () => {
+  panelServer({ linked: true, login: "weyenk", sourceError: "GitHub is slow right now" });
   const { w } = await open();
   expect(w.text()).toContain("GitHub is slow right now");
-  expect(w.find('section[aria-label="weyenk/airlie"]').exists()).toBe(true);
 });
 
 test("disconnect github returns to connect", async () => {
-  const server = panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
-  });
+  const server = panelServer({ linked: true, login: "weyenk" });
   const { w } = await open();
   await w.findAll("button").find((b) => b.text().includes("Disconnect GitHub"))!.trigger("click");
   await flushPromises();
@@ -371,111 +290,18 @@ test("disconnect github returns to connect", async () => {
   expect(w.text()).toContain("Connect GitHub");
 });
 
-test("github repositories cannot be unpinned but extras can", async () => {
-  panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
-    pins: ["local/only"],
-    repos: ["local/only"],
-    threads: [REPO("r1", "weyenk/airlie", 1, "gh"), REPO("r2", "local/only", 2, "local")],
-  });
-  const { w } = await open();
-  expect(w.find('[aria-label="Unpin weyenk/airlie"]').exists()).toBe(false);
-  await button(w, "Unpin local/only").trigger("click");
-  await flushPromises();
-  expect(w.text()).not.toContain("Unpin local/only");
-});
-
-test("the pin picker offers only local checkouts", async () => {
-  panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
-    repos: ["local/only"],
-  });
-  const { w } = await open();
-  expect(w.text()).toContain("Pin a local checkout");
-  await w.get('[role="combobox"]').setValue("l");
-  expect(w.findAll('[role="option"]').map((o) => o.text())).toEqual([expect.stringContaining("local/only")]);
-});
-
-test("chats of a repository no longer listed stay under other repositories", async () => {
-  panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
-    threads: [REPO("g", "gone/repo", 10, "orphan chat")],
-  });
-  const { w } = await open();
-  const other = w.get('section[aria-label="Other repositories"]');
-  expect(other.text()).toContain("gone/repo");
-  expect(other.text()).toContain("orphan chat");
-});
-
-test("plain chats appear before repository headings when both exist", async () => {
-  panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
-    pins: ["weyenk/airlie"],
-    threads: [thread("p1", { title: "plain one" }), REPO("r1", "weyenk/airlie", 1, "repo chat")],
-  });
-  const { w } = await open();
-  const html = w.html();
-  expect(html.indexOf('aria-label="Plain chats"')).toBeLessThan(html.indexOf('aria-label="weyenk/airlie"'));
-  expect(w.text()).toContain("plain one");
-  expect(w.text()).toContain("repo chat");
-});
-
-test("plain chats are not nested under the github section", async () => {
-  panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
-    threads: [thread("p1", { title: "plain one" })],
-  });
-  const { w } = await open();
-  const github = w.get('section[aria-label="GitHub"]');
-  const plain = w.get('section[aria-label="Plain chats"]');
-  expect(github.find('section[aria-label="Plain chats"]').exists()).toBe(false);
-  expect(plain.element.closest('section[aria-label="GitHub"]')).toBeNull();
-  expect(w.get('[data-test="github-footer"]').find('section[aria-label="GitHub"]').exists()).toBe(true);
-});
-
-test("github connect and disconnect sit in the footer after repositories", async () => {
-  panelServer({
-    linked: true,
-    login: "weyenk",
-    githubRepos: [{ repo: "weyenk/airlie", private: true, push: true, url: "" }],
-    pins: ["weyenk/airlie"],
-    threads: [thread("p1", { title: "plain one" }), REPO("r1", "weyenk/airlie", 1, "repo chat")],
-  });
-  const { w } = await open();
-  const html = w.html();
-  expect(html.indexOf('aria-label="Plain chats"')).toBeLessThan(html.indexOf('aria-label="weyenk/airlie"'));
-  expect(html.indexOf('aria-label="weyenk/airlie"')).toBeLessThan(html.indexOf('data-test="github-footer"'));
-  expect(w.get('[data-test="github-footer"]').text()).toContain("@weyenk");
-  expect(w.get('[data-test="github-footer"]').text()).toContain("Disconnect GitHub");
-});
-
-test("unlinked github connect appears in the panel footer", async () => {
+test("the chat list has no Mac pairing controls", async () => {
   panelServer();
+  const { w } = await open();
+  expect(w.text()).not.toContain("Pair a Mac");
+  expect(w.text()).not.toContain("Link Telegram");
+});
+
+test("github connect sits in the footer", async () => {
+  panelServer({ threads: [thread("p1", { title: "plain one", updated: Date.now() / 1000 })] });
   const { w } = await open();
   const html = w.html();
   const footer = w.get('[data-test="github-footer"]');
   expect(footer.text()).toContain("Connect GitHub");
-  expect(html.indexOf('aria-label="Plain chats"')).toBeLessThan(html.indexOf('data-test="github-footer"'));
-});
-
-test("plain chats list shows at most six, newest first", async () => {
-  const threads = Array.from({ length: 8 }, (_, i) =>
-    thread(`c${i}`, { title: `chat ${i}`, updated: 100 - i, created: 100 - i }),
-  );
-  panelServer({ threads });
-  const { w } = await open();
-  expect(w.findAll('[data-test="chat-row"]')).toHaveLength(6);
-  const titles = rowTitles(w, "Plain chats");
-  expect(titles).toHaveLength(6);
-  expect(titles).toEqual(["chat 0", "chat 1", "chat 2", "chat 3", "chat 4", "chat 5"]);
+  expect(html.indexOf("plain one")).toBeLessThan(html.indexOf('data-test="github-footer"'));
 });

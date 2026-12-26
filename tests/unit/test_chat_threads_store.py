@@ -168,6 +168,17 @@ def test_list_summarises_every_field_with_created_apart_from_updated(
     assert store.list("noah", "repository") == store.list("noah")
 
 
+def test_a_chat_pin_is_separate_from_a_worktree_pin(store: ThreadStore) -> None:
+    store.open("r1", "noah", "repository", repo="weyenk/airlie")
+    store.set_pinned("r1", True)
+    store.set_worktree_pinned("r1", True)
+    listed = store.list("noah")[0]
+    assert listed.pinned is True and listed.worktree_pinned is True
+    store.set_pinned("r1", False)
+    again = store.list("noah")[0]
+    assert again.pinned is False and again.worktree_pinned is True
+
+
 def test_list_carries_a_chats_backend(store: ThreadStore) -> None:
     """The list answers what backend a chat runs on (review item 4): the summary carries it, so a client
     listing chats knows which one is a VM and which is the host."""

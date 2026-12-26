@@ -594,6 +594,18 @@ def auth_router(
         code = store.make_telegram_link(user.id)
         return {"code": code, "expires_in_hours": 24, "user": _user_dict(user)}
 
+    @router.post("/telegram/mine", status_code=201)
+    async def create_own_telegram_link(request: Request) -> dict[str, Any]:
+        """A signed-in person mints a code for their own Telegram account. No operator is involved."""
+        principal = _principal(request)
+        if not principal.user_id:
+            raise HTTPException(401, "not signed in")
+        user = store.user(principal.user_id)
+        if user is None:
+            raise HTTPException(404, "no such user")
+        code = store.make_telegram_link(user.id)
+        return {"code": code, "expires_in_hours": 24}
+
     @router.post("/telegram/link", status_code=201)
     async def consume_telegram_link(req: TelegramLinkConsume) -> Any:
         """Exchange the operator's one-time code for the adapter's per-user credential."""

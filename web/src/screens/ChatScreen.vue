@@ -60,7 +60,7 @@ watch([id, () => sessions.loaded], () => void open(), { immediate: true });
 async function startNew(): Promise<void> {
   failed.value = undefined;
   try {
-    await router.push(`/chat/${encodeURIComponent((await sessions.create("plain")).id)}`);
+    await router.push("/new");
   } catch (e) {
     failed.value = e instanceof Error ? e : new Error(String(e));
   }

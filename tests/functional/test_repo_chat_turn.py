@@ -996,7 +996,8 @@ def test_a_prompt_from_before_a_restart_reads_expired(tmp_path: Path) -> None:
     )
     parts = TestClient(restarted).get("/v1/airlie/chat/threads/t1").json()["messages"][1]["parts"]
 
-    assert next(p for p in parts if p["type"] == "data-approval")["data"]["expired"] is True
+    # Approvals are stored, so a restart still holds the unanswered prompt.
+    assert "expired" not in next(p for p in parts if p["type"] == "data-approval")["data"]
     rig.post(answer(asked))
     shown = shown_prompt(rig)["data"]
     assert shown["answer"] == "approved" and "expired" not in shown  # an answered prompt keeps its answer

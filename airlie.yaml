@@ -41,6 +41,7 @@ tools:
 mcp: {}                              # name: { command, args, env } — exposed to teams as extra tools
 boxes:                             # the VMs or containers repository chats run in (one per session)
   backend: tart                    # tart | local | docker (docker talks to Portainer, never a Docker socket)
+  allow_local: false               # true lets a person run a repository chat unisolated on this machine
   image: ghcr.io/cirruslabs/ubuntu:latest
   docker_image: ubuntu:24.04
   memory_gb: 8

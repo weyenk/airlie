@@ -5,6 +5,7 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 dist/
+mac/build/
 runs/
 !tests/unit/data/blocks/**/runs/
 !tests/fixtures/flow/**/runs/
