@@ -1,7 +1,6 @@
 # The persistent companion — design (slice 1–2)
 
-Status: slice 1 landed; slice 2's adapter wiring, slice 2b's memory-migration script, and
-slice 3a's health-ingest API + web identity are landed in code. The NAS cutover — deploying a
+Status: slices 1, 2, 2b, 3a and 3b are landed in code. The NAS cutover — deploying a
 release with `persistent.enabled`, proving a logged successful bind, running the migration,
 then stopping the old `qwen-telegram` containers — is still operator work. Name undecided
 (dots / muse / duets were candidates); the code uses the neutral `persistent` until a name
@@ -83,7 +82,7 @@ copies the old per-person `memory` tables out of `apple-db` into the new store:
   `/volume1/Docker/qwen-telegram/data/postgres` if unsure, then stop `apple-db` and remove its
   stack. Stopping it before a verified migration loses Noah's only copy of the memory row.
 
-## Slice 3a (landed in code; ingest client pending)
+## Slice 3a (landed in code)
 
 The ingest path airlie owns, replacing `apple-bridge`'s write side:
 
@@ -101,9 +100,18 @@ The ingest path airlie owns, replacing `apple-bridge`'s write side:
   `GET /v1/airlie/persistent/identity` resolves it — two channels, one owner-keyed store, no
   second store. Naming is still unsettled (dots / muse / duets); `persistent` stays the code name.
 
-Still open in slice 3: a client that actually pushes Apple Health exports into the ingest
-endpoint (the old bridge's read side — `APPLE_*`/`ECFF_*`/`ICLOUD_*` secrets stay in stack Env,
-never in git), and the name. Stopping `apple-bridge` waits until that client proves live.
+## Slice 3b (landed in code; live proof pending)
+
+`scripts/ingest_health.py` — the client that pushes an Apple Health export file into the ingest
+endpoint: the file's bytes go as-is (unparsed) with a per-person bearer from the environment
+(`--token-env`, never the admin key), keyed by an explicit `--export-id`. One file per call;
+re-running the same id replaces the copy. The old bridge's iCloud read side (`APPLE_*` /
+`ECFF_*` / `ICLOUD_*` secrets, stack Env only) is not replicated — the export file is the
+handoff point, and the script's unparsed-byte stance keeps that true.
+
+Still open: proving the client live against a deployed `persistent:` serve, stopping
+`apple-bridge` once it does, and the name (dots / muse / duets — an operator's pick, not an
+engineer's guess; `persistent` stays the code name until then).
 
 ## Invariants
 
