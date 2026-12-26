@@ -1,4 +1,4 @@
-"""The persistent surface: health ingest and the web identity, over `PersistentStore`.
+"""The companion surface: health ingest and the web identity, over `CompanionStore`.
 
 Health samples stay opaque bytea, keyed `health:<export_id>` for the authenticated person —
 the same shape the old `apple-db` `health_samples` table had, minus a second store. The
@@ -19,9 +19,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from airlie.auth.principal import Principal
-from airlie.persistent.store import PersistentStore
+from airlie.companion.store import CompanionStore
 
-log = logging.getLogger("airlie.persistent")
+log = logging.getLogger("airlie.companion")
 HEALTH_PREFIX = "health:"
 
 
@@ -35,13 +35,13 @@ def _person(request: Request) -> Principal:
     return principal  # type: ignore[no-any-return]
 
 
-def _require_store(store: PersistentStore | None) -> PersistentStore:
+def _require_store(store: CompanionStore | None) -> CompanionStore:
     if store is None:
-        raise HTTPException(503, "persistent is disabled")
+        raise HTTPException(503, "companion is disabled")
     return store
 
 
-async def _bind_web(store: PersistentStore, owner: str) -> None:
+async def _bind_web(store: CompanionStore, owner: str) -> None:
     """Record the web face of this owner beside its Telegram row; a failed bind is logged,
     never a reason to refuse the ingest the person asked for."""
     try:
@@ -50,9 +50,9 @@ async def _bind_web(store: PersistentStore, owner: str) -> None:
         log.exception("web bind failed for %s", owner)
 
 
-def persistent_router(store: PersistentStore | None) -> APIRouter:
-    """Mounted always; with `persistent:` off every route answers 503 rather than vanishing."""
-    router = APIRouter(tags=["persistent"])
+def companion_router(store: CompanionStore | None) -> APIRouter:
+    """Mounted always; with `companion:` off every route answers 503 rather than vanishing."""
+    router = APIRouter(tags=["companion"])
 
     @router.post("/v1/airlie/health/samples", status_code=201)
     async def ingest_sample(
@@ -79,7 +79,7 @@ def persistent_router(store: PersistentStore | None) -> APIRouter:
         keys = await asyncio.to_thread(dest.memory_keys, principal.user_id)
         return {"samples": [key[len(HEALTH_PREFIX) :] for key in keys if key.startswith(HEALTH_PREFIX)]}
 
-    @router.get("/v1/airlie/persistent/identity")
+    @router.get("/v1/airlie/companion/identity")
     async def identity(request: Request) -> dict[str, Any]:
         """The web identity the store resolves for this person, recorded by an ingest above."""
         principal = _person(request)

@@ -1,10 +1,9 @@
-# The persistent companion — design (slice 1–2)
+# The companion — design (slice 1–2)
 
 Status: slices 1, 2, 2b, 3a and 3b are landed in code. The NAS cutover — deploying a
-release with `persistent.enabled`, proving a logged successful bind, running the migration,
-then stopping the old `qwen-telegram` containers — is still operator work. Name undecided
-(dots / muse / duets were candidates); the code uses the neutral `persistent` until a name
-is chosen.
+release with `companion.enabled`, proving a logged successful bind, running the migration,
+then stopping the old `qwen-telegram` containers — is still operator work. The name is
+`companion`: package, config key, env vars, database and service all use it now.
 
 ## What was here before
 
@@ -24,43 +23,43 @@ compose project dir `/data/compose/22`, data under `/volume1/Docker/qwen-telegra
 Airlie meanwhile already had a proper Telegram adapter (`src/airlie/serve/telegram/`, merged in
 #333/#334/#337): polling, per-person `/link` credentials in a 0600 SQLite file, and owner-keyed chat
 threads in serve's `ThreadStore`. What it did not have was the Postgres-backed, per-person
-persistence the old stack accumulated — and nothing in airlie named a persistent identity that was
+persistence the old stack accumulated — and nothing in airlie named a companion identity that was
 not Telegram-shaped.
 
 ## Slice 1 (this change)
 
 The store and its deployment, nothing that changes a live bot's behaviour:
 
-- `src/airlie/persistent/` — `PersistentStore` over psycopg: one database, two tables.
+- `src/airlie/companion/` — `CompanionStore` over psycopg: one database, two tables.
   `identities(channel, external_id → owner)` and `memory(owner, key → bytea)`. The per-person
   databases collapse into owner-keyed rows (one Postgres user, one DSN; no health/Apple tables).
   The connection is injected behind a two-method protocol so unit tests run against a fake.
-- `persistent:` config (`enabled`, `dsn` SecretStr, `dsn_env` = `AIRLIE_PERSISTENT_DSN`, off by
+- `companion:` config (`enabled`, `dsn` SecretStr, `dsn_env` = `AIRLIE_COMPANION_DSN`, off by
   default). Environment wins over the SecretStr, as with the bot token.
-- `deploy/homenet/docker-compose.yml` — a `persistent` Postgres service (no host port, healthcheck,
-  persistent volume), serve waits on it being healthy. `deploy/homenet/airlie.yaml` enables
-  `persistent:`; the DSN and password are stack Env entries, never in git.
+- `deploy/homenet/docker-compose.yml` — a `companion` Postgres service (no host port, healthcheck,
+  companion volume), serve waits on it being healthy. `deploy/homenet/airlie.yaml` enables
+  `companion:`; the DSN and password are stack Env entries, never in git.
 - `scripts/deploy_prod.py` — the rewrite now matches only `ghcr.io/weyenk/airlie` image lines, so
-  `postgres:16` rides out releases untouched; the persistent service is recreated before serve.
+  `postgres:16` rides out releases untouched; the companion service is recreated before serve.
 - Design location for future work: slice 2, below. No Telegram adapter behaviour changed.
 
 ## Slice 2 (landed in code; cutover pending)
 
 Telegram as one consumer of the store:
 
-- Bind/unbind in the adapter goes through `PersistentStore` identities with `channel="telegram"`,
+- Bind/unbind in the adapter goes through `CompanionStore` identities with `channel="telegram"`,
   keeping the 0600 SQLite file for per-user credentials and turn state only. `create_app` and
-  `run_polling` open the store from `persistent:` config (injected in tests); bind/unbind run via
+  `run_polling` open the store from `companion:` config (injected in tests); bind/unbind run via
   `asyncio.to_thread` because the store is synchronous psycopg. A failed bind logs and does not
   undo a link serve already accepted.
 - The config-provisioned `telegram.users` map gates the first link; once an identity row exists,
   `/link` resolves through the store, so the map is dropped from the hot path.
-- Cutover (operator, not done): deploy a release with `persistent.enabled` and a DSN in stack Env,
-  prove a logged successful bind against the new `persistent` service, then stop the
+- Cutover (operator, not done): deploy a release with `companion.enabled` and a DSN in stack Env,
+  prove a logged successful bind against the new `companion` service, then stop the
   `qwen-telegram` stack's bot containers (`apple-bridge`, `qwen-telegram`); keep `apple-db`
   read-only until a migration script has copied `memory` rows into the new store (health samples
   are not migrated by default — they need an ingest path, slice 3). A real-Postgres integration
-  test (`tests/integration/test_persistent_store.py`) runs only when `AIRLIE_PERSISTENT_TEST_DSN`
+  test (`tests/integration/test_companion_store.py`) runs only when `AIRLIE_COMPANION_TEST_DSN`
   is set against a throwaway database.
 
 ## Slice 2b (landed in code; run pending)
@@ -70,7 +69,7 @@ copies the old per-person `memory` tables out of `apple-db` into the new store:
 
 - Each source database is mapped to an airlie owner explicitly on the command line
   (`--source <owner>:<ENV_NAME>`); the script never guesses a database's owner. DSNs come from
-  the environment only (`AIRLIE_PERSISTENT_DSN` for the destination, one env per source).
+  the environment only (`AIRLIE_COMPANION_DSN` for the destination, one env per source).
 - Rows land under key `apple:<id>` for their owner. The destination payload is a JSON envelope
   `{"chat_id": ..., "payload_b64": ...}`: the original bytea byte-for-byte in base64, with the old
   `chat_id` inside it, so nothing the row carried is dropped. Re-runs are idempotent upserts.
@@ -86,8 +85,8 @@ copies the old per-person `memory` tables out of `apple-db` into the new store:
 
 The ingest path airlie owns, replacing `apple-bridge`'s write side:
 
-- `src/airlie/persistent/api.py` — mounted by `create_app` (store opened from `persistent:`,
-  injectable in tests, closed at shutdown; routes answer 503 while `persistent:` is off).
+- `src/airlie/companion/api.py` — mounted by `create_app` (store opened from `companion:`,
+  injectable in tests, closed at shutdown; routes answer 503 while `companion:` is off).
   `POST /v1/airlie/health/samples?export_id=…` stores the raw body as opaque bytea under
   `health:<export_id>` for the authenticated person (re-ingesting an export id replaces it);
   `GET /v1/airlie/health/samples` lists that person's export ids. The owner always comes from
@@ -97,8 +96,8 @@ The ingest path airlie owns, replacing `apple-bridge`'s write side:
   not typed tables — the store is not a health database, and no query shape has been asked for
   yet. A typed shape can come later without changing ingest.
 - Web binding: an ingest records `bind("web", user_id, user_id)` beside the Telegram row, and
-  `GET /v1/airlie/persistent/identity` resolves it — two channels, one owner-keyed store, no
-  second store. Naming is still unsettled (dots / muse / duets); `persistent` stays the code name.
+  `GET /v1/airlie/companion/identity` resolves it — two channels, one owner-keyed store, no
+  second store. Naming is still unsettled (dots / muse / duets); `companion` stays the code name.
 
 ## Slice 3b (landed in code; live proof pending)
 
@@ -109,9 +108,9 @@ re-running the same id replaces the copy. The old bridge's iCloud read side (`AP
 `ECFF_*` / `ICLOUD_*` secrets, stack Env only) is not replicated — the export file is the
 handoff point, and the script's unparsed-byte stance keeps that true.
 
-Still open: proving the client live against a deployed `persistent:` serve, stopping
+Still open: proving the client live against a deployed `companion:` serve, stopping
 `apple-bridge` once it does, and the name (dots / muse / duets — an operator's pick, not an
-engineer's guess; `persistent` stays the code name until then).
+engineer's guess; `companion` stays the code name until then).
 
 ## Invariants
 
