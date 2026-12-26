@@ -371,8 +371,13 @@ class AirlieClient:
         # No token means an unauthenticated route (the pairing exchange); an empty Bearer would be
         # rejected by httpx before the request ever left.
         headers = {"Authorization": f"Bearer {token}"} if token else {}
+        # A bytes body is an upload: the uploads route streams the raw bytes, so they go as content,
+        # never as JSON for httpx to encode.
+        payload: dict[str, Any] = {"json": body}
+        if isinstance(body, (bytes, bytearray)):
+            payload = {"content": bytes(body)}
         try:
-            response = await self._client.request(method, path, json=body, headers=headers)
+            response = await self._client.request(method, path, headers=headers, **payload)
         except httpx.HTTPError as e:
             raise AirlieHTTP(0, f"{type(e).__name__}: could not reach airlie serve") from e
         if response.status_code >= 400:

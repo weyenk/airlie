@@ -2334,3 +2334,52 @@ class TestRefusedTurnsAndModelPicks:
         assert state.chat("111", "222").model == "Uncensored"  # a refused pick does not move the pin
         assert any("is not one of the models" in text and "Uncensored" in text for _, text in bot.sent)
         state.close()
+
+    def test_a_photo_rides_up_as_raw_bytes_and_the_turn_sees_the_upload_url(self, tmp_path: Path) -> None:
+        """The photo path end to end inside one process, through the REAL AirlieClient: the uploads route
+        streams a raw body, so bytes sent as JSON fail here the way they failed on the box — the
+        person's photo answered with nothing and the adapter logged a TypeError."""
+        import asyncio
+
+        import httpx
+
+        from airlie.serve.telegram.clients import AirlieClient
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        seen: list[httpx.Request] = []
+
+        def serve(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            if request.url.path == "/v1/airlie/uploads":
+                return httpx.Response(201, json={"id": "up1"})
+            return httpx.Response(200, json={})
+
+        class FakeBot:
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                return None
+
+            async def get_file(self, file_id):
+                return {"file_path": "photos/old.jpg"}
+
+            async def download_file(self, path):
+                return b"\x89PNG-bytes"
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
+                return None
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        client = AirlieClient("http://serve:8090", transport=httpx.MockTransport(serve))
+        handler = Handler(telegram_cfg=PLAIN, bot=FakeBot(), airlie=client, store=state, voice=None)
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", photo_file_id="p1")))
+        assert len(seen) >= 2
+        (upload, turn) = seen[0], seen[1]
+        assert upload.url.path == "/v1/airlie/uploads" and upload.content == b"\x89PNG-bytes"
+        assert turn.url.path == "/v1/airlie/chat/turn" and b"up1" in turn.content
+        state.close()
