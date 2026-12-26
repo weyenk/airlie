@@ -22,6 +22,18 @@ from airlie.tools.protocol import ToolContext, ToolResult
 UPLOAD_ID = re.compile(r"\b[0-9a-f]{32}\b")
 """The UploadStore's ids: how the adapter and the web find the picture in a tool's answer."""
 
+STORED_URL = re.compile(r"/v1/airlie/uploads/([0-9a-f]{32})")
+"""The picture an answer stored: the one id named beside a url. An edit's answer also names its
+reference's id bare, and the first hex id in the text is the reference — the delivery side must anchor
+on the url or it re-sends the input picture instead of the render."""
+
+
+def stored_upload_id(output: str) -> str | None:
+    """The upload an answer stored, or None when the answer names none beside a url."""
+    found = STORED_URL.findall(output)
+    return found[-1] if found else None
+
+
 DESCRIPTION = (
     "Render a picture from a prompt on the deployment's image server and store it with the chat's "
     "attachments. Write the prompt so it stands alone: subject, style, framing. The picture arrives "

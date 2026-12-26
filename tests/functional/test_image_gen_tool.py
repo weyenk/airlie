@@ -13,7 +13,7 @@ import httpx
 from airlie.config import load_config
 from airlie.config.schema import ImageGenSpec
 from airlie.serve.uploads import UploadStore
-from airlie.tools.image_gen import GenerateImage, reference_uploads
+from airlie.tools.image_gen import GenerateImage, reference_uploads, stored_upload_id
 from airlie.tools.protocol import ToolContext
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,6 +66,22 @@ def test_a_refused_server_answer_is_an_error_the_model_reads(tmp_path: Path) -> 
     tool = GenerateImage(cfg, store, "u-1", transport=httpx.MockTransport(handler))
     result = asyncio.run(tool.run({"prompt": "a cat"}, ctx(tmp_path)))
     assert result.ok is False and "500" in result.output
+
+
+def test_stored_upload_id_picks_the_id_beside_the_url_not_the_reference() -> None:
+    ref, stored = "a" * 32, "b" * 32
+    # The edit form names the reference bare and the render beside a url; the first hex id in the text
+    # is the reference, which is how the adapter once re-sent the input picture instead of the render.
+    edit = (
+        f"image edited from reference {ref} and stored: upload {stored} "
+        f"at /v1/airlie/uploads/{stored} (image/png, 16 bytes). Describe it in your reply."
+    )
+    assert stored_upload_id(edit) == stored
+    render = (
+        f"image rendered and stored: upload {stored} at /v1/airlie/uploads/{stored} (image/png, 9 bytes)."
+    )
+    assert stored_upload_id(render) == stored
+    assert stored_upload_id("no picture here") is None
 
 
 def seed(store: UploadStore, name: str, data: bytes, owner: str = "u-1") -> str:
