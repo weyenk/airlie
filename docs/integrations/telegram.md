@@ -61,8 +61,8 @@ telegram:
 ```
 
 An account that is not listed is told it is not provisioned and goes no further. The map gates the
-**first** link only: when `persistent.enabled: true`, a successful `/link` records the identity in
-the persistent store (`identities`, `channel="telegram"`), and from then on the store answers who
+**first** link only: when `companion.enabled: true`, a successful `/link` records the identity in
+the companion store (`identities`, `channel="telegram"`), and from then on the store answers who
 the account acts as — so the row can be removed from `telegram.users` without breaking re-links.
 The 0600 SQLite file still holds the per-user credential, turns, approvals and chat rows; only
 identity (and later, memory) lives in Postgres. `/unlink` removes the identity row too.

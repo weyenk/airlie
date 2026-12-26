@@ -1,8 +1,8 @@
-"""The persistent store: identities and memory in one Postgres-shaped database.
+"""The companion store: identities and memory in one Postgres-shaped database.
 
 No live Postgres here — the store takes its connection by injection, so a fake that answers the
 store's own SQL proves binding, rebinding and per-owner isolation. A real server run is a
-deploy concern (the persistent container), not a unit one. What the fake cannot prove — that the
+deploy concern (the companion container), not a unit one. What the fake cannot prove — that the
 emitted SQL carries the conflict clauses and keys real Postgres needs — is pinned separately
 below, and the real-server integration test stays owed until slice 2 ships (the handoff's Risks).
 """
@@ -14,13 +14,13 @@ import sys
 import pytest
 from pydantic import SecretStr
 
-from airlie.config.schema import PersistentSpec
-from airlie.persistent.store import (
-    PersistentError,
-    PersistentStore,
+from airlie.companion.store import (
+    CompanionError,
+    CompanionStore,
     dsn_from_config,
-    open_persistent,
+    open_companion,
 )
+from airlie.config.schema import CompanionSpec
 
 
 class FakeCursor:
@@ -36,7 +36,7 @@ class FakeCursor:
 
 
 class FakeConnection:
-    """Answers exactly the statements PersistentStore issues, from in-memory tables."""
+    """Answers exactly the statements CompanionStore issues, from in-memory tables."""
 
     def __init__(self) -> None:
         self.identities: dict[tuple[str, str], str] = {}
@@ -73,9 +73,9 @@ class FakeConnection:
         self.closed = True
 
 
-def store() -> tuple[PersistentStore, FakeConnection]:
+def store() -> tuple[CompanionStore, FakeConnection]:
     conn = FakeConnection()
-    return PersistentStore(connect=lambda: conn), conn
+    return CompanionStore(connect=lambda: conn), conn
 
 
 def test_init_creates_both_tables() -> None:
@@ -131,26 +131,26 @@ def test_delete_memory_reports_whether_a_row_existed() -> None:
 
 def test_dsn_prefers_the_environment_and_needs_one_when_enabled() -> None:
     assert (
-        dsn_from_config(PersistentSpec(enabled=True, dsn_env="X"), {"X": "postgres://db"}) == "postgres://db"
+        dsn_from_config(CompanionSpec(enabled=True, dsn_env="X"), {"X": "postgres://db"}) == "postgres://db"
     )
-    with pytest.raises(PersistentError):
-        dsn_from_config(PersistentSpec(enabled=True, dsn_env="X"), {})
-    assert open_persistent(PersistentSpec(enabled=False), {}) is None
+    with pytest.raises(CompanionError):
+        dsn_from_config(CompanionSpec(enabled=True, dsn_env="X"), {})
+    assert open_companion(CompanionSpec(enabled=False), {}) is None
 
 
 def test_the_dsn_secretstr_fallback_and_its_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
     """An operator may set the DSN either way — the stack Env entry or a SecretStr in
     airlie.local.yaml — and the environment wins over the file (the direction README.dev.md
     states). Every branch is a mutant the env-only test would otherwise let through."""
-    spec = PersistentSpec(enabled=True, dsn=SecretStr("postgres://local"), dsn_env="X")
+    spec = CompanionSpec(enabled=True, dsn=SecretStr("postgres://local"), dsn_env="X")
     assert dsn_from_config(spec, {"X": "postgres://env"}) == "postgres://env"
     assert dsn_from_config(spec, {}) == "postgres://local"
-    # env=None reads os.environ — the path open_persistent takes when a caller passes no mapping.
+    # env=None reads os.environ — the path open_companion takes when a caller passes no mapping.
     monkeypatch.setenv("X", "postgres://os-env")
     assert dsn_from_config(spec) == "postgres://os-env"
-    # Enabled with no DSN anywhere is a startup error, not a silent None from open_persistent.
-    with pytest.raises(PersistentError):
-        open_persistent(PersistentSpec(enabled=True, dsn_env="X"), {})
+    # Enabled with no DSN anywhere is a startup error, not a silent None from open_companion.
+    with pytest.raises(CompanionError):
+        open_companion(CompanionSpec(enabled=True, dsn_env="X"), {})
 
 
 def test_a_connect_timeout_keeps_a_blackholed_dsn_from_hanging_the_constructor(
@@ -175,7 +175,7 @@ def test_a_connect_timeout_keeps_a_blackholed_dsn_from_hanging_the_constructor(
             return FakeConn()
 
     monkeypatch.setitem(sys.modules, "psycopg", FakePsycopg)
-    PersistentStore(dsn="postgresql://db:5432/airlie")
+    CompanionStore(dsn="postgresql://db:5432/airlie")
 
     assert calls["dsn"] == "postgresql://db:5432/airlie"
     assert calls["kwargs"] == {"autocommit": True, "connect_timeout": 5}

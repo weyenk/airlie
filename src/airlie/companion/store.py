@@ -1,4 +1,4 @@
-"""The persistent store: one Postgres database, identity by (channel, external id), memory per owner.
+"""The companion store: one Postgres database, identity by (channel, external id), memory per owner.
 
 This is the piece that used to live in a separate qwen-telegram stack as one Postgres database per
 person (`health_noah`, `health_ashley`) behind a Node bridge. Airlie owns it now, as rows in one
@@ -18,7 +18,7 @@ import os
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
-from airlie.config.schema import PersistentSpec
+from airlie.config.schema import CompanionSpec
 
 DDL = (
     "create table if not exists identities ("
@@ -32,8 +32,8 @@ DDL = (
 )
 
 
-class PersistentError(RuntimeError):
-    """Persistent layer misconfigured: enabled with no DSN anywhere to read it from."""
+class CompanionError(RuntimeError):
+    """Companion layer misconfigured: enabled with no DSN anywhere to read it from."""
 
 
 class Cursor(Protocol):
@@ -53,7 +53,7 @@ class Connection(Protocol):
     def close(self) -> None: ...
 
 
-def dsn_from_config(spec: PersistentSpec, env: Mapping[str, str] | None = None) -> str:
+def dsn_from_config(spec: CompanionSpec, env: Mapping[str, str] | None = None) -> str:
     """The environment wins over the SecretStr in airlie.local.yaml; a missing one is a startup error."""
     if env is None:
         env = {k: v for k, v in os.environ.items() if v}
@@ -62,19 +62,19 @@ def dsn_from_config(spec: PersistentSpec, env: Mapping[str, str] | None = None) 
         return from_env
     if spec.dsn is not None and (value := spec.dsn.get_secret_value().strip()):
         return value
-    raise PersistentError(
-        f"persistent.enabled needs a DSN: set {spec.dsn_env} or persistent.dsn in airlie.local.yaml"
+    raise CompanionError(
+        f"companion.enabled needs a DSN: set {spec.dsn_env} or companion.dsn in airlie.local.yaml"
     )
 
 
-def open_persistent(spec: PersistentSpec, env: Mapping[str, str] | None = None) -> PersistentStore | None:
-    """Open the store when `persistent.enabled`, else None — so callers never branch on config."""
+def open_companion(spec: CompanionSpec, env: Mapping[str, str] | None = None) -> CompanionStore | None:
+    """Open the store when `companion.enabled`, else None — so callers never branch on config."""
     if not spec.enabled:
         return None
-    return PersistentStore(dsn_from_config(spec, env))
+    return CompanionStore(dsn_from_config(spec, env))
 
 
-class PersistentStore:
+class CompanionStore:
     """Identity + memory for every interface, keyed by airlie owner."""
 
     def __init__(
@@ -89,7 +89,7 @@ class PersistentStore:
             import psycopg
 
             if dsn is None:
-                raise PersistentError("PersistentStore needs a DSN or an injected connect")
+                raise CompanionError("CompanionStore needs a DSN or an injected connect")
             # connect_timeout bounds the constructor: a DSN naming a blackholed host would
             # otherwise block for the OS TCP timeout (measured: 75 s) with nothing logged — a
             # hung adapter that looks up. Timestamps stay server-side (now() in the DDL and the

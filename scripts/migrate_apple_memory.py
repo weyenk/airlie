@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Migrate the old qwen-telegram `memory` rows into airlie's persistent store (slice 2b).
+"""Migrate the old qwen-telegram `memory` rows into airlie's companion store (slice 2b).
 
 One-off, operator-run, never part of the shipped wheel. The old `apple-db` held one Postgres
 database per person (`health_noah`, `health_ashley`), each with `memory(id, chat_id, payload
@@ -16,7 +16,7 @@ bytes. After writing, every source row is read back and decoded: the run only pa
 destination payload decodes to exactly the source `chat_id` and payload, and the counts match.
 
 Usage (run on the NAS, or from anywhere that can reach both databases):
-    AIRLIE_PERSISTENT_DSN=postgresql://airlie:<pw>@persistent:5432/airlie_persistent \
+    AIRLIE_COMPANION_DSN=postgresql://airlie:<pw>@companion:5432/airlie_companion \
     APPLE_NOAH_DSN=postgresql://...@127.0.0.1:5433/health_noah \
     APPLE_ASHLEY_DSN=postgresql://...@127.0.0.1:5433/health_ashley \
     python scripts/migrate_apple_memory.py \
@@ -24,7 +24,7 @@ Usage (run on the NAS, or from anywhere that can reach both databases):
         --source <ashley airlie user id>:APPLE_ASHLEY_DSN
 
 Env:
-    AIRLIE_PERSISTENT_DSN — the destination store (same variable serve uses; never in git)
+    AIRLIE_COMPANION_DSN — the destination store (same variable serve uses; never in git)
     Per-source DSNs are named by each --source's `<owner>:<ENV_NAME>` pair, likewise stack Env only.
 Flags:
     --dry-run — read the sources and report row counts only; opens no destination, writes nothing.
@@ -42,9 +42,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from airlie.persistent.store import Connection, PersistentStore
+from airlie.companion.store import CompanionStore, Connection
 
-DESTINATION_ENV = "AIRLIE_PERSISTENT_DSN"
+DESTINATION_ENV = "AIRLIE_COMPANION_DSN"
 SOURCE_QUERY = "select id, chat_id, payload from memory order by id"
 
 
@@ -109,7 +109,7 @@ def read_rows(conn: Connection) -> list[tuple[Any, Any, bytes]]:
 
 
 def migrate_source(
-    conn: Connection, store: PersistentStore, owner: str
+    conn: Connection, store: CompanionStore, owner: str
 ) -> tuple[list[tuple[Any, Any, bytes]], int]:
     """Write every `memory` row of one source database into the store for `owner`."""
     rows = read_rows(conn)
@@ -118,7 +118,7 @@ def migrate_source(
     return rows, len(rows)
 
 
-def verify_source(rows: list[tuple[Any, Any, bytes]], store: PersistentStore, owner: str) -> list[str]:
+def verify_source(rows: list[tuple[Any, Any, bytes]], store: CompanionStore, owner: str) -> list[str]:
     """Read each migrated row back and compare it with the source: problems, empty when all match."""
     problems: list[str] = []
     for row_id, chat_id, payload in rows:
@@ -138,7 +138,7 @@ def verify_source(rows: list[tuple[Any, Any, bytes]], store: PersistentStore, ow
 
 def migrate_all(
     sources: list[tuple[Source, str]],
-    store: PersistentStore,
+    store: CompanionStore,
     *,
     connect: Callable[[str], Connection],
 ) -> list[SourceReport]:
@@ -215,7 +215,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     if not destination:
         print(f"refusing: {DESTINATION_ENV} is not set in the environment", file=sys.stderr)
         return 2
-    store = PersistentStore(destination)
+    store = CompanionStore(destination)
     try:
         reports = migrate_all(resolved, store, connect=_open_source)
     finally:

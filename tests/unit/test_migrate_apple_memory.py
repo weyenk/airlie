@@ -1,7 +1,7 @@
-"""scripts/migrate_apple_memory.py: the old per-person `memory` rows into the persistent store.
+"""scripts/migrate_apple_memory.py: the old per-person `memory` rows into the companion store.
 
 Fake connections on both sides, the same injected-connection pattern as
-tests/unit/test_persistent_store.py: no Postgres, but the SQL each side issues is the real one.
+tests/unit/test_companion_store.py: no Postgres, but the SQL each side issues is the real one.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ mp = importlib.util.module_from_spec(spec)
 sys.modules["migrate_apple_memory"] = mp  # dataclasses resolve the module through sys.modules
 spec.loader.exec_module(mp)
 
-from airlie.persistent.store import PersistentStore  # noqa: E402
+from airlie.companion.store import CompanionStore  # noqa: E402
 
 
 class FakeCursor:
@@ -50,7 +50,7 @@ class SourceConn:
 
 
 class DestConn:
-    """Answers the statements PersistentStore issues for memory writes/reads."""
+    """Answers the statements CompanionStore issues for memory writes/reads."""
 
     def __init__(self) -> None:
         self.memory: dict[tuple[str, str], bytes] = {}
@@ -71,9 +71,9 @@ class DestConn:
         self.closed = True
 
 
-def dest_store() -> tuple[PersistentStore, DestConn]:
+def dest_store() -> tuple[CompanionStore, DestConn]:
     conn = DestConn()
-    return PersistentStore(connect=lambda: conn), conn
+    return CompanionStore(connect=lambda: conn), conn
 
 
 def test_envelope_round_trips_binary_payload_and_chat_id() -> None:
@@ -146,8 +146,8 @@ def test_main_dry_run_counts_without_opening_the_destination(monkeypatch: pytest
 
 def test_main_migrates_and_verifies_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
     store, _ = dest_store()
-    monkeypatch.setattr(mp, "PersistentStore", lambda dsn: store)
+    monkeypatch.setattr(mp, "CompanionStore", lambda dsn: store)
     monkeypatch.setattr(mp, "_open_source", lambda dsn: SourceConn([(1, 111, b"payload")]))
-    env = {"AIRLIE_PERSISTENT_DSN": "dest", "NOAH_DSN": "src"}
+    env = {"AIRLIE_COMPANION_DSN": "dest", "NOAH_DSN": "src"}
     assert mp.main(["--source", "u-1:NOAH_DSN"], env=env) == 0
     assert mp.decode_envelope(store.get_memory("u-1", "apple:1")) == ("111", b"payload")

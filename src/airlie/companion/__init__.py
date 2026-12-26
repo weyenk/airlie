@@ -1,4 +1,4 @@
-"""Persistent, per-owner state for the persistent bot — owned by airlie, not by any interface.
+"""Companion, per-owner state for the companion — owned by airlie, not by any interface.
 
 One Postgres database holds what every front end shares: which external identity (a Telegram user
 id, a web session, ...) acts as which airlie person, and each person's opaque memory blobs. The
@@ -7,6 +7,6 @@ interface binds to an owner without touching this package. SQLite keeps the fast
 state (threads, auth, adapter turns); Postgres is only for what must survive every surface.
 """
 
-from airlie.persistent.store import PersistentError, PersistentStore, open_persistent
+from airlie.companion.store import CompanionError, CompanionStore, open_companion
 
-__all__ = ["PersistentError", "PersistentStore", "open_persistent"]
+__all__ = ["CompanionError", "CompanionStore", "open_companion"]

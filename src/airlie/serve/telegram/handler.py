@@ -20,8 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
+from airlie.companion.store import CompanionStore
 from airlie.config.schema import TelegramSpec
-from airlie.persistent.store import PersistentStore
 from airlie.serve.telegram import bot2bot, business, managed, miniapp, rich, summon, topics
 from airlie.serve.telegram.clients import (
     REPLY_TOPIC,
@@ -201,7 +201,7 @@ class Handler:
         store: TelegramStore,
         voice: Any = None,
         provisioned: dict[str, str] | None = None,
-        persistent: PersistentStore | None = None,
+        companion: CompanionStore | None = None,
         telegram_cfg: TelegramSpec | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
@@ -211,7 +211,7 @@ class Handler:
         self.store = store
         self.voice = voice
         self.provisioned = provisioned or {}
-        self.persistent = persistent
+        self.companion = companion
         self.cfg = telegram_cfg or TelegramSpec()
         self._clock = clock
         # Rate windows are saved to disk, so they need a clock that survives a reboot.
@@ -398,13 +398,13 @@ class Handler:
         # The provisioned map gates the first link; once an identity row exists the store
         # answers instead, so telegram.users can be dropped from the hot path.
         expected = self.provisioned.get(update.telegram_user_id)
-        if expected is None and self.persistent is not None:
+        if expected is None and self.companion is not None:
             try:
                 expected = await asyncio.to_thread(
-                    self.persistent.resolve, "telegram", update.telegram_user_id
+                    self.companion.resolve, "telegram", update.telegram_user_id
                 )
             except Exception:
-                log.exception("persistent resolve failed for telegram %s", update.telegram_user_id)
+                log.exception("companion resolve failed for telegram %s", update.telegram_user_id)
         if expected is None:
             await self._send(
                 update,
@@ -424,35 +424,35 @@ class Handler:
         assert isinstance(result, dict)
         owner = str(result["user"]["id"])
         self.store.save_account(update.telegram_user_id, owner, str(result["token"]))
-        await self._bind_persistent(update.telegram_user_id, owner)
+        await self._bind_companion(update.telegram_user_id, owner)
         await self._send(
             update,
             f"Linked as {result['user']['name']}. Send a message to talk to your airlie chat.",
         )
 
-    async def _bind_persistent(self, telegram_user_id: str, owner: str) -> None:
+    async def _bind_companion(self, telegram_user_id: str, owner: str) -> None:
         """Record the identity in Postgres (off the event loop: the store is synchronous).
 
         A failure here must not undo a link serve already accepted — the SQLite account
         still works — it only logs, so the cutover waits for a logged successful bind."""
-        if self.persistent is None:
+        if self.companion is None:
             return
         try:
-            await asyncio.to_thread(self.persistent.bind, "telegram", telegram_user_id, owner)
+            await asyncio.to_thread(self.companion.bind, "telegram", telegram_user_id, owner)
         except Exception:
-            log.exception("persistent bind failed for telegram %s", telegram_user_id)
+            log.exception("companion bind failed for telegram %s", telegram_user_id)
         else:
-            log.info("persistent bind telegram=%s owner=%s", telegram_user_id, owner)
+            log.info("companion bind telegram=%s owner=%s", telegram_user_id, owner)
 
-    async def _unbind_persistent(self, telegram_user_id: str) -> None:
-        if self.persistent is None:
+    async def _unbind_companion(self, telegram_user_id: str) -> None:
+        if self.companion is None:
             return
         try:
-            await asyncio.to_thread(self.persistent.unbind, "telegram", telegram_user_id)
+            await asyncio.to_thread(self.companion.unbind, "telegram", telegram_user_id)
         except Exception:
-            log.exception("persistent unbind failed for telegram %s", telegram_user_id)
+            log.exception("companion unbind failed for telegram %s", telegram_user_id)
         else:
-            log.info("persistent unbind telegram=%s", telegram_user_id)
+            log.info("companion unbind telegram=%s", telegram_user_id)
 
     async def _unlink(self, update: Update, account: Any) -> None:
         if account is None:
@@ -1150,7 +1150,7 @@ class Handler:
         if pending.action == "unlink":
             await self.airlie.request("POST", "/v1/auth/telegram/unlink", account.airlie_token)
             self.store.drop_account(update.telegram_user_id)
-            await self._unbind_persistent(update.telegram_user_id)
+            await self._unbind_companion(update.telegram_user_id)
             await self._send(update, "Unlinked. Send /link <code> to bind again.")
         elif pending.action == "business_send":
             await business.send_draft(pending.target, self.bot, self.store, self.cfg.business)

@@ -1,4 +1,4 @@
-"""The committed homenet stack: three services — two on one image, plus the persistent Postgres —
+"""The committed homenet stack: three services — two on one image, plus the companion Postgres —
 and the one config both airlie containers read.
 
 These read the shipped files rather than a fixture copy, because the failures they exist for are drift
@@ -39,27 +39,27 @@ def stack_config() -> dict[str, Any]:
     return yaml.safe_load((STACK / "airlie.yaml").read_text())  # type: ignore[no-any-return]
 
 
-def test_the_stack_runs_serve_the_adapter_and_persistent_side_by_side() -> None:
+def test_the_stack_runs_serve_the_adapter_and_companion_side_by_side() -> None:
     services = compose()["services"]
 
-    assert set(services) == {"airlie", "telegram", "persistent"}
+    assert set(services) == {"airlie", "telegram", "companion"}
 
 
-def test_persistent_is_postgres_not_an_airlie_image_and_serves_serve() -> None:
-    """The persistent store replaces the old qwen-telegram stack's apple-db. It keeps postgres:16
+def test_companion_is_postgres_not_an_airlie_image_and_serves_serve() -> None:
+    """The companion store replaces the old qwen-telegram stack's apple-db. It keeps postgres:16
     (never a release digest) and publishes no host port. Serve does not gate on it: nothing opens
     the store in this release, so a healthy-dependency would make one unhealthy database a
     whole-product outage. Slice 2 wires the first consumer and revisits the gate."""
     services = compose()["services"]
-    persistent = services["persistent"]
+    companion = services["companion"]
 
-    assert persistent["image"] == "postgres:16"
-    assert "ports" not in persistent
-    assert "healthcheck" in persistent
+    assert companion["image"] == "postgres:16"
+    assert "ports" not in companion
+    assert "healthcheck" in companion
     assert "depends_on" not in services["airlie"]
     # The password is a stack Env entry, never a literal in git.
-    assert persistent["environment"]["POSTGRES_PASSWORD"].startswith("${AIRLIE_PERSISTENT_PASSWORD:?")
-    assert "AIRLIE_PERSISTENT_DSN" in services["airlie"]["environment"]
+    assert companion["environment"]["POSTGRES_PASSWORD"].startswith("${AIRLIE_COMPANION_PASSWORD:?")
+    assert "AIRLIE_COMPANION_DSN" in services["airlie"]["environment"]
 
 
 def test_both_services_come_from_one_image_and_the_adapter_only_changes_the_command() -> None:

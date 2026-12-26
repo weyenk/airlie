@@ -1,7 +1,7 @@
 """Health ingest and the web identity, through the real serve app.
 
-The persistent store runs on a fake connection (the injected-connection pattern from
-tests/unit/test_persistent_store.py): no live Postgres, but every SQL statement the API
+The companion store runs on a fake connection (the injected-connection pattern from
+tests/unit/test_companion_store.py): no live Postgres, but every SQL statement the API
 issues is the real one. Owners come from the session principal, never the request body.
 """
 
@@ -15,7 +15,7 @@ import pytest
 
 from airlie.auth.principal import SESSION_COOKIE
 from airlie.auth.store import AuthStore
-from airlie.persistent.store import PersistentStore
+from airlie.companion.store import CompanionStore
 from airlie.serve.app import create_app
 from tests.support.serve import FakeUpstream
 from tests.support.serve_chat import chat_cfg
@@ -72,13 +72,13 @@ def world(tmp_path: Path) -> dict[str, Any]:
     auth = AuthStore(tmp_path / "auth.sqlite")
     noah, ashley = auth.add_user("Noah", "member"), auth.add_user("Ashley", "member")
     conn = FakeConnection()
-    store = PersistentStore(connect=lambda: conn)
+    store = CompanionStore(connect=lambda: conn)
     app = create_app(
         cfg,
         transport=httpx.MockTransport(FakeUpstream()),
         api_key="admin-key",
         auth_store=auth,
-        persistent=store,
+        companion=store,
     )
     return {
         "app": app,
@@ -110,7 +110,7 @@ def test_ingest_stores_opaque_bytes_under_the_person_and_binds_the_web_identity(
     assert conn.memory[(world["noah"].id, "health:exp-1")] == b'{"steps": 42}'
     # The web face is recorded next to any Telegram row, resolving to the same owner.
     assert conn.identities[("web", world["noah"].id)] == world["noah"].id
-    assert client.get("/v1/airlie/persistent/identity").json() == {
+    assert client.get("/v1/airlie/companion/identity").json() == {
         "channel": "web",
         "external_id": world["noah"].id,
         "owner": world["noah"].id,
@@ -132,7 +132,7 @@ def test_ingest_is_scoped_to_the_caller_and_replaces_by_export_id(world: dict[st
 
 
 def test_identity_is_404_before_any_ingest(world: dict[str, Any]) -> None:
-    assert client_for(world, world["noah_cookie"]).get("/v1/airlie/persistent/identity").status_code == 404
+    assert client_for(world, world["noah_cookie"]).get("/v1/airlie/companion/identity").status_code == 404
 
 
 def test_the_admin_key_cannot_ingest_for_a_person(world: dict[str, Any]) -> None:
@@ -150,11 +150,11 @@ def test_ingest_refuses_empty_body_and_pathlike_export_ids(world: dict[str, Any]
     assert client.get("/v1/airlie/health/samples").json() == {"samples": []}
 
 
-def test_persistent_disabled_answers_503(tmp_path: Path) -> None:
+def test_companion_disabled_answers_503(tmp_path: Path) -> None:
     cfg = chat_cfg(tmp_path)
     auth = AuthStore(tmp_path / "auth.sqlite")
     user = auth.add_user("Noah", "member")
-    app = create_app(cfg, transport=httpx.MockTransport(FakeUpstream()), auth_store=auth, persistent=None)
+    app = create_app(cfg, transport=httpx.MockTransport(FakeUpstream()), auth_store=auth, companion=None)
     client = TestClient(app, client=("10.0.0.5", 40000))
     client.cookies.update({SESSION_COOKIE: auth.make_session(user.id, 30)})
     assert client.post("/v1/airlie/health/samples?export_id=exp-1", content=b"x").status_code == 503

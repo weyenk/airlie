@@ -4,13 +4,13 @@
 # is exposed to the internet: there is no public DNS for *.home.arpa.
 #
 # Three services, two on one image: `airlie` runs serve, `telegram` runs the Telegram adapter — the
-# same wheel, pinned to the same digest on every release — and `persistent` runs the Postgres the
-# persistent store lives in, on postgres:16, which never takes a release digest.
+# same wheel, pinned to the same digest on every release — and `companion` runs the Postgres the
+# companion store lives in, on postgres:16, which never takes a release digest.
 #
 # The image is the release image the pipeline's release job builds (ops/release/Containerfile),
 # published to the release_registry variable. The two airlie image lines below are pinned by
 # scripts/deploy_prod.py on each deploy — do not edit them by hand; the deploy script is the only
-# writer of them. The persistent service's postgres:16 line is outside the script's scope and is
+# writer of them. The companion service's postgres:16 line is outside the script's scope and is
 # edited by hand. The image runs `airlie serve --host 0.0.0.0` on 8090 (its CMD); a container has its
 # own network namespace, so the loopback default of the CLI would refuse every connection from
 # outside.
@@ -36,10 +36,10 @@ services:
     pull_policy: if_not_present
     ports:
       - '18090:8090'
-    # No depends_on on persistent: nothing in this release opens the store yet, so a healthy-gate
+    # No depends_on on companion: nothing in this release opens the store yet, so a healthy-gate
     # would make one unhealthy database a whole-product outage (and through the adapter's own gate,
     # the bot too). The store opens lazily at first use, so a not-ready Postgres would only surface
-    # as a failing turn — and the deploy script recreates persistent before serve anyway. Slice 2,
+    # as a failing turn — and the deploy script recreates companion before serve anyway. Slice 2,
     # which wires the first consumer, revisits this.
     environment:
       # The engine is remote HTTP only; the URL is a stack Env entry, not env_file (Portainer does
@@ -51,12 +51,12 @@ services:
       AIRLIE_SERVE_API_KEY: ${AIRLIE_SERVE_API_KEY}
       # Portainer token for repository-chat containers (boxes.backend docker). Never committed.
       PORTAINER_API_KEY: ${PORTAINER_API_KEY}
-      # The persistent store's DSN (persistent.enabled in airlie.yaml). Stack Env only — the password
-      # lives in AIRLIE_PERSISTENT_PASSWORD, never in this file. Nothing in this release opens the
+      # The companion store's DSN (companion.enabled in airlie.yaml). Stack Env only — the password
+      # lives in AIRLIE_COMPANION_PASSWORD, never in this file. Nothing in this release opens the
       # store, so a missing DSN degrades to a refused call, not a refused boot. Slice 2 wires the
       # Telegram adapter to the store and it connects eagerly: that service needs this same entry
       # before the wiring lands, or an enabled-but-DSN-less adapter refuses to boot (handoff §1).
-      AIRLIE_PERSISTENT_DSN: ${AIRLIE_PERSISTENT_DSN}
+      AIRLIE_COMPANION_DSN: ${AIRLIE_COMPANION_DSN}
       # The config the image ships has no airlie.yaml of its own (the wheel carries none); point at
       # a mounted config so the catalog, roles and engine resolve. Mount it at /etc/airlie/airlie.yaml.
       AIRLIE_CONFIG: /etc/airlie/airlie.yaml
@@ -122,26 +122,26 @@ services:
     # No healthcheck: a poller holds no port and answers nothing. deploy_prod.py reports after every
     # deploy whether it stayed up without restarting, and the log is `docker logs airlie-telegram`.
 
-  # The persistent store: one Postgres database for the persistent bot (identities + per-owner
-  # memory — src/airlie/persistent), replacing the qwen-telegram stack's apple-db, whose per-person
+  # The companion store: one Postgres database for the companion (identities + per-owner
+  # memory — src/airlie/companion), replacing the qwen-telegram stack's apple-db, whose per-person
   # databases (health_noah, health_ashley) collapse into owner-keyed rows here. This service is
   # deliberately NOT an airlie image: scripts/deploy_prod.py rewrites only ghcr.io/weyenk/airlie
   # lines, so `postgres:16` rides out every release untouched. It is recreated before serve on every
   # deploy, so the database is up before the first turn opens the store. No host port: nothing but
   # the stack's own network reaches it.
-  persistent:
+  companion:
     image: postgres:16
-    container_name: airlie-persistent
+    container_name: airlie-companion
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${AIRLIE_PERSISTENT_DB:-airlie_persistent}
-      POSTGRES_USER: ${AIRLIE_PERSISTENT_USER:-airlie}
+      POSTGRES_DB: ${AIRLIE_COMPANION_DB:-airlie_companion}
+      POSTGRES_USER: ${AIRLIE_COMPANION_USER:-airlie}
       # Required, on purpose: a default password in git would be the key to every person's memory.
       # First-init only: the postgres image reads this when the volume is empty and only then —
       # rotating it later does not change the database's password (rotation: README §One-time setup).
-      POSTGRES_PASSWORD: ${AIRLIE_PERSISTENT_PASSWORD:?set AIRLIE_PERSISTENT_PASSWORD}
+      POSTGRES_PASSWORD: ${AIRLIE_COMPANION_PASSWORD:?set AIRLIE_COMPANION_PASSWORD}
     volumes:
-      - persistent-state:/var/lib/postgresql/data
+      - companion-state:/var/lib/postgresql/data
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 10s
@@ -151,4 +151,4 @@ services:
 
 volumes:
   airlie-state:
-  persistent-state:
+  companion-state:
