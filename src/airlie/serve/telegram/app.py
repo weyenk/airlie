@@ -23,6 +23,7 @@ import uvicorn
 from fastapi import FastAPI, Request, Response
 
 from airlie.config.schema import AirlieConfig
+from airlie.persistent.store import PersistentStore, open_persistent
 from airlie.serve.telegram import managed, miniapp
 from airlie.serve.telegram.audio import VoiceNotes
 from airlie.serve.telegram.clients import AirlieClient, TelegramBot
@@ -33,6 +34,8 @@ from airlie.serve.telegram.session import bot_token, credential_env, state_path,
 from airlie.serve.telegram.store import TelegramStore
 
 log = logging.getLogger("airlie.telegram")
+_PERSISTENT_UNSET: Any = object()
+"""Sentinel for `create_app(persistent=...)`: unset opens from cfg, an explicit None disables."""
 SECRET_HEADER = "x-telegram-bot-api-secret-token"
 POLL_TIMEOUT_S = 30
 """Long-poll seconds per `getUpdates` call: Telegram holds the connection this long before answering empty."""
@@ -204,16 +207,20 @@ def create_app(
     bot_transport: Any = None,
     airlie_transport: Any = None,
     store: TelegramStore | None = None,
+    persistent: PersistentStore | None = _PERSISTENT_UNSET,
     with_webhook: bool = True,
 ) -> FastAPI:
     """The webhook app. Transports and the store inject for tests; the CLI leaves them None.
 
     `with_webhook` False serves no route: the process then only polls, which is the shape a server
-    behind a NAT runs (no listener to expose)."""
+    behind a NAT runs (no listener to expose). `persistent` unset opens the store from
+    `cfg.persistent`; an injected store (or explicit None) is used as given."""
     creds = credential_env(cfg.telegram, env)
     token = bot_token(cfg.telegram, creds)
     secret = webhook_secret(cfg.telegram, creds) if cfg.telegram.public_url else ""
     state = store or TelegramStore(state_path(cfg))
+    if persistent is _PERSISTENT_UNSET:
+        persistent = open_persistent(cfg.persistent, creds)
     bot = TelegramBot(token, transport=bot_transport, timeout=cfg.telegram.poll_timeout + 15)
     airlie = AirlieClient(cfg.telegram.serve_url, transport=airlie_transport)
     voice = VoiceNotes(cfg.telegram.audio, creds)
@@ -224,6 +231,7 @@ def create_app(
         store=state,
         voice=voice,
         provisioned=provisioned,
+        persistent=persistent,
         telegram_cfg=cfg.telegram,
     )
     tasks: set[asyncio.Task[None]] = set()
@@ -238,6 +246,8 @@ def create_app(
         await bot.close()
         await airlie.close()
         state.close()
+        if persistent is not None:
+            persistent.close()
 
     app = FastAPI(lifespan=lifespan)
     if cfg.telegram.miniapp.enabled:
@@ -294,6 +304,7 @@ async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -
     creds = credential_env(cfg.telegram, env)
     token = bot_token(cfg.telegram, creds)
     state = TelegramStore(state_path(cfg))
+    persistent = open_persistent(cfg.persistent, creds)
     bot = TelegramBot(token, timeout=cfg.telegram.poll_timeout + 15)
     airlie = AirlieClient(cfg.telegram.serve_url)
     provisioned = {u.telegram_user_id: u.airlie_user_id for u in cfg.telegram.users}
@@ -303,6 +314,7 @@ async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -
         store=state,
         voice=VoiceNotes(cfg.telegram.audio, creds),
         provisioned=provisioned,
+        persistent=persistent,
         telegram_cfg=cfg.telegram,
     )
     stop = asyncio.Event()
@@ -330,6 +342,8 @@ async def run_polling(cfg: AirlieConfig, *, env: dict[str, str] | None = None) -
         await bot.close()
         await airlie.close()
         state.close()
+        if persistent is not None:
+            persistent.close()
 
 
 async def dispatch_raw(handler: Handler, body: dict[str, Any]) -> None:
