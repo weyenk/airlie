@@ -4,7 +4,7 @@ full tool set of its VM (chat.repo_tools), including writes, the shell and publi
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Literal
 
 from airlie.chat.studio_stack import SkillLibrary
@@ -55,12 +55,13 @@ def registry_for(
     skills_extra: Mapping[str, Skill] | None = None,
     repo: RepoChat | None = None,
     task_engine_for: Callable[..., Engine] | None = None,
+    models_for: Callable[[], Awaitable[Sequence[str]]] | None = None,
     addressed: Sequence[str] = (),
     agents: Sequence[AgentDef] = (),
 ) -> ToolRegistry:
     """The tools of `kind`. A repository chat needs its opened session (`repo`): its file, shell and git tools
-    run in that session's VM, and `ctx` is that VM's context. `addressed` are the agents the message @named:
-    a plain chat gets the `task` tool only when there is someone to reach."""
+    run in that session's VM, and `ctx` is that VM's context. `models_for` is the server's allowed-model list
+    the `task` tool validates a `model` pick against. `addressed` are the agents the message @named."""
     if kind == "repository":
         if repo is None:
             raise KindUnavailable(kind)
@@ -71,19 +72,33 @@ def registry_for(
         if task_engine_for is not None and "task" in names:
             from airlie.chat.task_tool import Task
 
-            candidate = Task(cfg, task_engine_for, library=library, chat_skills=skills_extra, agents=agents)
+            candidate = Task(
+                cfg,
+                task_engine_for,
+                library=library,
+                chat_skills=skills_extra,
+                models_for=models_for,
+                agents=agents,
+            )
             task = candidate if candidate.usable else None  # no role to run it on: no tool
         registry = build_repo_tools(repo, ctx, names, task=task)
     else:
         names = cfg.chat.kinds.plain.tools
         registry = ToolRegistry([], ctx)
-        if task_engine_for is not None and (addressed or agents):
-            # a message that @names agents gives the chat a way to reach them: each answers on its own
-            # prompt and model. A plain chat's agent has no VM, so it only answers.
+        if task_engine_for is not None:
+            # the task tool is the chat's way to reach other models: @named agents answer on their own
+            # prompt and model, and a `model` pick runs a task on any model the server allows. A plain
+            # chat's subagent has no VM, so it only answers.
             from airlie.chat.task_tool import Task
 
             candidate = Task(
-                cfg, task_engine_for, library=library, chat_skills=skills_extra, kind="plain", agents=agents
+                cfg,
+                task_engine_for,
+                library=library,
+                chat_skills=skills_extra,
+                kind="plain",
+                models_for=models_for,
+                agents=agents,
             )
             if candidate.usable:
                 registry.add(candidate)

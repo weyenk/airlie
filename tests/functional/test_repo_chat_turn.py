@@ -483,6 +483,8 @@ def test_a_plain_chat_still_has_no_repository_tools_and_no_vm(tmp_path: Path) ->
 
     rig.post(plain)
 
+    # `task` is the delegation path (a role, an agent, or any allowed model), not a repository tool,
+    # and a plain chat's subagent still gets no VM of its own
     assert tool_names(rig.up.bodies[0]) == {
         "web_search",
         "web_fetch",
@@ -490,6 +492,7 @@ def test_a_plain_chat_still_has_no_repository_tools_and_no_vm(tmp_path: Path) ->
         "todo",
         "offer_repository",
         "review",
+        "task",
     }
     assert rig.fakes.boxes == {}
 

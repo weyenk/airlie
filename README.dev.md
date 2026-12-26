@@ -64,7 +64,10 @@ its own when the thread it opens says `running`.
 `@name`. An agent is a role from `chat.agents`: naming one puts it in the chat model's prompt as a roster and makes
 the `task` tool reachable, so the model routes the question to that agent, which answers on its own prompt,
 sampling and model. Its answer comes back to the model as that call's result, so the model can ask it again or ask
-another agent. A message that names nobody is unchanged, and the tools always come from the chat kind. Prompt order
+another agent. The `task` tool is reachable in every plain chat, named agent or not: besides roles and agents it
+takes an optional `model` — any model the server allows — so a chat pinned to one model can farm work to another
+mid-conversation. A message that names nobody keeps the roster out of the prompt, and the rest of the tools always
+come from the chat kind. Prompt order
 is platform, kind, the chat role, the addressed agents, then the loaded skill, so an ordinary turn keeps the
 platform and kind prefix cache warm (a model switch starts a new cache). The turn body may also carry `model` to
 apply before that turn.
@@ -74,7 +77,9 @@ apply before that turn.
 list intersected with the allowlist. In Admin, the Models table has an **Allowed in airlie** toggle per upstream
 id (sqlite, on by default; admins only). A model that is allowed shows up in Chat, in the workflow model pickers
 and in the `task serve` model catalog; one that is not is hidden from all three and refused with a 400 even if
-the upstream still serves it.
+the upstream still serves it. A pick that differs only by case or whitespace resolves to the allowed id when it
+names exactly one — a chat pinned `uncensored` runs on an engine that serves `Uncensored` — and the 400 names the
+allowed models so the person can correct it.
 
 A plain chat has no repository. Its tools are
 readonly: `web_search` and `web_fetch` (when the web tools are configured), `skill`, `todo`, `offer_repository`, and `review`. There is no file
