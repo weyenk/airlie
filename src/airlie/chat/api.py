@@ -57,7 +57,7 @@ from airlie.serve.uploads import TooManyAttachments, UploadStore
 from airlie.skills.library import Skill
 from airlie.sources.access import RepoAccess
 from airlie.story.publish import PublishError
-from airlie.tools.image_gen import GenerateImage
+from airlie.tools.image_gen import GenerateImage, reference_uploads
 from airlie.tools.protocol import Tool, ToolContext
 
 if TYPE_CHECKING:
@@ -756,7 +756,12 @@ def chat_router(
             # without one never sees the name.
             listed = cfg.chat.kinds.plain.tools if thread.kind == "plain" else cfg.chat.kinds.repository.tools
             if "generate_image" in listed:
-                image = GenerateImage(cfg, uploads, str(principal.user_id))
+                # The pictures this conversation already carries are what `image` may name: the model
+                # sees them as pixels, never as ids, so the ids ride in the tool's description.
+                references = reference_uploads(
+                    [list(m.parts) for m in thread.messages] + [parts], uploads, str(principal.user_id)
+                )
+                image = GenerateImage(cfg, uploads, str(principal.user_id), references=references)
                 if image.usable:
                     registry.add(image)
         guard(registry, confirmations, thread.id, thread.kind)  # a listed tool cannot run without a yes

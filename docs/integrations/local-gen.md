@@ -118,7 +118,10 @@ Wan A14B-class checkpoints next to pinned chat models on 128 GB.
 
 No airlie engine spawn for gen. The `generate_image` chat tool is the client:
 config `tools.image_gen` (`base_url` pointing here, `model`, `size`,
-`api_key_env` — default `RAPID_MLX_API_KEY`). A config without `base_url` never
+`api_key_env` — default `RAPID_MLX_API_KEY`). Text-to-image rides
+`/v1/images/generations`; image-to-image rides `/v1/images/edits` (multipart:
+the attached picture plus the prompt), with the reference named by its upload id
+in the tool's description. A config without `base_url` never
 sees the tool, and a chat offers it only when `chat.kinds.<kind>.tools` lists it.
 The picture is stored through the uploads store, sent as a Telegram photo by the
 adapter, and linked by the web chat. `RAPID_MLX_TRUSTED_HOSTS` must include every

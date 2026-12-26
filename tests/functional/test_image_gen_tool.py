@@ -13,7 +13,7 @@ import httpx
 from airlie.config import load_config
 from airlie.config.schema import ImageGenSpec
 from airlie.serve.uploads import UploadStore
-from airlie.tools.image_gen import GenerateImage
+from airlie.tools.image_gen import GenerateImage, reference_uploads
 from airlie.tools.protocol import ToolContext
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,6 +66,67 @@ def test_a_refused_server_answer_is_an_error_the_model_reads(tmp_path: Path) -> 
     tool = GenerateImage(cfg, store, "u-1", transport=httpx.MockTransport(handler))
     result = asyncio.run(tool.run({"prompt": "a cat"}, ctx(tmp_path)))
     assert result.ok is False and "500" in result.output
+
+
+def seed(store: UploadStore, name: str, data: bytes, owner: str = "u-1") -> str:
+    async def chunks():
+        yield data
+
+    return asyncio.run(store.save(name, chunks(), owner)).id
+
+
+def test_reference_uploads_names_the_conversations_pictures_in_order(tmp_path: Path) -> None:
+    cfg = cfg_for(tmp_path)
+    store = UploadStore(tmp_path / "uploads", cfg.chat.attachments)
+    mine = seed(store, "cat.png", PNG)
+    theirs = seed(store, "dog.png", PNG, owner="u-2")
+    doc = seed(store, "notes.txt", b"hello")
+    groups = [
+        [{"type": "text", "text": "hi"}],
+        [{"type": "airlie_upload", "upload": mine}],
+        [{"type": "airlie_upload", "upload": theirs}],
+        [{"type": "airlie_upload", "upload": doc}],
+        [{"type": "airlie_upload", "upload": "0" * 32}],  # gone
+    ]
+    found = reference_uploads(groups, store, "u-1")
+    assert [u.id for u in found] == [mine]  # the other person's picture, a file and a gone id are not refs
+
+
+def test_an_edit_sends_the_reference_bytes_to_the_edits_endpoint(tmp_path: Path) -> None:
+    cfg = cfg_for(tmp_path)
+    store = UploadStore(tmp_path / "uploads", cfg.chat.attachments)
+    ref = seed(store, "cat.png", PNG)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(PNG).decode()}]})
+
+    refs = reference_uploads([[{"type": "airlie_upload", "upload": ref}]], store, "u-1")
+    tool = GenerateImage(cfg, store, "u-1", transport=httpx.MockTransport(handler), references=refs)
+    assert ref in tool.description  # the model learns the id here, nowhere else
+    result = asyncio.run(tool.run({"prompt": "make it a watercolor", "image": ref}, ctx(tmp_path)))
+    assert result.ok and "edited from reference" in result.output
+    assert seen[0].url.path == "/v1/images/edits"
+    assert seen[0].headers["content-type"].startswith("multipart/form-data")
+    assert PNG in seen[0].content
+
+
+def test_editing_an_attachment_that_is_not_yours_fails(tmp_path: Path) -> None:
+    cfg = cfg_for(tmp_path)
+    store = UploadStore(tmp_path / "uploads", cfg.chat.attachments)
+    theirs = seed(store, "dog.png", PNG, owner="u-2")
+    tool = GenerateImage(cfg, store, "u-1", transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    result = asyncio.run(tool.run({"prompt": "x", "image": theirs}, ctx(tmp_path)))
+    assert result.ok is False and "someone else" in result.output
+
+
+def test_editing_an_unknown_id_fails(tmp_path: Path) -> None:
+    cfg = cfg_for(tmp_path)
+    store = UploadStore(tmp_path / "uploads", cfg.chat.attachments)
+    tool = GenerateImage(cfg, store, "u-1", transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    result = asyncio.run(tool.run({"prompt": "x", "image": "0" * 32}, ctx(tmp_path)))
+    assert result.ok is False and "no attachment" in result.output
 
 
 def test_an_answer_without_a_picture_is_an_error(tmp_path: Path) -> None:
