@@ -1,4 +1,4 @@
-"""scripts/deploy_prod.py: releasing a stack that now holds two services.
+"""scripts/deploy_prod.py: releasing a stack that now holds three services.
 
 Nothing covered this script before, and the part that matters is the part a typo breaks silently: the
 compose rewrite and which services get recreated. `ssh` is replaced with a recorder, so nothing here
@@ -36,6 +36,8 @@ services:
   telegram:
     image: ghcr.io/weyenk/airlie@sha256:OLD
     command: ['airlie', 'telegram']
+  persistent:
+    image: postgres:16
 
 volumes:
   airlie-state:
@@ -66,7 +68,7 @@ def test_a_bad_digest_is_refused_before_anything_is_pulled(monkeypatch: pytest.M
     assert calls.commands == []
 
 
-def test_the_rewrite_gives_every_service_the_new_digest(
+def test_the_rewrite_gives_every_airlie_service_the_new_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stack = tmp_path / "stack"
@@ -75,7 +77,14 @@ def test_the_rewrite_gives_every_service_the_new_digest(
     compose.write_text(COMPOSE.replace("OLD", "b" * 64))
 
     captured: list[str] = []
-    monkeypatch.setattr(dp, "ssh", lambda cmd, host, key, timeout=300: captured.append(cmd) or "")
+
+    def capturing(cmd: str, host: str, key: str, timeout: int = 300) -> str:
+        captured.append(cmd)
+        # The postcondition: the stub simulates a box whose rewrite matched — what the sed program
+        # actually does is checked below, through real sed against a real file.
+        return "2" if cmd.startswith("grep -c") else ""
+
+    monkeypatch.setattr(dp, "ssh", capturing)
 
     dp.set_image("homenet", "", str(stack), NEW)
 
@@ -91,9 +100,11 @@ def test_the_rewrite_gives_every_service_the_new_digest(
         check=True,
     ).stdout
 
-    lines = [line for line in rewritten.splitlines() if line.strip().startswith("image:")]
-    assert len(lines) == 2
-    assert all(line.strip() == f"image: {NEW}" for line in lines)
+    airlie_lines = [line for line in rewritten.splitlines() if "ghcr.io/weyenk/airlie" in line]
+    assert len(airlie_lines) == 2
+    assert all(line.strip() == f"image: {NEW}" for line in airlie_lines)
+    # The persistent service's postgres:16 is not an airlie image and must ride out the deploy.
+    assert "image: postgres:16" in rewritten
     # An unanchored `s|image:.*|` would have rewritten that comment too, blanking out the warning
     # anyone reading the file relies on.
     assert "# image: lines like this one are rewritten by scripts/deploy_prod.py" in rewritten
@@ -109,7 +120,8 @@ def test_the_current_digest_greps_the_key_not_a_line_mentioning_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`grep 'image:'` would also match prose in this file; the anchor is what keeps the rollback
-    reference a digest."""
+    reference a digest — and the airlie prefix is what keeps it off the postgres:16 line, which
+    set_image never rewrites."""
     captured: list[str] = []
 
     def answering(cmd: str, host: str, key: str, timeout: int = 300) -> str:
@@ -121,20 +133,98 @@ def test_the_current_digest_greps_the_key_not_a_line_mentioning_it(
     dp.current_image("homenet", "", "/stack")
 
     assert "^[[:space:]]*image:" in captured[0]
+    assert re.escape(dp.IMAGE_PREFIX) in captured[0]
+
+
+def test_the_rollback_reference_is_the_airlie_line_even_when_postgres_comes_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stack file carries postgres:16 too. An unscoped first-image-line read is correct only
+    while the airlie service happens to come first; a reordered file would answer with a database
+    reference, and a failed deploy's rollback would pin serve to the Postgres image."""
+    box = Box()
+    monkeypatch.setattr(dp, "ssh", box)
+
+    assert dp.current_image("homenet", "", "/stack") == OLD
+
+
+def test_a_box_with_no_airlie_image_line_has_no_rollback_reference(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The handbuild box: the file names no ghcr reference, so there is nothing to roll back to.
+    The deploy refuses before it touches anything, instead of crashing on the empty grep."""
+    box = Box(no_airlie_line=True)
+
+    assert deploy(monkeypatch, box) == 2
+
+    assert box.recreated == []
+    assert not any("docker pull" in c for c in box.commands)
+    err = capsys.readouterr().err
+    assert "refusing" in err
+    assert "handbuild" in err
+
+
+def test_a_preflight_that_cannot_run_is_a_refusal_not_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A compose command over SSH dies on a missing ${VAR:?} stack entry — Portainer's own Env is
+    not what the script's compose reads. The discipline is a clean `refusing:` exit 2 naming the
+    variable, not an unhandled RuntimeError escaping main()."""
+
+    def exploding(cmd: str, host: str, key: str, timeout: int = 300) -> str:
+        if "config --services" in cmd:
+            raise RuntimeError(
+                "ssh homenet failed (1): ERROR: required variable AIRLIE_PERSISTENT_PASSWORD is "
+                "missing a value: set AIRLIE_PERSISTENT_PASSWORD"
+            )
+        return ""
+
+    monkeypatch.setattr(dp, "ssh", exploding)
+    monkeypatch.setattr(dp.sys, "argv", ["deploy_prod.py", "--digest", GOOD])
+
+    assert dp.main() == 2
+    err = capsys.readouterr().err
+    assert "refusing" in err
+    assert "AIRLIE_PERSISTENT_PASSWORD" in err
+
+
+def test_a_rewrite_the_pattern_misses_fails_loudly_instead_of_printing_ok(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The handbuild case: the box's airlie image line carries no ghcr prefix, the sed matches
+    nothing, and without the postcondition the deploy recreates the OLD image and prints ok — the
+    box runs the previous release while the script says the new one is live."""
+    box = Box(rewrite_matches=False)
+
+    assert deploy(monkeypatch, box) == 1
+
+    err = capsys.readouterr().err
+    assert "of 2 airlie image lines" in err
+    assert "rolled back" in err
+    assert box.image == OLD
+    # The first serve recreate never happened — the postcondition failed before it — and the
+    # rollback ran on the reference the file still names.
+    assert box.recreated == [("persistent", OLD), ("airlie", OLD), ("telegram", OLD)]
 
 
 class Box:
     """The NAS behind the ssh seam, as far as a deploy can tell: a compose file naming one image, serve
-    healthy or not on a given image, and an adapter whose state is read twice."""
+    healthy or not on a given image, and an adapter whose state is read twice.
+
+    `rewrite_matches=False` is a box whose airlie image line the sed pattern does not recognise (a
+    handbuild, a quoted value); `no_airlie_line=True` is the same box taken to its limit: no
+    airlie-prefixed line at all, so there is no rollback reference to read."""
 
     def __init__(
         self,
         *,
-        services: str = "airlie\ntelegram",
+        services: str = "airlie\ntelegram\npersistent",
         broken: tuple[str, ...] = (),
         up_fails_on: tuple[str, ...] = (),
         adapter: tuple[str, ...] = ("running 0",),
         adapter_up_fails: bool = False,
+        rewrite_matches: bool = True,
+        no_airlie_line: bool = False,
     ) -> None:
         self.image = OLD
         self.services = services
@@ -142,6 +232,8 @@ class Box:
         self.up_fails_on = up_fails_on
         self.adapter = list(adapter)
         self.adapter_up_fails = adapter_up_fails
+        self.rewrite_matches = rewrite_matches
+        self.no_airlie_line = no_airlie_line
         self.commands: list[str] = []
         self.recreated: list[tuple[str, str]] = []
 
@@ -149,12 +241,26 @@ class Box:
         self.commands.append(cmd)
         if "config --services" in cmd:
             return self.services
+        if cmd.startswith("grep -c"):
+            # The set_image postcondition: how many lines name the reference being pinned. The box
+            # answers from the image the file names now — after a rewrite that matched, that is the
+            # new reference on both airlie lines; after one that missed, the old one only.
+            found = re.search(r"grep -cF 'image: (\S+)'", cmd)
+            assert found, cmd
+            return "2" if found.group(1) == self.image else "0"
         if cmd.startswith("grep"):
-            return f"    image: {self.image}"
+            if self.no_airlie_line:
+                return ""
+            # The rollback read is scoped to the airlie prefix; an unscoped grep would answer with
+            # the file's first image line — postgres:16 in a file whose service order changed.
+            if re.escape(dp.IMAGE_PREFIX) in cmd:
+                return f"    image: {self.image}"
+            return "image: postgres:16"
         if "sed -i" in cmd:
             found = re.search(r"image: (\S+)\|'", cmd)
             assert found, cmd
-            self.image = found.group(1)
+            if self.rewrite_matches:
+                self.image = found.group(1)
         elif "compose up" in cmd:
             named = cmd.split("--no-deps ", 1)[1]
             self.recreated.append((named, self.image))
@@ -186,7 +292,8 @@ def test_serve_is_recreated_alone_and_the_adapter_after_it(
 
     assert deploy(monkeypatch, box) == 0
 
-    assert box.recreated == [("airlie", NEW), ("telegram", NEW)]
+    # Persistent first, while the file still names the old digest: its image is never rewritten.
+    assert box.recreated == [("persistent", OLD), ("airlie", NEW), ("telegram", NEW)]
     assert "airlie-telegram is running" in capsys.readouterr().out
 
 
@@ -200,7 +307,7 @@ def test_a_serve_that_does_not_come_up_rolls_both_services_back(
     assert deploy(monkeypatch, box) == 1
 
     assert box.image == OLD
-    assert box.recreated == [("airlie", NEW), ("airlie", OLD), ("telegram", OLD)]
+    assert box.recreated == [("persistent", OLD), ("airlie", NEW), ("airlie", OLD), ("telegram", OLD)]
     assert "rolled back" in capsys.readouterr().err
 
 
@@ -212,6 +319,23 @@ def test_a_rollback_that_fails_too_is_said_rather_than_raised(
     assert deploy(monkeypatch, box) == 1
 
     assert "ROLLBACK FAILED" in capsys.readouterr().err
+
+
+def test_a_persistent_that_cannot_be_recreated_is_said_without_failing_the_deploy(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The persistent recreate runs while the file still names the OLD image; its failure is a
+    WARNING, never fatal — serve's health is still the judge. Reducing the handler body to `pass`
+    keeps the deploy green but silent, which is the only thing this assertion catches."""
+    box = Box(up_fails_on=(OLD,))
+
+    assert deploy(monkeypatch, box) == 0
+
+    err = capsys.readouterr().err
+    assert "persistent did not recreate" in err
+    # Box records the recreate before raising, so the failed attempt is in the log anyway.
+    assert box.recreated[0] == ("persistent", OLD)
+    assert box.image == NEW
 
 
 def test_a_compose_file_without_the_adapter_is_refused_before_it_is_touched(

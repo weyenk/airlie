@@ -177,6 +177,16 @@ chat:
     video_max_frames: 32
     video_frame_px: 448
 
+# ---- Persistent ----------------------------------------------------------------------------------------------------
+# The persistent bot's store, owned by airlie rather than any one interface (src/airlie/persistent).
+# The Postgres service in this stack's docker-compose.yml holds it; the DSN arrives as the
+# AIRLIE_PERSISTENT_DSN stack Env entry, never a value in this file. Telegram is one front end
+# for it — identity rows bind (channel, external id) to an airlie person; memory rows are each
+# person's own opaque payloads. Disabled (the default) until a DSN exists, so this enables it only
+# because the stack guarantees one.
+persistent:
+  enabled: true
+
 # ---- Telegram -------------------------------------------------------------------------------------------------------
 # Read by the stack's `telegram` service (docs/integrations/telegram.md), which is a separate container
 # running `airlie telegram` against this same file. Polling: no public URL, so no webhook secret and

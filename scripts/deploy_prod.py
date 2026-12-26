@@ -46,7 +46,10 @@ PULL_TIMEOUT_S = 1800  # a multi-GB image (torch included) can take well over 5 
 # --no-deps, so an unhealthy serve would fail the command itself instead of reaching the health check.
 SERVE_SERVICE = "airlie"
 ADAPTER_SERVICE = "telegram"
-SERVICES = (SERVE_SERVICE, ADAPTER_SERVICE)
+# The persistent Postgres service. It is not an airlie image, so set_image never rewrites its line;
+# it sits here for the missing-service check and is recreated before serve on every deploy.
+PERSISTENT_SERVICE = "persistent"
+SERVICES = (SERVE_SERVICE, ADAPTER_SERVICE, PERSISTENT_SERVICE)
 ADAPTER_CONTAINER = "airlie-telegram"
 ADAPTER_SETTLE_S = 20  # long enough for a bad token or config to have crashed the adapter once
 SSH_ERRORS = (RuntimeError, subprocess.TimeoutExpired)
@@ -64,28 +67,54 @@ def ssh(cmd: str, host: str, key: str, timeout: int = 300) -> str:
     return result.stdout.strip()
 
 
-def current_image(host: str, key: str, stack_dir: str) -> str:
-    """The image reference the compose file currently names (the digest running now).
+def current_image(host: str, key: str, stack_dir: str) -> str | None:
+    """The image reference the compose file currently names for the airlie services (the digest
+    running now), or None when the file carries no airlie-image line — a box still on a handbuild.
 
-    Either service's line answers, because `set_image` gives every one of them the same reference.
+    Scoped to the airlie prefix: the stack also carries `postgres:16`, which `set_image` never
+    rewrites, so an unscoped first-image-line read answers with a database reference the moment the
+    file's service order changes — and the rollback would then pin serve to the Postgres image.
     """
-    line = ssh(f"grep -E '^[[:space:]]*image:' {stack_dir}/{COMPOSE_FILE} | head -1", host, key)
+    line = ssh(
+        f"grep -E '^[[:space:]]*image: {re.escape(IMAGE_PREFIX)}' {stack_dir}/{COMPOSE_FILE} | head -1",
+        host,
+        key,
+    )
+    if not line:
+        return None
     return line.split("image:", 1)[1].strip().strip("\"'")
 
 
 def set_image(host: str, key: str, stack_dir: str, reference: str) -> None:
-    """Point every ``image:`` line in the compose file at `reference`, keeping each line's indentation.
+    """Point every airlie ``image:`` line in the compose file at `reference`, keeping each line's
+    indentation.
 
-    Rewriting all of them is the point: serve and the Telegram adapter are the same wheel in the same
-    image, and a stack that mixed a new serve with a stale adapter would have deployed half a release.
-    The pattern is anchored to the key at the start of a line — the file explains its own image choices
-    in comments, and prose must not be swept up with the pin.
+    Only airlie-image lines are rewritten: serve and the Telegram adapter are the same wheel in the
+    same image, and a stack that mixed a new serve with a stale adapter would have deployed half a
+    release. The `persistent` service's `postgres:16` line is not an airlie image and must keep its
+    own tag — an unscoped rewrite would pin Postgres to a release digest it never had. The pattern
+    is anchored to the key at the start of a line — the file explains its own image choices in
+    comments, and prose must not be swept up with the pin.
+
+    The postcondition is the guard against a silent no-op: a line the pattern does not recognise (a
+    handbuild, a quoted value, a foreign registry) survives the rewrite, and without the check the
+    deploy recreates the OLD image and prints ok. Both airlie services must name the new reference
+    before anything is recreated.
     """
     ssh(
-        f"sed -i -E 's|^([[:space:]]*)image:.*|\\1image: {reference}|' {stack_dir}/{COMPOSE_FILE}",
+        f"sed -i -E 's|^([[:space:]]*)image: ghcr\\.io/weyenk/airlie.*|\\1image: {reference}|' "
+        f"{stack_dir}/{COMPOSE_FILE}",
         host,
         key,
     )
+    pinned = ssh(f"grep -cF 'image: {reference}' {stack_dir}/{COMPOSE_FILE} || true", host, key)
+    count = int(pinned.strip() or 0)
+    if count < 2:
+        raise RuntimeError(
+            f"{stack_dir}/{COMPOSE_FILE} on {host} names {reference} on {count} of 2 airlie image "
+            "lines — the rewrite missed some (handbuild, quoted or foreign-registry line?); "
+            "fix the file by hand and redeploy"
+        )
 
 
 def missing_services(host: str, key: str, stack_dir: str) -> list[str]:
@@ -130,6 +159,17 @@ def adapter_stays_up(host: str, key: str) -> bool:
     before = adapter_state(host, key)
     time.sleep(ADAPTER_SETTLE_S)
     return before[0] == "running" and adapter_state(host, key) == before
+
+
+def release_persistent(host: str, key: str, stack_dir: str) -> None:
+    """Recreate the persistent Postgres service before serve. Reported, never fatal: it holds no
+    release image, so a failed recreate leaves the old database running and serve's health check is
+    still the judge. A fresh `up -d --no-deps` on an already-running container is a no-op."""
+    try:
+        recreate(host, key, stack_dir, PERSISTENT_SERVICE)
+        print(f"[deploy] {PERSISTENT_SERVICE} is running")
+    except SSH_ERRORS as e:
+        print(f"[deploy] WARNING: {PERSISTENT_SERVICE} did not recreate — {e}", file=sys.stderr)
 
 
 def release_adapter(host: str, key: str, stack_dir: str) -> None:
@@ -190,7 +230,15 @@ def main() -> int:
 
     # Before anything is written: a recreate that fails on an old compose file would leave the file
     # naming a digest that never ran, and the next deploy would take that for its rollback target.
-    missing = missing_services(host, key, stack_dir)
+    # The preflight itself runs compose over SSH, and a missing ${VAR:?} stack entry kills that
+    # command — a clean refusal is the discipline here, not a traceback (Portainer's own Env is not
+    # what the script's compose reads; see deploy/homenet/README.md).
+    try:
+        missing = missing_services(host, key, stack_dir)
+        previous = current_image(host, key, stack_dir)
+    except SSH_ERRORS as e:
+        print(f"refusing: compose preflight failed on {host}: {e}", file=sys.stderr)
+        return 2
     if missing:
         print(
             f"refusing: {stack_dir}/{COMPOSE_FILE} on {host} defines no service {', '.join(missing)}; "
@@ -199,13 +247,22 @@ def main() -> int:
         )
         return 2
 
-    previous = current_image(host, key, stack_dir)
+    if previous is None:
+        print(
+            f"refusing: {stack_dir}/{COMPOSE_FILE} on {host} names no {IMAGE_PREFIX} image line — "
+            "the box may run a handbuild, and the script can neither rewrite nor roll back to a "
+            "reference it does not recognise; point the airlie image lines at a registry reference "
+            "first",
+            file=sys.stderr,
+        )
+        return 2
     print(f"[deploy] currently running: {previous}")
 
     print(f"[deploy] pulling {image} ...")
     ssh(f"docker pull {image}", host, key, timeout=PULL_TIMEOUT_S)
 
     print("[deploy] swapping the compose image and recreating ...")
+    release_persistent(host, key, stack_dir)
     if release_serve(host, key, stack_dir, image):
         print(f"[deploy] ok — {host} now runs {image}")
         release_adapter(host, key, stack_dir)

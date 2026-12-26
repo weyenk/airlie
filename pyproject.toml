@@ -39,6 +39,7 @@ dependencies = [
     "py-vapid>=1.9.6",
     "http-ece>=1.2.1",
     "cryptography>=50.0.2",
+    "psycopg[binary]>=3.2",
 ]
 
 [project.scripts]
