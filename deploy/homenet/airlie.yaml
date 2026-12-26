@@ -5,10 +5,11 @@
 # /etc/airlie/prompts (the stack's ./prompts bind mount). Role prompt paths resolve against this
 # file's directory, so `prompts/roles/<name>.md` reads /etc/airlie/prompts/roles/<name>.md.
 #
-# This is the serve container's config: it runs `airlie serve` (the web app, chat, board, runs),
-# not the studio's team/story roles. The chat role is what the web app's Chat uses; the personas it
-# offers are the other roles listed under chat.personas. Engine base_url and api_key come from the
-# environment (stack Env entries), expanded at load; an unset base_url is a load error.
+# This is the config both containers read: `airlie` runs serve (the web app, chat, board, runs) and
+# `telegram` runs the Telegram adapter against it — not the studio's team/story roles. The chat role is
+# what the web app's Chat uses; the roles a person may address with @name are listed under chat.agents.
+# Engine base_url and api_key come from the environment (stack Env entries), expanded at load; an unset
+# base_url is a load error, which is why the adapter container is given them too.
 
 version: 1
 
@@ -21,8 +22,8 @@ models:
     label: Qwen4 35B · 262k
   Qwen3.8-Flash-Next-oQ3h-mtp:
     label: Qwen3.8 Flash
-  Inkling-2-Mini-oQ3h-mtp:
-    label: Inkling 2 Mini
+  Muse-Glimmer-1.5-30B-oQ4e:
+    label: Muse Glimmer 1.5
   NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp:
     label: NemoChonk Nano
   "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp:262k":
@@ -48,7 +49,7 @@ engines:
       - Qwen4-35B-A3B-oQ4e-mtp
       - Qwen4-35B-A3B-oQ4e-mtp:262k
       - Qwen3.8-Flash-Next-oQ3h-mtp
-      - Inkling-2-Mini-oQ3h-mtp
+      - Muse-Glimmer-1.5-30B-oQ4e
       - NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp
       - NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp:262k
       - Qwen3-4B-Instruct-2507-4bit
@@ -160,8 +161,10 @@ boxes:
     api_key_env: PORTAINER_API_KEY
 
 # ---- Chat -----------------------------------------------------------------------------------------------------------
+# `agents` are the roles a person may address with `@name` in the web chat; the chat model routes the
+# question to the one addressed, which answers on its own prompt and model. Each must be a role above.
 chat:
-  personas: [architect, reviewer, product]
+  agents: [architect, reviewer, product]
   attachments:
     max_image_mb: 20
     max_video_mb: 100
@@ -173,3 +176,39 @@ chat:
     video_fps: 1.0
     video_max_frames: 32
     video_frame_px: 448
+
+# ---- Telegram -------------------------------------------------------------------------------------------------------
+# Read by the stack's `telegram` service (docs/integrations/telegram.md), which is a separate container
+# running `airlie telegram` against this same file. Polling: no public URL, so no webhook secret and
+# nothing for Caddy to route. serve_url names the service on the stack's network — 127.0.0.1 in that
+# container is the container itself, and every request would fail to connect.
+#
+# Fill in both ids before anyone sends a message. telegram_user_id is the number Telegram assigns to
+# that account (send /start to @userinfobot); airlie_user_id is the id `airlie auth users` prints
+# against this serve. An unlisted sender is simply told the account is not linked, so a placeholder
+# here starts the container without handing anyone a turn.
+#
+# The bot token never appears in this file: it is the AIRLIE_TELEGRAM_BOT_TOKEN stack Env entry. It
+# must be a bot of airlie's own. A second poller on a token some other channel already long-polls does
+# not queue politely — Telegram answers one of them with a 409 and the updates split.
+telegram:
+  enabled: true
+  serve_url: http://airlie:8090
+  users:
+    - telegram_user_id: REPLACE_ME
+      airlie_user_id: REPLACE_ME
+  audio:
+    # Voice notes are pointed at, not guessed. Left as they are, the bot tells a sender voice notes are
+    # not configured — which is the behavior, not an oversight: airlie never assumes an endpoint, so a
+    # recording is never shipped somewhere nobody chose.
+    #
+    # To turn them on, on the box (not here — this file is in git, and real endpoints are not): set
+    # provider to `openai_transcription`, base_url to the transcription engine's OpenAI-compatible root
+    # (`http://<engine's LAN address>:8000/v1` — same LAN-only constraint as AIRLIE_WORKFLOW_BASE_URL,
+    # because this container is not Tailscale-aware; the /v1 is added when you leave it off), and model
+    # to a name that engine serves. A key, if the engine wants one, goes in the
+    # AIRLIE_TELEGRAM_AUDIO_API_KEY Env entry and never in this file. Details:
+    # docs/integrations/telegram.md §Voice notes.
+    provider: ""
+    model: ""
+    base_url: ""

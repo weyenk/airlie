@@ -9,8 +9,8 @@ import asyncio
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import suppress
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import aclosing, asynccontextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -28,6 +28,7 @@ from airlie.chat.confirm import Answered, Approval, Confirmations, answered_note
 from airlie.chat.engine_probe import EngineOffline
 from airlie.chat.hooks import Hooks, TurnContext, TurnRefused
 from airlie.chat.kinds import ChatKind, KindUnavailable, registry_for
+from airlie.chat.replay import Replay
 from airlie.chat.repo_session import NoAccess, RepoSessions, session_branch, valid_repo
 from airlie.chat.repo_tools import RepoChat
 from airlie.chat.stream import DONE, STREAM_HEADERS, sse
@@ -301,10 +302,14 @@ def error(message: str, status: int) -> JSONResponse:
 
 @dataclass
 class Running:
-    """One turn in flight: the handle that stops it and an event set once the turn's cleanup has run."""
+    """One turn in flight: the handle that stops it, an event set once the turn's cleanup has run, and the
+    chunks it has sent."""
 
     handle: TurnHandle = field(default_factory=TurnHandle)
     done: asyncio.Event = field(default_factory=asyncio.Event)
+    replay: Replay = field(default_factory=Replay)
+    """Every chunk of this turn, from its first, so a client that comes back (a reload, another tab) can read
+    the reply where it left off; `Busy.release` closes it when the thread is free again."""
 
 
 class Busy:
@@ -340,30 +345,43 @@ class Busy:
     def release(self, thread_id: str) -> None:
         turn = self._turns.pop(thread_id, None)
         if turn is not None:
+            turn.replay.close()  # whoever is reading along gets what was said, and then the end
             turn.done.set()
 
 
 class TurnStream(StreamingResponse):
-    """The turn's response. `cleanup` runs however the response ends, also when the body never started (a
-    client that dropped as the headers went out); a body that started runs it itself once the turn is over."""
+    """The turn's response. A client that goes away takes neither its message nor the reply along, whenever it
+    goes: before the body started (while the engine was probed, or as the headers went out) the turn runs
+    unread; while a chunk was being sent, the body is closed here and waits for its turn to end. `cleanup`
+    runs however the response ends; a body that started runs it itself once the turn is over."""
 
     def __init__(
         self,
-        content: AsyncIterator[str],
+        content: AsyncGenerator[str, None],
         cleanup: Callable[[], Awaitable[None]],
         started: list[bool],
+        handle: TurnHandle,
         **kw: Any,
     ) -> None:
         super().__init__(content, **kw)
+        self._content = content
         self._cleanup = cleanup
         self._started = started
+        self._handle = handle
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
-            if not self._started[0]:
-                await self._cleanup()
+            with anyio.CancelScope(shield=True):
+                try:
+                    if not self._started[0]:
+                        self._handle.unread = True
+                        async for _ in self._content:
+                            pass
+                    await self._content.aclose()
+                finally:
+                    await self._cleanup()
 
 
 def chat_router(
@@ -403,7 +421,7 @@ def chat_router(
     them). `start_story` starts a story card's story on the board. A chat's model is one of the engine's
     live model ids (`live_ids`; the catalog's names when it cannot be asked) that `allowlist` has not
     switched off. `chat_slot`, when given, is what a turn awaits (with its thread's id) for one of the
-    system's run slots before it streams: it may pause a board run to make room or wait for one, and the
+    system's run slots before it replies: it may pause a board run to make room or wait for one, and the
     slot is released when the turn ends."""
     router = APIRouter()
     background = background if background is not None else set()
@@ -750,13 +768,16 @@ def chat_router(
                     mark_answered(m.parts, answers)
                 publish("chat", None)
 
-        async def stream() -> AsyncIterator[str]:
+        @asynccontextmanager
+        async def run_slot() -> AsyncIterator[None]:
+            assert chat_slot is not None
+            async with await chat_slot(thread.id):  # may pause a board run, or wait for a slot
+                yield
+
+        async def stream() -> AsyncGenerator[str, None]:
             started[0] = True
-            lease: ChatLease | None = None
             try:
-                if chat_slot is not None:
-                    lease = await chat_slot(thread.id)  # may pause a board run, or wait for a slot
-                async for chunk in run_turn(
+                said = run_turn(
                     TurnRequest(
                         thread,
                         stored,
@@ -784,23 +805,28 @@ def chat_router(
                     clock=clock,
                     status=manager.status,
                     handle=turn.handle,
+                    replay=turn.replay,
+                    slot=run_slot if chat_slot is not None else None,
                     around=around,
                     around_status=chat.vm_name if chat is not None else None,
-                ):
-                    yield chunk
+                )
+                async with aclosing(said):  # closed with this body: the cleanup below comes after the turn
+                    async for chunk in said:
+                        yield chunk
             except Exception as e:  # after the first byte a failure is a chunk, not a status
                 log.exception("chat turn %s failed", thread.id)
-                yield sse({"type": "error", "errorText": f"{type(e).__name__}: {e}"})
-                yield DONE
+                for chunk in (sse({"type": "error", "errorText": f"{type(e).__name__}: {e}"}), DONE):
+                    turn.replay.append(chunk)
+                    yield chunk
             finally:
                 with anyio.CancelScope(
                     shield=True
                 ):  # also when the response was cancelled as the client left
-                    if lease is not None:
-                        await lease.release()
                     await cleanup()
 
-        return TurnStream(stream(), cleanup, started, media_type="text/event-stream", headers=STREAM_HEADERS)
+        return TurnStream(
+            stream(), cleanup, started, turn.handle, media_type="text/event-stream", headers=STREAM_HEADERS
+        )
 
     async def may_prewarm(owner: str, thread_id: str, repo: str) -> bool:
         """A repository the person may pin, and fewer than `boxes.prewarm_max_per_person` of their chats
@@ -1156,6 +1182,25 @@ def chat_router(
                 else cfg.chat.kinds.plain.ask_first
             ),
         }
+
+    @router.get("/v1/airlie/chat/threads/{thread_id}/stream")
+    async def thread_stream(thread_id: str, request: Request) -> Any:
+        """The turn this thread is running, from its very first chunk: the way back in for a client that lost
+        its stream (a reload, another tab, another device). It reads what it missed and then whatever comes,
+        to the turn's end. 204 when no turn is running, so the caller reads the saved thread instead. Reading
+        along neither starts nor stops the turn, and a reader that goes away is not a disconnect of its own:
+        only the turn's first stream and Stop have anything to say about that."""
+        principal = principal_of(request)
+        if principal is None:
+            return error("not signed in", 401)
+        try:
+            threads.get(thread_id, principal.user_id)
+        except ThreadNotFound:
+            return error("no such thread", 404)
+        turn = busy.get(thread_id)
+        if turn is None:
+            return Response(status_code=204)
+        return StreamingResponse(turn.replay.follow(), media_type="text/event-stream", headers=STREAM_HEADERS)
 
     @router.post("/v1/airlie/chat/threads/{thread_id}/stop")
     async def stop_thread(thread_id: str, request: Request) -> Any:

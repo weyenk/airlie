@@ -51,10 +51,14 @@ standard chunks (`start`, `start-step`, `text-*`, `reasoning-*`, `tool-input-*`,
 | `GET /v1/airlie/chat/options` | the models you can pick (`{id, label}`: live upstream ids that are allowed in airlie), the model a new chat starts with (`default`), and the agents (`{id, label}`: the roles in `chat.agents`) |
 | `DELETE /v1/airlie/chat/threads/{id}` | 204; 409 while a turn is running; 404 |
 | `POST /v1/airlie/chat/threads/{id}/stop` | cancels the running turn and saves the partial reply as `interrupted`; 204 (also when nothing is running); 404 |
+| `GET /v1/airlie/chat/threads/{id}/stream` | the turn that thread is running, replayed from its first chunk and followed to its end (a turn that goes on with a stored message after a permission answer: that message's parts first); 204 when no turn is running, 401, 404 |
 
 A client that disconnects does not stop the turn: it finishes, is saved to the thread and notifies `on_finish`.
 Stop is the explicit call above. Threads live on the server (sqlite, per signed-in person), so a reload or another
-device reads the same conversation.
+device reads the same conversation — and a conversation that is mid-turn is not left behind: the person's message is
+written before the turn's first chunk (and before it waits for a run slot), and every chunk the turn sends is kept until it ends (`chat/replay.py`), so a
+client that comes back reads `…/threads/{id}/stream` and watches the same reply go on. The Studio store does that on
+its own when the thread it opens says `running`.
 
 **Model and agents.** The Composer has a model dropdown, saved on the thread, and you address an agent by typing
 `@name`. An agent is a role from `chat.agents`: naming one puts it in the chat model's prompt as a roster and makes

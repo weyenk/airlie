@@ -23,7 +23,7 @@ engines:
       - Qwen4-35B-A3B-oQ4e-mtp
       - Qwen4-35B-A3B-oQ4e-mtp:262k
       - Qwen3.8-Flash-Next-oQ3h-mtp
-      - Inkling-2-Mini-oQ3h-mtp
+      - Muse-Glimmer-1.5-30B-oQ4e
       - NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp
       - NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp:262k
       - Qwen3-4B-Instruct-2507-4bit

@@ -1,7 +1,10 @@
 """The AI SDK UI message stream encoder."""
 
 import json
+import random
 from typing import Any
+
+import pytest
 
 from airlie.chat.stream import DONE, STREAM_HEADERS, StreamWriter, sse
 
@@ -186,3 +189,80 @@ def test_an_approval_request_leaves_an_open_text_part_open() -> None:
 
     assert [c["type"] for c in request] == ["tool-approval-request"]
     assert [c["type"] for c in after] == ["text-delta"]
+
+
+def rebuilt(events: list[str]) -> list[dict[str, Any]]:
+    """The parts a client that starts from nothing makes of these chunks, as the thread stores them."""
+    parts: list[dict[str, Any]] = []
+    by_id: dict[str, dict[str, Any]] = {}
+    for c in chunks(events):
+        kind = c["type"]
+        if kind in ("text-start", "reasoning-start"):
+            by_id[c["id"]] = {"type": kind.removesuffix("-start"), "text": ""}
+            parts.append(by_id[c["id"]])
+        elif kind in ("text-delta", "reasoning-delta"):
+            by_id[c["id"]]["text"] += c["delta"]
+        elif kind == "start-step":
+            parts.append({"type": "step-start"})
+        elif kind == "tool-input-start":
+            by_id[c["toolCallId"]] = {"type": f"tool-{c['toolName']}", "toolCallId": c["toolCallId"]}
+            parts.append(by_id[c["toolCallId"]])
+        elif kind == "tool-input-available":
+            by_id[c["toolCallId"]]["input"] = c["input"]
+        elif kind == "tool-input-error":
+            by_id[c["toolCallId"]].update(rawInput=c["input"], state="output-error", errorText=c["errorText"])
+        elif kind == "tool-output-available":
+            by_id[c["toolCallId"]].update(state="output-available", output=c["output"])
+        elif kind == "tool-output-error":
+            by_id[c["toolCallId"]].update(state="output-error", errorText=c["errorText"])
+        elif kind == "tool-approval-request":
+            call = by_id[c["toolCallId"]]
+            call.update(state="approval-requested", approval={"id": c["approvalId"]})
+            by_id[c["approvalId"]] = call
+        elif kind == "tool-approval-response":
+            by_id[c["approvalId"]]["state"] = "approval-responded"
+            by_id[c["approvalId"]]["approval"]["approved"] = c["approved"]
+        elif kind.startswith("data-"):
+            parts.append({k: c[k] for k in ("type", "id", "data") if k in c})
+    return parts
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_the_chunks_of_saved_parts_rebuild_those_parts(seed: int) -> None:
+    """Whatever a message holds, a client that has only the stream ends with the parts the thread has, and
+    what the turn adds next starts a step of its own."""
+    rng = random.Random(seed)
+
+    def part(n: int) -> dict[str, Any]:
+        said = f"words {rng.random()}\nand more"
+        call = {"type": "tool-shell", "toolCallId": f"c{n}", "input": {"cmd": said}}
+        asked = {**call, "state": "approval-requested", "errorText": said, "approval": {"id": f"ap{n}"}}
+        answer = {"id": f"ap{n}", "approved": rng.random() < 0.5}
+        return rng.choice(
+            [
+                {"type": "text", "text": said},
+                {"type": "reasoning", "text": said},
+                {"type": "step-start"},
+                {**call, "state": "output-available", "output": said},
+                {**call, "state": "output-error", "errorText": said},
+                {
+                    "type": "tool-shell",
+                    "toolCallId": f"c{n}",
+                    "rawInput": '{"cmd": ',
+                    "state": "output-error",
+                    "errorText": said,
+                },
+                asked,
+                {**asked, "state": "approval-responded", "approval": answer},
+                {"type": "data-approval", "id": f"ap{n}", "data": {"id": f"ap{n}", "tool": "shell"}},
+                {"type": "data-todos", "data": [{"id": "1", "text": said}]},
+            ]
+        )
+
+    parts = [part(n) for n in range(rng.randint(1, 12))]
+
+    assert rebuilt(StreamWriter("m").saved(parts)) == [*parts, {"type": "step-start"}]
+
+
+def test_a_message_with_no_saved_parts_adds_no_chunks() -> None:
+    assert StreamWriter("m").saved([]) == []

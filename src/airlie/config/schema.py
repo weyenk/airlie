@@ -590,17 +590,99 @@ class TelegramUserSpec(Strict):
 
 
 class TelegramAudioSpec(Strict):
-    """Voice notes a Telegram sender's microphone captures: transcribed by the adapter's own engine seam
-    before the turn runs, so the model receives text like any typed message."""
+    """Voice notes a Telegram sender's microphone captures: transcribed before the turn runs, so the
+    model receives text like any typed message."""
 
     provider: str = Field(
         default="",
         description="media provider name from airlie.media.providers (an OpenAI-compatible transcription "
         "engine); empty (default) refuses voice notes with a message instead of failing mid-turn",
     )
-    model: str = Field(default="", description="the engine's transcription model name")
-    base_url: str = Field(default="", description="override the engine's endpoint for this provider")
-    api_key_env: str = Field(default="AIRLIE_TELEGRAM_AUDIO_API_KEY", description="env var holding the key")
+    model: str = Field(
+        default="",
+        description="the transcription model the engine is asked for; sent only when set, so an engine "
+        "holding its own default can be left unconfigured",
+    )
+    base_url: str = Field(
+        default="",
+        description="the engine's OpenAI-compatible root, e.g. http://engine:8000/v1 (the /v1 "
+        "suffix is added when absent). Required once provider is set: no endpoint is assumed, so voice "
+        "audio never leaves for a default cloud API by accident",
+    )
+    api_key_env: str = Field(
+        default="AIRLIE_TELEGRAM_AUDIO_API_KEY",
+        description="name of the variable holding the bearer token for base_url, read from the process "
+        "environment or telegram.env like the bot token; unset means the endpoint needs none",
+    )
+
+
+class TelegramTopicsSpec(Strict):
+    """Forum topics: a shared chat can run one airlie thread per topic of a forum."""
+
+    enabled: bool = True
+
+
+class TelegramRichSpec(Strict):
+    """Rich messages: replies go out as Telegram rich messages, so headings, tables and emphasis render.
+
+    A rich refusal always falls back to the plain send, so leaving it on cannot cost an answer."""
+
+    enabled: bool = True
+
+
+class TelegramGuestSpec(Strict):
+    """Guest mode: answering a mention in a chat the bot is not a member of."""
+
+    enabled: bool = True
+
+
+class TelegramInlineSpec(Strict):
+    """Inline mode: answering `@bot question` typed in any chat."""
+
+    enabled: bool = True
+
+
+class TelegramBot2BotSpec(Strict):
+    """Bot-to-bot updates: what the adapter does with messages sent by other bots."""
+
+    enabled: bool = True
+    allowed_bots: list[str] = Field(
+        default_factory=list,
+        description="bot usernames without '@'; empty (the default) means no bot sender is ever acted on",
+    )
+    max_replies_per_hour: int = 60
+    max_depth: int = 4
+    depth_idle_s: float = Field(
+        default=600.0, ge=0.0, description="a bot-to-bot chain idle this long starts over; 0 never"
+    )
+
+
+class TelegramManagedSpec(Strict):
+    """Managed bots: bots a linked person places under this bot's management; each answers its owner."""
+
+    enabled: bool = True
+
+
+class TelegramBusinessSpec(Strict):
+    """Business chats: the bot connected to a business account, answering on its behalf."""
+
+    enabled: bool = False
+    auto_reply: bool = Field(
+        default=False,
+        description="send replies to customers without the owner approving each draft (default: ask first)",
+    )
+    mutation_actions: list[str] = Field(
+        default_factory=list,
+        description="business mutation actions the bot may take on the account's behalf; empty (the "
+        "default) allows none",
+    )
+
+
+class TelegramMiniAppSpec(Strict):
+    """Mini apps: web apps attached to the bot, answered through the prepared-message methods."""
+
+    enabled: bool = False
+    url: str = ""
 
 
 class TelegramSpec(Strict):
@@ -634,6 +716,14 @@ class TelegramSpec(Strict):
     )
     users: list[TelegramUserSpec] = Field(default_factory=list)
     audio: TelegramAudioSpec = Field(default_factory=TelegramAudioSpec)
+    topics: TelegramTopicsSpec = Field(default_factory=TelegramTopicsSpec)
+    rich: TelegramRichSpec = Field(default_factory=TelegramRichSpec)
+    guest: TelegramGuestSpec = Field(default_factory=TelegramGuestSpec)
+    inline: TelegramInlineSpec = Field(default_factory=TelegramInlineSpec)
+    bot2bot: TelegramBot2BotSpec = Field(default_factory=TelegramBot2BotSpec)
+    managed: TelegramManagedSpec = Field(default_factory=TelegramManagedSpec)
+    business: TelegramBusinessSpec = Field(default_factory=TelegramBusinessSpec)
+    miniapp: TelegramMiniAppSpec = Field(default_factory=TelegramMiniAppSpec)
 
 
 class BridgeSpec(Strict):

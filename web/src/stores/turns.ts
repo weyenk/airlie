@@ -1,6 +1,7 @@
 // Chat turns on the AI SDK: one `Chat` per session (`@ai-sdk/vue`) over `POST /v1/airlie/chat/turn`, which answers with
 // the UI message stream. The store adds what the SDK does not know: a stream cut without `finish`, the engine's waiting
-// line, a refused answer, the context readout, and the saved thread read back after a cut.
+// line, a refused answer, the context readout, the saved thread read back after a cut, and the way back onto a turn the
+// server is still running (its stream, replayed) when this page never had one.
 
 import { Chat } from "@ai-sdk/vue";
 import { DefaultChatTransport } from "ai";
@@ -15,6 +16,8 @@ import type { SendOptions } from "./chat";
 import { useFeedStore } from "./feed";
 
 const TURN = "/v1/airlie/chat/turn";
+/** Where a client that lost its stream comes back to it: the server replays the turn it is still running. */
+const streamOf = (id: string): string => `/v1/airlie/chat/threads/${encodeURIComponent(id)}/stream`;
 export const INTERRUPTED = "interrupted: the connection was cut before this call finished";
 /** How long a refused answer's reason stays on its prompt (the buttons stay beside it). */
 export const REFUSED_MS = 6000;
@@ -171,12 +174,17 @@ export const useTurns = defineStore("turns", () => {
         const [read, passed] = response.body.tee();
         s.scan = (async () => {
           let done = false;
+          let empty = true;
           try {
-            for await (const event of sseEvents(read)) if (event === "[DONE]") done = true;
+            for await (const event of sseEvents(read)) {
+              empty = false;
+              if (event === "[DONE]") done = true;
+            }
           } catch {
-            // the connection failed: no [DONE]
+            return done; // the connection failed: no [DONE]
           }
-          return done;
+          // coming back (the one GET) to a turn that ended before it said a word: nothing was cut
+          return done || (empty && init?.method === "GET");
         })();
         return new Response(passed, { status: response.status, headers: response.headers });
       },
@@ -196,6 +204,9 @@ export const useTurns = defineStore("turns", () => {
           },
         };
       },
+      // The SDK's reconnect would ask the turn route (`<api>/<id>/stream`); what a thread's own reads answer
+      // is the thread route, so send it there.
+      prepareReconnectToStreamRequest: ({ id }) => ({ api: streamOf(id) }),
     });
   }
 
@@ -239,9 +250,16 @@ export const useTurns = defineStore("turns", () => {
       },
     });
     chats.set(session.id, chat);
-    s.loading = load(session.id).catch((e: unknown) => {
-      s.loadError = e instanceof Error ? e : new Error(String(e));
-    });
+    s.loading = load(session.id)
+      .then((detail) => {
+        // the server still runs a turn this page never saw (a reload, another tab, another device): the way
+        // back onto it is its stream, not a thread that looks like it stopped
+        // (unless its Chat was dropped while the read was on its way: a sign-out, a deleted chat)
+        if (detail?.running && chats.get(session.id) === chat) void resume(session.id);
+      })
+      .catch((e: unknown) => {
+        s.loadError = e instanceof Error ? e : new Error(String(e));
+      });
     return chat;
   }
 
@@ -280,6 +298,21 @@ export const useTurns = defineStore("turns", () => {
       await chat.stop();
     }
     await load(id).catch(() => undefined);
+  }
+
+  /** Back onto a turn the server is still running: the stream is replayed from its start and then followed,
+   * so a page that comes back reads the reply where it left off instead of a thread that looks like it
+   * stopped. When the turn ended in the moment between the history read and this one there is nothing to
+   * attach to (the server answers 204); the read after it finds the saved reply. */
+  async function resume(id: string): Promise<void> {
+    const { chat, s } = existing(id);
+    begin(s);
+    try {
+      await chat.resumeStream();
+    } catch {
+      // cut again: what the server saved is read below, as after any cut
+    }
+    await settle(id);
   }
 
   /** Resend the newest message of the person's (its own id: the server keeps it once). */
