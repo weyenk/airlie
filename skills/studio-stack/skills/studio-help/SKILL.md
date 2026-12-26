@@ -43,7 +43,7 @@ Only `/setup-studio` loads from the user's words. Offer to word their first prom
 
 If cost is the worry, say where the tokens go and how to spend fewer. Studio Stack spends extra tokens on subagents and review panels. A role set to `auto` or `inherit-parent` runs on the chat's model. A shorter panel list runs fewer subagents. Save `/studio-mode` for work that needs rigor.
 
-Studio Stack runs inside Airlie chat. A plain chat is read-only: load skills, search the web, and write the answer inline. A repository chat can read and change its checkout, and its `task` tool can hand work to a role. A subagent has no `skill` tool, so put the skill text it needs into the task brief.
+Studio Stack runs inside Airlie chat. A plain chat is read-only: load skills, search the web, and write the answer inline. A repository chat can read and change its checkout; the `task` tool — plain or repository — can hand work to a role, and to a model of your choosing. A subagent has no `skill` tool, so put the skill text it needs into the task brief.
 
 ## Start a task with `/studio-mode`
 

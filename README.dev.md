@@ -462,8 +462,9 @@ command; it needs macOS 26 or later; there is no `softnet install`).
   commits and the changed paths, and says when they touch `.github/workflows/` (then the push's token may change
   workflows). The yes is for that head; a commit made after it is asked about again. `open_pr` is asked about
   with its title, branch and the head that was pushed.
-- **`task` tool.** A fresh-context subagent on one of `chat.task.roles` (default `coder`, `reviewer`, `tester`,
-  `architect`), in the same VM, holding its engine through the manager. It has no `task`, push or PR tool.
+- **`task` tool.** A fresh-context subagent on one of `chat.task.roles`, in the same VM (repository chats),
+  holding its engine through the manager; plain chats get the same tool for delegation and for a `model`
+  pick, and its subagent only answers there. It has no `task`, push or PR tool.
 - **A paired Mac.** A person pairs a Mac with a one-time code (`airlie device pair`). The Mac dials out.
   Repository chats on that Mac skip the server mirror. A push or a pull request is signed with the passkey
   saved at pairing, on `/approve-push/<id>`, and the Mac checks that signature itself. Without a passkey, or

@@ -1,10 +1,12 @@
-"""The `task` tool of a repository chat: a subagent with a fresh context on a role the model chooses, working
-in the session's VM. It gets the role's own prompt and the one prompt it was given, never the chat's history.
-Its tools are the chat's VM tools (the same `ctx`, so the same VM and `box_env`) minus the ones that reach
-past the VM or the person: it has no `task` (depth 1), no `push_branch` or `open_pr`, no `skill` or `todo`,
-and no tool the kind asks the person about first, so no confirmation can be reached from it. Its model calls
-go through `engine_for(role)`: in serve a managed engine, so each call holds the role's engine (a reviewer
-starts Muse on demand, and waits for memory with the reason shown)."""
+"""The `task` tool: a subagent with a fresh context on the role (or agent) the model chooses, in the
+session's VM on a repository chat and answer-only on a plain chat. It gets the role's own prompt and the
+one prompt it was given, never the chat's history. Its tools are the chat's VM tools (the same `ctx`, so
+the same VM and `box_env`) minus the ones that reach past the VM or the person: it has no `task`
+(depth 1), no `push_branch` or `open_pr`, no `skill` or `todo`, and no tool the kind asks the person
+about first, so no confirmation can be reached from it. A `model` argument runs the task on any model the
+server allows. Its model calls go through `engine_for(role, model)`: in serve a managed engine, so each
+call holds the role's engine (a reviewer starts Muse on demand, and waits for memory with the reason
+shown)."""
 
 from __future__ import annotations
 
@@ -104,8 +106,9 @@ class Task:
         listed = [*self.roles, *self._agents]
         held = subagent_tools(cfg, self._kind)
         tools = f"has these tools: {', '.join(held)}" if held else "has no tools and only answers"
+        vm = "in this VM, " if self._kind == "repository" else ""
         self.description = (
-            "Run a subagent with a fresh context on a role, in this VM, and get its final answer back. It "
+            f"Run a subagent with a fresh context on a role, {vm}and get its final answer back. It "
             "sees only the prompt you give it (write it so it stands alone: what to do, which files, what to "
             f"return), {tools}, and cannot push, open a pull request or start "
             f"another task. Roles: {', '.join(self.roles)}; none means {self.default_role}."
