@@ -22,6 +22,7 @@ from typing import Any
 
 from airlie.companion.store import CompanionStore
 from airlie.config.schema import TelegramSpec
+from airlie.models.resolve import resolve_model
 from airlie.serve.telegram import bot2bot, business, managed, miniapp, rich, summon, topics
 from airlie.serve.telegram.clients import (
     REPLY_TOPIC,
@@ -663,13 +664,20 @@ class Handler:
             await self._send(update, "This account is not linked.")
             return
         row = self._chat_row(update, account)
-        if args:
-            self.store.set_model(row, args[0])
-            await self._send(update, f"Model set to {args[0]}. Your next message runs on it.")
-            return
         options = await self.airlie.request("GET", "/v1/airlie/chat/options", account.airlie_token)
         assert isinstance(options, dict)
         models = [str(m["id"]) for m in options.get("models", [])]
+        if args:
+            # A pick the server does not allow would 400 every turn from here on, so the name is checked
+            # against the offered models and stored at its exact id before it can pin a chat to a failure.
+            resolved = resolve_model(args[0], models)
+            if resolved is None:
+                listing = "\n".join(models) or "(none offered)"
+                await self._send(update, f"Model {args[0]!r} is not one of the models.\nModels:\n{listing}")
+                return
+            self.store.set_model(row, resolved)
+            await self._send(update, f"Model set to {resolved}. Your next message runs on it.")
+            return
         current = row.model or "(chat role default)"
         listing = "\n".join(models) or "(none offered)"
         await self._send(update, f"Current model: {current}\nModels:\n{listing}\n/model <name> sets one.")
@@ -853,6 +861,11 @@ class Handler:
         typing = asyncio.create_task(self._keep_typing(update.chat_id, topic_thread))
         try:
             reply = await self._follow(update, account, row, body, draft=draft, draft_id=draft_id)
+        except AirlieHTTP as e:
+            # serve refused the turn before it streamed (a model pick it does not allow, or a refusal):
+            # say so — the real send drops the empty preview the person would otherwise be left with.
+            await self._send(update, f"airlie said {e.status}: {e.body[:300]}")
+            return
         finally:
             typing.cancel()
             await asyncio.gather(typing, return_exceptions=True)

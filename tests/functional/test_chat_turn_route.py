@@ -117,6 +117,7 @@ def test_the_system_prompt_carries_the_bootstrap_and_the_skills_listing(tmp_path
 def test_a_plain_chat_offers_the_model_only_the_plain_tools(tmp_path: Path) -> None:
     c, up = client_for(tmp_path)
     post(c)
+    # `task` is the delegation path (a role, an agent, or any allowed model), not a repository tool
     assert tool_names(up.bodies[0]) == {
         "web_search",
         "web_fetch",
@@ -124,6 +125,7 @@ def test_a_plain_chat_offers_the_model_only_the_plain_tools(tmp_path: Path) -> N
         "todo",
         "offer_repository",
         "review",
+        "task",
     }
 
 

@@ -51,6 +51,7 @@ from airlie.manager.core import Manager
 from airlie.models.allowed import allowed_ids
 from airlie.models.allowlist import ModelAllowlist
 from airlie.models.live import LiveModelsError
+from airlie.models.resolve import resolve_model
 from airlie.serve.bridge.clock import Clock, RealClock
 from airlie.serve.uploads import TooManyAttachments
 from airlie.skills.library import Skill
@@ -457,12 +458,19 @@ def chat_router(
         live = live or list(cfg.models)
         return live if allowlist is None else allowed_ids(allowlist, live)
 
-    async def refuse_settings(model: str | None) -> JSONResponse | None:
-        """The 400 for a model that is not allowed now (PATCH and a turn that names its own pick share it),
-        else None."""
-        if model is not None and model not in await allowed_models():
-            return error(f"model '{model}' is not allowed in airlie", 400)
-        return None
+    async def refuse_settings(model: str | None) -> str | JSONResponse:
+        """The exact allowed id a named pick resolves to (case-tolerant: a pick stored as `uncensored`
+        runs on an engine that serves `Uncensored`), or the 400 for one not allowed now. A turn that
+        names no pick and a PATCH that changes none get ""."""
+        if model is None:
+            return ""
+        allowed = await allowed_models()
+        resolved = resolve_model(model, allowed)
+        if resolved is None:
+            return error(
+                f"model '{model}' is not allowed in airlie; the models are {', '.join(allowed)}", 400
+            )
+        return resolved
 
     def engine_of(model: str, default: str) -> str:
         """The engine that serves `model`; `default` (the chat role's) for a live id the catalog does not
@@ -540,7 +548,7 @@ def chat_router(
         if body.resumes and not threads.exists(body.id):  # an answer is for a chat that asked
             return error("no such thread", 404)
         refused_pick = await refuse_settings(body.model)  # before a thread is made for it
-        if refused_pick is not None:
+        if isinstance(refused_pick, JSONResponse):
             return refused_pick
         if body.kind == "repository":
             if repo_sessions is None:
@@ -569,9 +577,9 @@ def chat_router(
         turn = busy.take(thread.id)
         if turn is None:
             return error("this thread has a turn running; wait for it to finish", 409)
-        if body.model is not None:  # the turn's own pick becomes the chat's
-            threads.set_settings(thread.id, model=body.model)
-            thread.model = body.model or thread.model
+        if body.model is not None:  # the turn's own pick becomes the chat's, at its resolved exact id
+            threads.set_settings(thread.id, model=refused_pick)
+            thread.model = refused_pick or thread.model
         answered = confirmations.approve(thread.id, body.approvals)  # the person's own, never the model's
         engines: list[Engine] = []
         released = False
@@ -735,6 +743,7 @@ def chat_router(
                 task_engine_for=lambda role, model=None: (  # the turn's engine, or one on the agent's model
                     engine if model is None else _http_engine(cfg, engine_name, model, transport=transport)
                 ),
+                models_for=allowed_models,
                 addressed=addressed,
                 agents=agent_defs,
             )
@@ -1085,9 +1094,9 @@ def chat_router(
             return error("this thread has a turn running; wait for it to finish", 409)
         if body.model is not None:
             refused = await refuse_settings(body.model)
-            if refused is not None:
+            if isinstance(refused, JSONResponse):
                 return refused
-            threads.set_settings(thread_id, model=body.model)
+            threads.set_settings(thread_id, model=refused)
         if body.worktree_pinned is not None:
             threads.set_worktree_pinned(thread_id, body.worktree_pinned)
         if body.pinned is not None:
