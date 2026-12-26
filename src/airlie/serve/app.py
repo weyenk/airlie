@@ -63,6 +63,8 @@ from airlie.notify.notifier import Notifier
 from airlie.notify.push import PushSender
 from airlie.notify.stories import StoryNotes
 from airlie.notify.vapid import application_server_key, load_or_create_vapid
+from airlie.persistent.api import persistent_router
+from airlie.persistent.store import PersistentStore, open_persistent
 from airlie.prompts import text as hub_text
 from airlie.report import RunReport
 from airlie.rev import build_commit
@@ -122,6 +124,9 @@ NEXT_DIR = Path(__file__).parent / "web_next"
 API serves it. Not in git; without it the app's paths answer 503 and say how to build it."""
 
 log = logging.getLogger(__name__)
+
+_PERSISTENT_UNSET: Any = object()
+"""Sentinel for `create_app(persistent=...)`: unset opens from cfg, an explicit None disables."""
 
 NEXT_NOT_BUILT = "the web app is not built: run task web:build"
 IMMUTABLE = "public, max-age=31536000, immutable"
@@ -689,6 +694,7 @@ def create_app(
     chat_engine_probe: Callable[[str], Awaitable[None]] | None = None,
     run_start: Callable[..., Awaitable[Any]] | None = None,
     run_engine: Callable[[], Any] | None = None,
+    persistent: PersistentStore | None = _PERSISTENT_UNSET,
 ) -> FastAPI:
     """`api_key`: when set, `Authorization: Bearer <key>` is the admin; every /v1 route needs a principal
     (the key, a Tailscale identity or a passkey session: airlie.auth.principal).
@@ -715,7 +721,9 @@ def create_app(
     `/models` of the `workflow` engine, else the first engine with a base url; tests give a fake).
     `run_start` replaces what the board run dispatcher calls to run an approved card's workflow (default:
     airlie.workflow.trigger.start_workflow, in the card's checkout, over `run_engine`'s engine: default an
-    HTTP engine; tests give a fake). The dispatcher is `app.state.dispatcher`."""
+    HTTP engine; tests give a fake). The dispatcher is `app.state.dispatcher`.
+    `persistent` is the health/memory store (default: opened from `cfg.persistent`; None disables it, and
+    its routes answer 503)."""
     app = FastAPI(title="airlie", version=__version__)
     started_commit = (
         build_commit()
@@ -820,6 +828,10 @@ def create_app(
                 raise HTTPException(400, f"image not found: {p}")
         return images
 
+    if persistent is _PERSISTENT_UNSET:
+        persistent = open_persistent(cfg.persistent)
+    app.state.persistent = persistent
+    app.include_router(persistent_router(persistent))
     store = auth_store or AuthStore(cfg.observability.state_dir.expanduser() / "auth.sqlite")
     resolver = Resolver(
         store,
@@ -2030,6 +2042,8 @@ def create_app(
             await app.state.update_ticker.stop()
         if update_store is not None:
             update_store.close()
+        if persistent is not None:
+            persistent.close()
 
     api_prefixes = ("v1", "health", "docs", "redoc", "openapi.json")
 
