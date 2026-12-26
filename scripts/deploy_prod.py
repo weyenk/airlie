@@ -67,12 +67,21 @@ def ssh(cmd: str, host: str, key: str, timeout: int = 300) -> str:
     return result.stdout.strip()
 
 
-def current_image(host: str, key: str, stack_dir: str) -> str:
-    """The image reference the compose file currently names (the digest running now).
+def current_image(host: str, key: str, stack_dir: str) -> str | None:
+    """The image reference the compose file currently names for the airlie services (the digest
+    running now), or None when the file carries no airlie-image line — a box still on a handbuild.
 
-    Either service's line answers, because `set_image` gives every one of them the same reference.
+    Scoped to the airlie prefix: the stack also carries `postgres:16`, which `set_image` never
+    rewrites, so an unscoped first-image-line read answers with a database reference the moment the
+    file's service order changes — and the rollback would then pin serve to the Postgres image.
     """
-    line = ssh(f"grep -E '^[[:space:]]*image:' {stack_dir}/{COMPOSE_FILE} | head -1", host, key)
+    line = ssh(
+        f"grep -E '^[[:space:]]*image: {re.escape(IMAGE_PREFIX)}' {stack_dir}/{COMPOSE_FILE} | head -1",
+        host,
+        key,
+    )
+    if not line:
+        return None
     return line.split("image:", 1)[1].strip().strip("\"'")
 
 
@@ -86,6 +95,11 @@ def set_image(host: str, key: str, stack_dir: str, reference: str) -> None:
     own tag — an unscoped rewrite would pin Postgres to a release digest it never had. The pattern
     is anchored to the key at the start of a line — the file explains its own image choices in
     comments, and prose must not be swept up with the pin.
+
+    The postcondition is the guard against a silent no-op: a line the pattern does not recognise (a
+    handbuild, a quoted value, a foreign registry) survives the rewrite, and without the check the
+    deploy recreates the OLD image and prints ok. Both airlie services must name the new reference
+    before anything is recreated.
     """
     ssh(
         f"sed -i -E 's|^([[:space:]]*)image: ghcr\\.io/weyenk/airlie.*|\\1image: {reference}|' "
@@ -93,6 +107,14 @@ def set_image(host: str, key: str, stack_dir: str, reference: str) -> None:
         host,
         key,
     )
+    pinned = ssh(f"grep -cF 'image: {reference}' {stack_dir}/{COMPOSE_FILE} || true", host, key)
+    count = int(pinned.strip() or 0)
+    if count < 2:
+        raise RuntimeError(
+            f"{stack_dir}/{COMPOSE_FILE} on {host} names {reference} on {count} of 2 airlie image "
+            "lines — the rewrite missed some (handbuild, quoted or foreign-registry line?); "
+            "fix the file by hand and redeploy"
+        )
 
 
 def missing_services(host: str, key: str, stack_dir: str) -> list[str]:
@@ -208,7 +230,15 @@ def main() -> int:
 
     # Before anything is written: a recreate that fails on an old compose file would leave the file
     # naming a digest that never ran, and the next deploy would take that for its rollback target.
-    missing = missing_services(host, key, stack_dir)
+    # The preflight itself runs compose over SSH, and a missing ${VAR:?} stack entry kills that
+    # command — a clean refusal is the discipline here, not a traceback (Portainer's own Env is not
+    # what the script's compose reads; see deploy/homenet/README.md).
+    try:
+        missing = missing_services(host, key, stack_dir)
+        previous = current_image(host, key, stack_dir)
+    except SSH_ERRORS as e:
+        print(f"refusing: compose preflight failed on {host}: {e}", file=sys.stderr)
+        return 2
     if missing:
         print(
             f"refusing: {stack_dir}/{COMPOSE_FILE} on {host} defines no service {', '.join(missing)}; "
@@ -217,7 +247,15 @@ def main() -> int:
         )
         return 2
 
-    previous = current_image(host, key, stack_dir)
+    if previous is None:
+        print(
+            f"refusing: {stack_dir}/{COMPOSE_FILE} on {host} names no {IMAGE_PREFIX} image line — "
+            "the box may run a handbuild, and the script can neither rewrite nor roll back to a "
+            "reference it does not recognise; point the airlie image lines at a registry reference "
+            "first",
+            file=sys.stderr,
+        )
+        return 2
     print(f"[deploy] currently running: {previous}")
 
     print(f"[deploy] pulling {image} ...")
