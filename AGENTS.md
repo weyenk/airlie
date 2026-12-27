@@ -76,11 +76,16 @@ Edit the fragment that owns a section. Unknown keys are errors, and every error 
 - Catalog models are names/labels in [`config/models.yaml`](config/models.yaml); roles pick a model and
   the engine is derived from it — swapping endpoints never touches the roles.
 - Workflows live under [`config/workflows/`](config/workflows/), pulled in by an `includes:` glob — an
-  empty glob match is an error, so omit the include until a file exists. Production ships none; test
-  copies are under `tests/fixtures/workflows/`. Four node kinds: `WORK`, `ROUND_ROBIN`,
-  `SUPERVISOR_WORKERS`, `K_INDEPENDENT_TEAMS`, wired by `edges` (`when` / `loop` on the wire). A `WORK`
-  node has exactly one of `prompt` / `prompt_id` / `run`. `GET /v1/workflows/catalog` lists kinds under
-  `node_kinds` (the catalog's separate `kinds` key is output-field value kinds, not node kinds).
+  empty glob match is an error, so omit the include until a file exists. Production ships the two image
+  workflows (`text-to-image`, `image-to-image`); test copies are under `tests/fixtures/workflows/`. Four
+  node kinds: `WORK`, `ROUND_ROBIN`, `SUPERVISOR_WORKERS`, `K_INDEPENDENT_TEAMS`, wired by `edges`
+  (`when` / `loop` on the wire). A `WORK` node has exactly one of `prompt` / `prompt_id` / `run` / `tool`;
+  `tool` names a chat tool and renders `{name}` `args` for it, and the tool's answer becomes the node's
+  output. A workflow starts one of five ways, all through `workflow.trigger.start_workflow`: an approved
+  board card's `workflow:<name>` label (see **Board runs** below), a story (`POST /v1/airlie/stories` with
+  `workflow`, which creates such a card), `task run` / `airlie run <name>`, `POST /v1/workflows/<name>/run`,
+  or a chat's `run_workflow` tool. `GET /v1/workflows/catalog` lists kinds under `node_kinds` (the
+  catalog's separate `kinds` key is output-field value kinds, not node kinds).
 - **Board runs**: approving a card on `/v1/board` notifies `RunDispatcher`
   (`src/airlie/serve/dispatcher.py`, wired in `serve/app.py` via `build_dispatcher` and
   `board_router(notify=…)`). It pumps on board status changes, run finish, and chat lease release —
