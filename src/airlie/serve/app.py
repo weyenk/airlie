@@ -432,6 +432,10 @@ class StartRun(PlanRequest):
     synthesise: bool = True
 
 
+class WorkflowRunRequest(BaseModel):
+    inputs: dict[str, Any] = Field(default_factory=dict)
+
+
 ISSUE_REPO = (
     "repo is for a written request (text) only: an issue's repository is its repo:<owner>/<name> label, and "
     "only a person's `task story --repo` builds an issue elsewhere"
@@ -1541,9 +1545,6 @@ def create_app(
         job = jobs.start("run", orch.run_dir.run_id, orch.run_dir.events_path, _finish_run(work))
         return {"job_id": job.id, "kind": job.kind}
 
-    class WorkflowRunRequest(BaseModel):
-        inputs: dict[str, Any] = Field(default_factory=dict)
-
     @app.post("/v1/workflows/{name}/run")
     async def run_workflow_route(name: str, body: WorkflowRunRequest, req: Request) -> dict[str, Any]:
         """Run a workflow from `config/workflows/` with `inputs` and return its outputs — the execution
@@ -1567,7 +1568,7 @@ def create_app(
         workdir = state / "runs" / f"workflow-{name}-{uuid.uuid4().hex}"
         workdir.mkdir(parents=True, exist_ok=True)
         registry = ToolRegistry(
-            [GenerateImage(cfg, uploads, str(principal.user_id))],
+            [GenerateImage(cfg, uploads, str(principal.user_id), transport=transport)],
             ToolContext(worktree=workdir, role="workflow"),
         )
         await engine.start()
