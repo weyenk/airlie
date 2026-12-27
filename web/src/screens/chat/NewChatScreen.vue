@@ -244,7 +244,7 @@ async function openChat(sessionId: string): Promise<void> {
 <template>
   <PanelLayout :session="null">
     <div class="flex min-h-0 flex-1 flex-col items-center justify-center px-4">
-      <form aria-label="New chat" class="flex w-full max-w-[640px] flex-col gap-3" style="view-transition-name: chat-composer" @submit.prevent="submit">
+      <form aria-label="New chat" class="flex w-full max-w-[640px] flex-col gap-3" @submit.prevent="submit">
         <ErrorBanner v-if="failed" :error="failed" />
         <div :class="underText">
           <div class="relative">
@@ -315,7 +315,7 @@ async function openChat(sessionId: string): Promise<void> {
             class="!inset-x-0 !bottom-full !mb-2"
             @choose="choose"
           />
-          <div class="flex items-end gap-2">
+          <div class="flex items-end gap-2" style="view-transition-name: chat-composer">
             <PlusMenu @attach="picker?.click()" />
             <textarea
               ref="box"

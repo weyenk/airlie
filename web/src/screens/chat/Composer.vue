@@ -266,7 +266,6 @@ onMounted(async () => {
 <template>
   <form
     aria-label="Message airlie"
-    style="view-transition-name: chat-composer"
     :class="['border-t border-border bg-background', dropping ? 'bg-muted' : '']"
     @submit.prevent="submit"
     @dragover="onDragOver"
@@ -277,7 +276,7 @@ onMounted(async () => {
       <AgentMenu v-if="agentOpen" :agents="agents" :active="Math.min(active, agentCap)" @choose="chooseAgent" />
       <SlashMenu v-else-if="menuOpen" :skills="shown" :active="Math.min(active, cap)" @choose="choose" />
       <AttachTray v-if="att.pending.value.length && !menuOpen && !agentOpen" :items="att.pending.value" @remove="att.remove" />
-      <div class="flex items-end gap-2">
+      <div class="flex items-end gap-2" style="view-transition-name: chat-composer">
         <PlusMenu @attach="picker?.click()" />
         <textarea
           id="msg"
