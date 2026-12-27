@@ -153,7 +153,7 @@ telegram:
 | `/miniapp menu` | Point the chat menu button at the configured Mini App |
 | `/chat` | Back to plain chat |
 | `/model [name]` | The models this chat can use; `name` sets one — checked against the offered models and stored at its exact id, so a case-misspelled name cannot pin the chat to a refusal |
-| `/repos`, `/repo <owner/name>` | List repositories; choose one |
+| `/repos`, `/repo <owner/name>` | List repositories; choose one — the name is checked as `owner/name` before it is stored, so a bare name cannot pin the chat to a refusal |
 | `/where`, `/where <name>` | List places a repository chat may run; choose one |
 | a photo, voice note or document | Rides along as an attachment |
 
@@ -165,7 +165,9 @@ link to the approval page, and a tap cannot stand in for the passkey. If that pa
 opened, the push waits at the Mac.
 
 A repository task reports that it started, paused, needs approval, or finished. Telegram does not
-receive the command output or the file contents. The same chat is the one the web app lists.
+receive the command output or the file contents. The same chat is the one the web app lists. A
+repository pick serve refuses when the chat opens is said to the person and cleared: the chat goes
+back to plain chat rather than meeting the same refusal on every message.
 
 A person links, chooses a repository and answers approvals only in a private chat with the bot. In a
 group those commands and buttons are refused, and a tool that needs approval there says so without

@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
+from airlie.chat.repo_session import valid_repo
 from airlie.companion.store import CompanionStore
 from airlie.config.schema import TelegramSpec
 from airlie.models.resolve import resolve_model
@@ -597,6 +598,15 @@ class Handler:
             if len(args) != 1:
                 await self.bot.send_message(update.chat_id, "Usage: /repo <owner/name>")
                 return
+            # A pick serve cannot open would 422 every turn from here on, in silence; the name is
+            # checked against serve's own rule before it can pin the chat to that failure.
+            if not valid_repo(args[0]):
+                await self.bot.send_message(
+                    update.chat_id,
+                    f"{args[0]!r} is not a repository. A repository is owner/name — "
+                    "send /repo <owner/name>, e.g. /repo weyenk/airlie.",
+                )
+                return
             self._reselect(row, f"repo:{args[0]}")
             await self._ask_where(update, account, args[0])
             return
@@ -745,14 +755,24 @@ class Handler:
                 await self._send(update, "Where should this run? Send /where.")
                 return
             if base.kind != "repository":
-                base = await self._open_repo_chat(update, account, base)
+                try:
+                    base = await self._open_repo_chat(update, account, base)
+                except AirlieHTTP as e:
+                    await self._repo_refused(update, base, e)
+                    return
         row = await self._row_for(update, base)
         selection = base.selection
         if selection.startswith("squad:"):
             name = selection.split(":", 1)[1]
-            report = await self.airlie.request(
-                "POST", f"/v1/squads/{name}/run", account.airlie_token, body={"brief": text}
-            )
+            try:
+                report = await self.airlie.request(
+                    "POST", f"/v1/squads/{name}/run", account.airlie_token, body={"brief": text}
+                )
+            except AirlieHTTP as e:
+                # A squad that was deleted or refused between the pick and the run: the reason belongs
+                # to the person, not the daemon log.
+                await self._send(update, f"airlie said {e.status}: {e.body[:300]}")
+                return
             assert isinstance(report, dict)
             await self._final_send(update, str(report.get("text", ""))[:MAX_MESSAGE])
             self.store.set_selection(base, "")
@@ -769,6 +789,21 @@ class Handler:
         made = await self.airlie.request("POST", "/v1/airlie/chat/threads", account.airlie_token, body=body)
         assert isinstance(made, dict)
         return self.store.replace_thread(row, str(made["id"]), "repository", row.selection)
+
+    async def _repo_refused(self, update: Update, row: ChatRow, e: AirlieHTTP) -> None:
+        """Serve refused the repository this chat's selection names. A 4xx is the selection's own fault —
+        a name serve cannot open — so it is cleared and said, rather than every future message meeting
+        the same refusal in silence; a 5xx is serve's to retry, so the pick stays."""
+        if 400 <= e.status < 500:
+            self.store.set_selection(row, "")
+            await self._send(
+                update,
+                f"airlie said {e.status}: {e.body[:300]}\n"
+                "The repository pick is cleared — send the task again and it runs as plain chat, "
+                "or choose one again with /repo <owner/name>.",
+            )
+            return
+        await self._send(update, f"airlie said {e.status}: {e.body[:300]}")
 
     async def _attachment(self, update: Update, account: Any) -> None:
         file_id = update.photo_file_id or update.voice_file_id or update.document_file_id
