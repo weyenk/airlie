@@ -38,6 +38,7 @@ from airlie.manager.client import Holder
 from airlie.manager.core import Status
 from airlie.prompts import text
 from airlie.serve.bridge.clock import Clock
+from airlie.tools.image_gen import stored_upload_id
 from airlie.tools.jsonargs import history_arguments, parse_tool_args
 from airlie.tools.protocol import ToolResult
 from airlie.tools.registry import ToolRegistry
@@ -566,6 +567,14 @@ class _Run:
             self.emit(self.w.data("todos", items))
             self.store.get(self.req.thread.id, owner)
             self.store.set_todos(self.req.thread.id, items)
+        if result.ok and call.name in ("generate_image", "run_workflow"):
+            # The render is stored as an upload; surface it as its own part so the web shows the picture
+            # inline, not only the URL inside the tool's text answer.
+            image_id = stored_upload_id(result.output)
+            if image_id:
+                payload = {"id": image_id, "url": f"/v1/airlie/uploads/{image_id}"}
+                self.emit(self.w.data("image", payload, part_id=call.id))
+                self.parts.append({"type": "data-image", "id": call.id, "data": payload})
         self.messages.append(
             Message(role="tool", content=result.output, tool_call_id=call.id, name=call.name)
         )

@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import type { AirlieUIMessage } from "@/api/sessions";
+import { previews } from "@/screens/chat/attachments";
 import { message, openChat, ROW, startThread } from "@/test-utils/thread";
 import { openStream, textChunks } from "@/test-utils/ui-stream";
 import MessageView from "./MessageView.vue";
@@ -24,6 +25,18 @@ test("a text part renders safe markdown", async () => {
   expect(w.find("script").exists()).toBe(false);
   expect(w.find("img").exists()).toBe(false);
   expect(w.text()).toContain("<script>alert(1)</script>");
+});
+
+test("a data-image part renders the generated picture inline", async () => {
+  startThread();
+  await openChat();
+  // the picture is already fetched into the preview cache, so SentFile shows it without a round trip
+  previews.set("gen123", "blob:gen123");
+  const w = view(
+    ui([{ type: "data-image", id: "c1", data: { id: "gen123", url: "/v1/airlie/uploads/gen123" } }]),
+  );
+  expect(w.get("img[data-attachment]").attributes("src")).toBe("blob:gen123");
+  previews.delete("gen123");
 });
 
 test("an unknown part renders nothing", async () => {
