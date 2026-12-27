@@ -299,3 +299,68 @@ async def test_a_tool_node_without_a_registry_blocks_the_run(tmp_path: Path) -> 
     # on_fail=block stops the run rather than emitting a silent empty output.
     with pytest.raises(StoryBlocked):
         await run_workflow(_gen_spec(), cfg=FakeCfg(), engine=Fake([]), workdir=tmp_path, inputs={})
+
+
+async def test_the_image_workflow_fans_out_to_the_routed_branch_and_renders(tmp_path: Path) -> None:
+    # The real text-to-image YAML end to end: the router picks a branch, only that branch's prompter runs,
+    # the others are skipped, and the chosen prompter's image prompt reaches generate_image — proving the
+    # when-edges route and the branches converge on the single render node.
+    import yaml
+
+    from airlie.tools.protocol import ToolContext, ToolResult
+    from airlie.tools.registry import ToolRegistry
+
+    raw = yaml.safe_load(
+        (Path(__file__).resolve().parents[2] / "config/workflows/text-to-image.yaml").read_text()
+    )
+    spec = WorkflowSpec.model_validate(raw["workflows"]["text-to-image"])
+
+    class RoleEngine:
+        """Replies keyed by the role the node asks for, so the router's answer picks the branch."""
+
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        async def generate(self, request: object) -> SimpleNamespace:
+            self.calls.append(request.role)
+            reply = {
+                "image_router": "uncensored",
+                "image_prompter_uncensored": "a watercolor of a blue bird on a branch",
+                "image_prompter_coding": "unused",
+                "image_prompter": "unused",
+            }
+            return SimpleNamespace(text=reply[request.role])
+
+        async def yes_no(self, role: str, messages: list) -> tuple[float, float]:
+            return (1.0, 1.0)
+
+    class GenImage:
+        name = "generate_image"
+
+        def __init__(self) -> None:
+            self.args_seen: dict | None = None
+
+        async def run(self, args: dict, ctx: object) -> ToolResult:
+            self.args_seen = args
+            return ToolResult(
+                True,
+                "image rendered and stored: upload aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
+                "at /v1/airlie/uploads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (image/png, 9 bytes).",
+            )
+
+    engine, tool = RoleEngine(), GenImage()
+    registry = ToolRegistry([tool], ToolContext(worktree=tmp_path))
+    result = await run_workflow(
+        spec,
+        cfg=FakeCfg(),
+        engine=engine,
+        workdir=tmp_path,
+        inputs={"prompt": "a blue bird"},
+        tools=registry,
+        owner="u-1",
+    )
+    assert "/v1/airlie/uploads/" in result.outputs["image"]
+    assert tool.args_seen == {"prompt": "a watercolor of a blue bird on a branch"}
+    assert engine.calls == ["image_router", "image_prompter_uncensored"]  # only the routed branch ran
+    skipped = {e["node"] for e in result.events if e["kind"] == "node_skipped"}
+    assert {"write_coding", "write_default"} <= skipped
