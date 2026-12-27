@@ -1,0 +1,37 @@
+# Prod pipeline: triggered by deploy/woodpecker/trigger.py as a manual
+# pipeline for main (DEPLOY_TARGET=prod). The merge to main is the gate —
+# this never runs for PRs. Builds the release image locally and deploys it
+# to prod (Portainer stack 16) via deploy/woodpecker/deploy.py.
+when:
+  - event: manual
+    evaluate: 'DEPLOY_TARGET == "prod"'
+
+steps:
+  - name: build
+    image: docker:cli
+    entrypoint: ["/bin/sh", "-c"]
+    commands:
+      - apk add --no-cache curl >/dev/null
+      - curl -fsSL https://astral.sh/uv/install.sh | sh
+      - export PATH="$HOME/.local/bin:$PATH"
+      - uv build
+      - export TAG="airlie-handbuild-$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-8):latest"
+      - echo "$TAG" > /tmp/tag.txt
+      - docker buildx build --load -f ops/release/Containerfile --build-arg "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" --build-arg "REVISION=$CI_COMMIT_SHA" -t "$TAG" .
+    volumes:
+      - &docker-sock /var/run/docker.sock:/var/run/docker.sock
+
+  - name: deploy-prod
+    image: docker:cli
+    entrypoint: ["/bin/sh", "-c"]
+    depends_on: [build]
+    environment:
+      PORTAINER_API_KEY:
+        from_secret: portainer_api_key
+    commands:
+      - apk add --no-cache python3 >/dev/null
+      - python3 deploy/woodpecker/deploy.py prod "$(cat /tmp/tag.txt)"
+    volumes:
+      - *docker-sock
+      # Read-only: deploys go through the Portainer API, never this file.
+      - /volume1/Docker/PortainerCE/data/compose/16:/volume1/Docker/PortainerCE/data/compose/16:ro

@@ -1,0 +1,66 @@
+# Woodpecker for airlie: server + Docker agent + outbound trigger.
+#
+# Start with:  docker compose up -d
+# Secrets live in woodpecker.env beside this file (0600, NAS-only;
+# see woodpecker.env.example). Prod deploys happen only from main pushes
+# (the trigger sets DEPLOY_TARGET=prod only for main).
+name: woodpecker
+
+services:
+  server:
+    image: woodpeckerci/woodpecker-server:v3
+    container_name: woodpecker-server
+    restart: unless-stopped
+    env_file:
+      - woodpecker.env
+    environment:
+      WOODPECKER_HOST: http://woodpecker.home.arpa
+      WOODPECKER_GITHUB: "true"
+      WOODPECKER_ADMIN: weyenk
+      WOODPECKER_OPEN: "false"
+      WOODPECKER_REPO_OWNERS: weyenk
+    ports:
+      - "18093:8000" # web UI + API, LAN only
+      - "19000:9000" # agent gRPC (bind on loopback only via host config; see README)
+    volumes:
+      - woodpecker-data:/var/lib/woodpecker
+
+  agent:
+    image: woodpeckerci/woodpecker-agent:v3
+    container_name: woodpecker-agent
+    restart: unless-stopped
+    env_file:
+      - woodpecker.env
+    environment:
+      WOODPECKER_SERVER: woodpecker-server:9000
+      WOODPECKER_MAX_WORKFLOWS: "1"
+      WOODPECKER_BACKEND: docker
+    depends_on:
+      - server
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - woodpecker-agent-conf:/etc/woodpecker
+
+  trigger:
+    build:
+      context: .
+      dockerfile: trigger.Dockerfile
+    container_name: woodpecker-trigger
+    restart: unless-stopped
+    # Host networking: bridge containers on this NAS cannot reach the
+    # internet (GitHub API times out); host networking can.
+    network_mode: host
+    env_file:
+      - woodpecker.env
+    environment:
+      WOODPECKER_URL: http://127.0.0.1:8000
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    depends_on:
+      - server
+    volumes:
+      - woodpecker-trigger-state:/state
+
+volumes:
+  woodpecker-data:
+  woodpecker-agent-conf:
+  woodpecker-trigger-state:

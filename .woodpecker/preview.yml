@@ -1,0 +1,33 @@
+# Preview pipeline: triggered by deploy/woodpecker/trigger.py as a manual
+# pipeline for an open PR's head branch (DEPLOY_TARGET=preview). Builds the
+# release image locally and deploys it to airlie-preview only. Never prod.
+when:
+  - event: manual
+    evaluate: 'DEPLOY_TARGET == "preview"'
+
+steps:
+  - name: build
+    image: docker:cli
+    entrypoint: ["/bin/sh", "-c"]
+    commands:
+      - apk add --no-cache curl >/dev/null
+      - curl -fsSL https://astral.sh/uv/install.sh | sh
+      - export PATH="$HOME/.local/bin:$PATH"
+      - uv build
+      - export TAG="airlie-handbuild-$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-8):latest"
+      - echo "$TAG" > /tmp/tag.txt
+      - docker buildx build --load -f ops/release/Containerfile --build-arg "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" --build-arg "REVISION=$CI_COMMIT_SHA" -t "$TAG" .
+    volumes:
+      - &docker-sock /var/run/docker.sock:/var/run/docker.sock
+
+  - name: deploy-preview
+    image: docker:cli
+    entrypoint: ["/bin/sh", "-c"]
+    depends_on: [build]
+    commands:
+      - apk add --no-cache python3 >/dev/null
+      - python3 deploy/woodpecker/deploy.py preview "$(cat /tmp/tag.txt)"
+    volumes:
+      - *docker-sock
+      # The step edits this compose file and recreates only the airlie service.
+      - /volume1/Docker/airlie-preview:/volume1/Docker/airlie-preview

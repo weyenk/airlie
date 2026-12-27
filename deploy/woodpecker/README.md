@@ -1,0 +1,52 @@
+# Woodpecker CI for airlie
+
+Woodpecker replaces the custom NAS poller as CI. GitHub is the forge;
+the merge to `main` is the only prod gate. No inbound webhook is used:
+a small outbound trigger starts Woodpecker manual pipelines.
+
+```
+push to a PR branch -> trigger polls GitHub -> manual pipeline (DEPLOY_TARGET=preview)
+  -> build airlie-handbuild-<sha8> -> deploy to airlie-preview (:18091)
+merge to main       -> trigger polls GitHub -> manual pipeline (DEPLOY_TARGET=prod)
+  -> build airlie-handbuild-<sha8> -> Portainer stack 16 (:18090)
+```
+
+## Files
+
+| File | What it is |
+| --- | --- |
+| `docker-compose.yml` | Woodpecker server + Docker agent + trigger. |
+| `woodpecker.env.example` | Secrets template — copy to `woodpecker.env` on the NAS, `chmod 600`. |
+| `trigger.py` | Outbound poller: new main HEAD -> prod pipeline; new open-PR head -> preview pipeline. |
+| `trigger.Dockerfile` | Python image for the trigger. |
+| `deploy.py` | Preview/prod deploy steps used by `.woodpecker/*.yml` (Portainer API for prod, compose swap for preview). |
+| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + `DEPLOY_TARGET`. |
+
+## One-time setup (operator)
+
+1. Create a GitHub **OAuth app** (Settings -> Developer Settings -> OAuth Apps
+   -> New). Homepage and callback: `http://woodpecker.home.arpa/authorize`.
+   Put the client id/secret in `woodpecker.env`. (Do not use a GitHub App —
+   Woodpecker needs the OAuth2 app because it refreshes user tokens itself.)
+2. Generate `WOODPECKER_AGENT_SECRET` (`openssl rand -hex 32`) into
+   `woodpecker.env`; start `docker compose up -d`; add the Caddy route and
+   AdGuard rewrite for `woodpecker.home.arpa` -> `host.docker.internal:18093`.
+3. Log in to Woodpecker once (admin: `weyenk`) to sync `weyenk/airlie`.
+   Then: Account -> personal access token -> put it in `WOODPECKER_TOKEN`,
+   and the numeric repo id from the repo URL into `WOODPECKER_REPO_ID`.
+4. Create repo secret `portainer_api_key` in Woodpecker (UI or
+   `woodpecker-cli repo secret add --repository weyenk/airlie --name
+   portainer_api_key --value <key> --event manual`). It is only used by the
+   prod deploy step. The agent also needs the Docker socket — root-equivalent,
+   same trade-off as the old poller.
+
+## Safety
+
+- Preview deploys only the `airlie` service and restores the previous compose
+  file if the health check fails. Prod goes through the Portainer API with
+  the stack's `Env` round-tripped verbatim, waits for both containers to
+  report the new image **and** `/health`, and rolls back on failure.
+- The trigger records a SHA only after Woodpecker accepts the run; failed
+  triggers retry on the next poll. It never deploys anything itself.
+- The old `deploy/nas-poller/` flow is retired once Woodpecker passes a
+  preview smoke test; until then prod stays on the last known-good image.
