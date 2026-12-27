@@ -248,6 +248,10 @@ class RunContext:
     held: contextlib.AsyncExitStack | None = None
     texts: dict[str, str] = field(default_factory=dict)
     formats: dict[str, str] = field(default_factory=dict)
+    tools: Any = None
+    """The ToolRegistry a WORK node's `tool` runs against (None: tool nodes fail as unavailable)."""
+    owner: str = ""
+    """Whose uploads a tool node's work belongs to (the person who started the run)."""
 
     def lookup(self, path: str) -> Any:
         """The value of a path: `feedback` is the carried loop feedback; `config.<a>.<b>` on the config;
@@ -290,9 +294,12 @@ class _Run:
         texts: dict[str, str] | None = None,
         held: contextlib.AsyncExitStack | None = None,
         until: str | None = None,
+        tools: Any = None,
+        owner: str = "",
     ) -> None:
         self.spec, self.cfg, self.engine, self.store = spec, cfg, engine, store
         self.workdir, self.item, self.texts, self.held, self.until = workdir, item, texts or {}, held, until
+        self.tools, self.owner = tools, owner
         self.nodes = spec.nodes
         self.names = list(spec.nodes)
         self.formats: dict[str, str] = {
@@ -374,6 +381,8 @@ class _Run:
             held=self.held,
             texts=self.texts,
             formats=self.formats,
+            tools=self.tools,
+            owner=self.owner,
         )
 
     def holds(self, when: str | None, source: str) -> bool:
@@ -526,6 +535,15 @@ class _Run:
 async def _work(node: NodeSpec, ctx: RunContext) -> dict[str, Any]:
     assert isinstance(node, WorkNode)
     try:
+        if node.tool is not None:
+            tool = ctx.tools.get(node.tool) if ctx.tools is not None else None
+            if tool is None:
+                return {FAIL_KEY: f"tool '{node.tool}' is not available to this run"}
+            args = {k: (_render(v, ctx) if isinstance(v, str) else v) for k, v in node.args.items()}
+            result = await tool.run(args, ctx.tools.ctx)
+            if not result.ok:
+                return {FAIL_KEY: result.output}
+            return {o: _parse(result.output, fmt.format) for o, fmt in node.outputs.items()}
         if node.run is not None:
             code = await _run_shell(node.run, ctx)
             done, why = (True, "") if code == 0 else (False, f"{node.run} exited {code}")
@@ -643,8 +661,13 @@ async def run_workflow(
     item: str | None = None,
     texts: dict[str, str] | None = None,
     until: str | None = None,
+    tools: Any = None,
+    owner: str = "",
 ) -> WorkflowResult:
-    """Run `spec` to completion; returns its declared outputs, the events, and the last node."""
+    """Run `spec` to completion; returns its declared outputs, the events, and the last node.
+
+    `tools` is the ToolRegistry a WORK node's `tool` runs against and `owner` whose uploads its work
+    belongs to; a run without them fails a tool node as unavailable (a tool-only workflow needs them)."""
     store = RunState()
     for k, v in (inputs or {}).items():
         store.put(k, v)
@@ -659,6 +682,8 @@ async def run_workflow(
             texts=texts,
             held=held,
             until=until,
+            tools=tools,
+            owner=owner,
         )
         ended = await run.go()
     outputs: dict[str, Any] = {}

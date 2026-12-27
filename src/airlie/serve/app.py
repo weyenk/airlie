@@ -1541,6 +1541,50 @@ def create_app(
         job = jobs.start("run", orch.run_dir.run_id, orch.run_dir.events_path, _finish_run(work))
         return {"job_id": job.id, "kind": job.kind}
 
+    class WorkflowRunRequest(BaseModel):
+        inputs: dict[str, Any] = Field(default_factory=dict)
+
+    @app.post("/v1/workflows/{name}/run")
+    async def run_workflow_route(name: str, body: WorkflowRunRequest, req: Request) -> dict[str, Any]:
+        """Run a workflow from `config/workflows/` with `inputs` and return its outputs — the execution
+        surface the workflow screen (and anything else) calls. The run's tool nodes (`generate_image`) get
+        the caller's own uploads and ownership; a model node runs over the chat role's engine, started as
+        the board starts it (starting holds no connection, so a tool-only workflow never touches the network
+        through it)."""
+        principal = getattr(req.state, "principal", None)
+        if principal is None:
+            raise HTTPException(401, "not authenticated")
+        if name not in cfg.workflows:
+            raise HTTPException(404, f"no workflow {name!r}")
+        from airlie.cli import _http_engine
+        from airlie.tools.image_gen import GenerateImage
+        from airlie.tools.protocol import ToolContext
+        from airlie.tools.registry import ToolRegistry
+        from airlie.workflow.trigger import start_workflow
+
+        engine_name = cfg.engine_for_role("chat") if "chat" in cfg.roles else next(iter(cfg.engines))
+        engine = _http_engine(cfg, engine_name, transport=transport)
+        workdir = state / "runs" / f"workflow-{name}-{uuid.uuid4().hex}"
+        workdir.mkdir(parents=True, exist_ok=True)
+        registry = ToolRegistry(
+            [GenerateImage(cfg, uploads, str(principal.user_id))],
+            ToolContext(worktree=workdir, role="workflow"),
+        )
+        await engine.start()
+        try:
+            result = await start_workflow(
+                name,
+                cfg=cfg,
+                engine=engine,
+                workdir=workdir,
+                card=body.inputs,
+                tools=registry,
+                owner=str(principal.user_id),
+            )
+        finally:
+            await engine.stop()
+        return {"outputs": result.outputs, "ended": result.ended}
+
     @app.post("/v1/airlie/stories", status_code=202)
     async def start_story(req: StoryRequest) -> dict[str, Any]:
         return await begin_story(req.card, req.text, req.repo, req.workflow)

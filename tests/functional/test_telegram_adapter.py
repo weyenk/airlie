@@ -2553,6 +2553,71 @@ class TestRefusedTurnsAndModelPicks:
         assert bot.photos == [("222", png)]
         state.close()
 
+    def test_a_workflow_render_is_delivered_as_a_photo(self, tmp_path: Path) -> None:
+        """A chat that runs a workflow (run_workflow) gets its picture too: the workflow's tool node
+        rendered it and the answer names the upload, so the adapter sends it as a photo like a direct
+        generate_image."""
+        import asyncio
+
+        from airlie.serve.telegram.handler import Handler, Update
+        from airlie.serve.telegram.store import TelegramStore
+
+        uid = "c" * 32
+        png = b"\x89PNG\r\n\x1a\n" + b"the render"
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.photos: list[tuple[str, bytes]] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None, message_thread_id=0):
+                return None
+
+            async def send_chat_action(self, chat_id, action="typing", message_thread_id=0):
+                return None
+
+            async def send_message_draft(
+                self, chat_id, *, draft_id, text, can_stop=False, message_thread_id=None
+            ):
+                return None
+
+            async def send_photo(self, chat_id, data, *, caption="", message_thread_id=None):
+                self.photos.append((str(chat_id), data))
+
+        class FakeAirlie:
+            def __init__(self) -> None:
+                self.fetched: list[str] = []
+
+            async def request(self, method, path, token, body=None):
+                return {}
+
+            async def get_bytes(self, path, token):
+                self.fetched.append(path)
+                return png
+
+            async def stream(self, path, token, body):
+                yield {
+                    "type": "tool-input-available",
+                    "toolCallId": "c1",
+                    "toolName": "run_workflow",
+                    "input": {"name": "text-to-image", "inputs": {"prompt": "a cat"}},
+                }
+                yield {
+                    "type": "tool-output-available",
+                    "toolCallId": "c1",
+                    "output": f"workflow text-to-image finished (ended at render).\nimage = image rendered "
+                    f"and stored: upload {uid} at /v1/airlie/uploads/{uid} (image/png, 16 bytes).",
+                }
+                yield {"type": "text-delta", "delta": "a cat, done"}
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        state.save_account("111", "u-1", "raw")
+        bot, airlie = FakeBot(), FakeAirlie()
+        handler = Handler(telegram_cfg=PLAIN, bot=bot, airlie=airlie, store=state, voice=None)
+        asyncio.run(handler.handle(Update(telegram_user_id="111", chat_id="222", text="draw me a cat")))
+        assert airlie.fetched == [f"/v1/airlie/uploads/{uid}"]
+        assert bot.photos == [("222", png)]
+        state.close()
+
     def test_a_photo_rides_up_as_raw_bytes_and_the_turn_sees_the_upload_url(self, tmp_path: Path) -> None:
         """The photo path end to end inside one process, through the REAL AirlieClient: the uploads route
         streams a raw body, so bytes sent as JSON fail here the way they failed on the box — the

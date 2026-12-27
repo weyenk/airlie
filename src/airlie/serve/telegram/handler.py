@@ -1026,8 +1026,10 @@ class Handler:
                     "arguments": event.get("input"),
                 }
             elif kind == "tool-output-available":
-                # The input event named the tool before this one; a generated picture rides here.
-                if inputs.get(str(event.get("toolCallId", "")), {}).get("tool") == "generate_image":
+                # The input event named the tool before this one; a generated picture rides here — from the
+                # gen tool directly, or from a workflow whose tool node rendered it.
+                tool = inputs.get(str(event.get("toolCallId", "")), {}).get("tool")
+                if tool in ("generate_image", "run_workflow"):
                     await self._deliver_image(update, account, str(event.get("output") or ""))
             elif kind == "data-approval":
                 raw = event.get("data")

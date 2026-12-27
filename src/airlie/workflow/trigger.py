@@ -32,11 +32,14 @@ async def start_workflow(
     item: str | None = None,
     texts: dict[str, str] | None = None,
     until: str | None = None,
+    tools: Any = None,
+    owner: str = "",
 ) -> WorkflowResult:
     """Start the workflow `name` (from `cfg.workflows`) on `workdir`; already-running if it is locked.
 
     `card` supplies the workflow's declared inputs; `item` runs it once per item; `until` stops the run at
-    that node. A missing `name` is a KeyError.
+    that node; `tools` is the ToolRegistry a WORK node's `tool` runs against and `owner` whose uploads its
+    work belongs to. A missing `name` is a KeyError.
     """
     spec: WorkflowSpec = cfg.workflows[name]
     if not acquire_lock(workdir):
@@ -51,6 +54,8 @@ async def start_workflow(
             item=item,
             texts=texts,
             until=until,
+            tools=tools,
+            owner=owner,
         )
     finally:
         release_lock(workdir)
