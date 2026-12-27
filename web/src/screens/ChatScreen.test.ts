@@ -159,6 +159,21 @@ test("Enter sends and the reply streams into the thread; Shift+Enter is a new li
   expect((box(w).element as HTMLTextAreaElement).value).toBe("");
 });
 
+test("a cut before the server saved the prompt leaves it in the thread, not back at the welcome", async () => {
+  server.threads = [];
+  const stream = openStream();
+  server.turn = () => stream.response;
+  server.messages = { "new-1": [] }; // the saved thread is behind: the prompt was never saved
+  const { w } = await open("/");
+  await say(w, "where did my question go");
+  await flushPromises();
+  expect(w.text()).toContain("where did my question go");
+  stream.end({ done: false }); // the stream dies without [DONE]: the thread is read back from the server
+  await vi.waitFor(() => expect(w.find("[data-cut]").exists()).toBe(true));
+  expect(w.text()).toContain("where did my question go"); // the prompt survived the read of the empty thread
+  expect(w.find("[data-welcome]").exists()).toBe(false); // and the welcome did not come back over it
+});
+
 test("the top bar tabs and the phone tab bar reach board, workflows, agents, metrics and admin from a chat", async () => {
   for (const width of [1280, 500]) {
     stubWindowWidth(width);

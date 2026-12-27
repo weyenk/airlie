@@ -223,6 +223,24 @@ test("a cut while the server still runs waits for the chat hint then shows the s
   expect(reads()).toBe(before + 1);
 });
 
+test("a cut before the server saved the prompt keeps the prompt and offers retry", async () => {
+  const stream = openStream();
+  // the thread is still empty and free: the cut landed before the server saved the prompt (it saves
+  // before its first chunk), or the turn was never accepted at all
+  serve({ history: () => detail(ROW), turn: () => stream.response });
+  const turns = useTurns();
+  const chat = turns.chatFor(ROW);
+  const sent = turns.send(ROW.id, { text: "do it" });
+  await vi.waitFor(() => expect(textOf(chat.messages[0])).toBe("do it")); // pushed before the server has it
+  stream.end({ done: false }); // the stream dies without a word and without [DONE]
+  await sent;
+  await vi.waitFor(() => expect(turns.cut(ROW.id)).toBe(true));
+  await vi.waitFor(() => expect(turns.settling(ROW.id)).toBe(false));
+  expect(chat.messages.map((m) => m.role)).toEqual(["user"]); // the read of the empty thread kept the prompt
+  expect(textOf(chat.messages[0])).toBe("do it");
+  expect(turns.canRetry(ROW.id)).toBe(true); // and a Retry has something to resend
+});
+
 test("a chat opened while its turn still runs goes back onto that turn's stream", async () => {
   const running = detail(ROW, [user("u1", "do it")], { running: true });
   const server = serve({
