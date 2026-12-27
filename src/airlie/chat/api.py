@@ -761,7 +761,9 @@ def chat_router(
                 references = reference_uploads(
                     [list(m.parts) for m in thread.messages] + [parts], uploads, str(principal.user_id)
                 )
-                image = GenerateImage(cfg, uploads, str(principal.user_id), references=references)
+                image = GenerateImage(
+                    cfg, uploads, str(principal.user_id), references=references, transport=transport
+                )
                 if image.usable:
                     registry.add(image)
         guard(registry, confirmations, thread.id, thread.kind)  # a listed tool cannot run without a yes

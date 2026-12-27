@@ -7,6 +7,7 @@ import type { Attachment, ChatItem } from "@/stores/chat";
 import { useTurns } from "@/stores/turns";
 import Bubble from "../Bubble.vue";
 import JobCard from "../JobCard.vue";
+import SentFile from "../SentFile.vue";
 import CutLine from "./CutLine.vue";
 import ConvertPrompt from "./ConvertPrompt.vue";
 import PermissionPrompt from "./PermissionPrompt.vue";
@@ -55,6 +56,12 @@ const MEDIA = { image: /\.(png|jpe?g|gif|webp|bmp)$/i, video: /\.(mp4|mov|webm|m
 const kindOf = (name: string, mime = ""): string =>
   mime.startsWith("image/") || MEDIA.image.test(name) ? "image" : mime.startsWith("video/") || MEDIA.video.test(name) ? "video" : "file";
 
+/** The picture a generate_image / run_workflow render stored: SentFile fetches it by id and shows it inline. */
+function imageOf(p: Loose): Attachment {
+  const data = p.data as { id?: string } | undefined;
+  return { id: String(data?.id ?? ""), name: "Generated image", size: 0, kind: "image", mime: "image/png" };
+}
+
 /** My message in the old bubble: the words, and what I attached. */
 const mine = computed<ChatItem>(() => {
   const attachments: Attachment[] = [];
@@ -93,6 +100,7 @@ const cut = computed(() => props.last && !busy.value && !waiting.value && (turns
         <TodoList v-else-if="p.type === 'data-todos' && i === newestTodos" :items="p.data as TodoItem[]" />
         <PermissionPrompt v-else-if="p.type === 'data-approval'" :session-id="sessionId" :approval="approvalOf(p)" />
         <ConvertPrompt v-else-if="p.type === 'data-convert'" :session-id="sessionId" :offer="p.data as ConvertOffer" />
+        <SentFile v-else-if="p.type === 'data-image'" :a="imageOf(p)" />
       </template>
     </template>
     <WaitingLine v-if="waiting" :status="waiting" :session-id="sessionId" />
