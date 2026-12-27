@@ -266,6 +266,7 @@ onMounted(async () => {
 <template>
   <form
     aria-label="Message airlie"
+    style="view-transition-name: chat-composer"
     :class="['border-t border-border bg-background', dropping ? 'bg-muted' : '']"
     @submit.prevent="submit"
     @dragover="onDragOver"

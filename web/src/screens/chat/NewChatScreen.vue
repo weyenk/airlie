@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useElementBounding } from "@vueuse/core";
 import { ArrowUp, Check, ChevronDown } from "lucide-vue-next";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { chatSkills, type Skill } from "@/api/chat";
 import { listBranches, listLocations, type LocationRow } from "@/api/locations";
@@ -210,8 +210,12 @@ async function submit(): Promise<void> {
     turns.chatFor(row);
     att.take();
     text.value = "";
-    await turns.send(row.id, { text: draft, attachments: files });
-    await router.push(`/chat/${encodeURIComponent(row.id)}`);
+    // Fire the turn and open the chat at once: the reply streams into the chat screen
+    // (the message is pushed optimistically as the turn starts), so the composer's slide
+    // happens on creation rather than after the whole reply. A refused turn surfaces there
+    // through the Chat's error state.
+    void turns.send(row.id, { text: draft, attachments: files });
+    await openChat(row.id);
   } catch (e) {
     failed.value = e instanceof Error ? e : new Error(String(e));
     text.value = draft;
@@ -220,12 +224,27 @@ async function submit(): Promise<void> {
     sending.value = false;
   }
 }
+
+/** Open a chat from the new-chat box. When the browser supports same-document view
+ * transitions, the composer — named `chat-composer` on both screens — slides from the
+ * centered new-chat box down to the bottom of the chat screen; otherwise a plain jump. */
+async function openChat(sessionId: string): Promise<void> {
+  const to = `/chat/${encodeURIComponent(sessionId)}`;
+  if ("startViewTransition" in document) {
+    document.startViewTransition(async () => {
+      await router.push(to);
+      await nextTick();
+    });
+  } else {
+    await router.push(to);
+  }
+}
 </script>
 
 <template>
   <PanelLayout :session="null">
     <div class="flex min-h-0 flex-1 flex-col items-center justify-center px-4">
-      <form aria-label="New chat" class="flex w-full max-w-[640px] flex-col gap-3" @submit.prevent="submit">
+      <form aria-label="New chat" class="flex w-full max-w-[640px] flex-col gap-3" style="view-transition-name: chat-composer" @submit.prevent="submit">
         <ErrorBanner v-if="failed" :error="failed" />
         <div :class="underText">
           <div class="relative">
