@@ -9,7 +9,7 @@
     ]
   },
   "$version": 4,
-  "visionModel": "openai:gemma-4-26B-A4B-it-oQ4e-mtp",
+  "visionModel": "openai:Qwen4-35B-A3B-oQ4e-mtp:262k",
   "channels": {
     "Airlie-Github": {
       "type": "github",

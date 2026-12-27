@@ -1,0 +1,261 @@
+{
+  "round": 1,
+  "findings": [
+    {
+      "id": "R1-1",
+      "severity": "Critical",
+      "file": "deploy/homenet/docker-compose.yml",
+      "line": 135,
+      "title": "First :?-required interpolation (AIRLIE_PERSISTENT_PASSWORD) gates every compose command over SSH while main()'s missing_services preflight is the one unguarded ssh call that runs first — missing variable means traceback (exit 1) instead of the script's clean 'refusing:' (exit 2); the new handoff's 'Portainer stack Env only' instruction walks the operator straight into it",
+      "status": "open"
+    },
+    {
+      "id": "R1-2",
+      "severity": "Critical",
+      "file": "scripts/deploy_prod.py",
+      "line": 91,
+      "title": "set_image sed pattern hardcodes ghcr.io/weyenk/airlie while the written reference comes from configurable IMAGE_PREFIX — non-default prefix (or quoted/handbuild image lines) makes every later deploy a silent no-op that prints ok",
+      "status": "open"
+    },
+    {
+      "id": "R1-3",
+      "severity": "Suggestion",
+      "file": "deploy/homenet/docker-compose.yml",
+      "line": 37,
+      "title": "serve hard-gates on persistent being healthy (depends_on: service_healthy) while this slice ships zero consumers of the store — a whole-product outage available from one unhealthy database, contradicting the anchored comment's own lazy-tolerance rationale",
+      "status": "open"
+    },
+    {
+      "id": "R1-4",
+      "severity": "Suggestion",
+      "file": "deploy/homenet/docker-compose.yml",
+      "line": 55,
+      "title": "persistent.enabled: true ships in the config BOTH containers read, but only serve gets AIRLIE_PERSISTENT_DSN — the handoff's own slice 2 wires open_persistent into the telegram adapter, which will refuse to boot on this stack",
+      "status": "open"
+    },
+    {
+      "id": "R1-5",
+      "severity": "Suggestion",
+      "file": "deploy/homenet/docker-compose.yml",
+      "line": 124,
+      "title": "The compose file's unchanged header still claims 'Two services, one image' and 'deploy_prod.py rewrites every image: line below on each deploy — do not edit them by hand' — both falsified by this diff; same stale claims in two test module docstrings",
+      "status": "open"
+    },
+    {
+      "id": "R1-6",
+      "severity": "Suggestion",
+      "file": "deploy/homenet/docker-compose.yml",
+      "line": 135,
+      "title": "POSTGRES_PASSWORD only takes effect on the first initdb of the persistent-state volume, but deploy_prod.py recreates persistent every deploy — rotating AIRLIE_PERSISTENT_PASSWORD recreates the container with the new env while the database keeps the old credential, and nothing reports the divergence; no doc this PR adds states the first-init-only semantics or the rotation procedure",
+      "status": "open"
+    },
+    {
+      "id": "R1-7",
+      "severity": "Suggestion",
+      "file": "docs/superpowers/handoffs/2026-12-25-persistent-companion-handoff.md",
+      "line": 54,
+      "title": "Handoff §0 step-1 DSN template pastes AIRLIE_PERSISTENT_PASSWORD verbatim into the URI userinfo with no percent-encoding caveat — URI-special chars in the password make libpq reject/misparsed the DSN while POSTGRES_PASSWORD still holds the raw value",
+      "status": "open"
+    },
+    {
+      "id": "R1-8",
+      "severity": "Suggestion",
+      "file": "docs/superpowers/handoffs/2026-12-25-persistent-companion-handoff.md",
+      "line": 56,
+      "title": "Handoff §0 step 2 omits the mandatory manual step of adding the persistent service block and persistent-state volume to the NAS box's own compose file — the documented first deploy is refused by deploy_prod.py's missing_services preflight before anything runs, and the compose header's 'do not edit by hand' rule sends the opposite signal at exactly the moment a hand edit is required",
+      "status": "open"
+    },
+    {
+      "id": "R1-9",
+      "severity": "Suggestion",
+      "file": "scripts/deploy_prod.py",
+      "line": 85,
+      "title": "current_image (the rollback target) greps every image: line and takes head -1 — order-dependent now that the file carries postgres:16 — and current_image's docstring justification ('set_image gives every one of them the same reference', line 73) is falsified by this change",
+      "status": "open"
+    },
+    {
+      "id": "R1-10",
+      "severity": "Suggestion",
+      "file": "scripts/deploy_prod.py",
+      "line": 149,
+      "title": "release_persistent's WARNING failure path (persistent recreate fails — reported, never fatal) is asserted by no test — reducing the handler to pass keeps every gate green",
+      "status": "open"
+    },
+    {
+      "id": "R1-11",
+      "severity": "Suggestion",
+      "file": "src/airlie/persistent/store.py",
+      "line": 86,
+      "title": "PersistentStore's injectable now clock is dead state — accepted, stored as self._now, never read; every timestamp comes from Postgres now()",
+      "status": "open"
+    },
+    {
+      "id": "R1-12",
+      "severity": "Suggestion",
+      "file": "src/airlie/persistent/store.py",
+      "line": 95,
+      "title": "psycopg.connect has no connect_timeout — a DSN pointing at a blackholed host blocks the constructor for the OS TCP timeout (measured: 75s) before raising, with no log line in between",
+      "status": "open"
+    },
+    {
+      "id": "R1-13",
+      "severity": "Suggestion",
+      "file": "src/airlie/persistent/store.py",
+      "line": 107,
+      "title": "_require's ValueError hardcodes the identities fields — put_memory(owner, key) violations are reported as 'channel, external_id and owner must all be non-empty', naming fields not in the call and omitting key",
+      "status": "open"
+    },
+    {
+      "id": "R1-14",
+      "severity": "Suggestion",
+      "file": "tests/unit/test_persistent_store.py",
+      "line": 49,
+      "title": "FakeConnection proves self-consistency, not SQL correctness — the store's actual SQL text is never validated against any authority (ON CONFLICT clauses, PKs, autocommit=True all unpinned)",
+      "status": "open"
+    },
+    {
+      "id": "R1-15",
+      "severity": "Suggestion",
+      "file": "tests/unit/test_persistent_store.py",
+      "line": 127,
+      "title": "The DSN test named 'prefers the environment' never supplies a persistent.dsn SecretStr — the SecretStr fallback branch and the env-beats-SecretStr precedence are pinned by no test",
+      "status": "open"
+    }
+  ],
+  "findingsCount": 15,
+  "verdict": "Comment — Request changes, downgraded to Comment by a presubmit check (the blockers are still posted)",
+  "v": 1,
+  "target": "pr-338",
+  "lastCommitSha": "529ca82d82b91cdd9c1d3879172034fe20182c83",
+  "mergeBaseSha": "6b6c467e62295db78c097617b40e8e30a517bdf7",
+  "fileVerdicts": {
+    "README.dev.md": {
+      "base": "100644 e083a2958a5ce1940277fcaca9e375ae975446ab",
+      "head": "100644 b7696df984899a60bd77e014a80e9b98a03abba1",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "deploy/homenet/airlie.yaml": {
+      "base": "100644 62650affa5e4e7ee5324dfb0d9e22a083aa017f4",
+      "head": "100644 6f4867e643dd0225ba0c955be165d19075d976a0",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "deploy/homenet/docker-compose.yml": {
+      "base": "100644 17dc1b50186ca9cd076054667f61ceff169b6a45",
+      "head": "100644 27364ffacb4c66e17e3669cdf00bf4137735f2de",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "docs/superpowers/handoffs/2026-12-25-persistent-companion-handoff.md": {
+      "base": "absent",
+      "head": "100644 a7e0626e827161541e56ccfde45b64a6017441ff",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "docs/superpowers/specs/2026-12-25-persistent-companion-design.md": {
+      "base": "absent",
+      "head": "100644 4779ba24551cffc11b36f59ee292935a8f65f779",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "pyproject.toml": {
+      "base": "100644 1f5c276bc44945ba49407a8effa48c8df689e514",
+      "head": "100644 4f9e44b7aa25c01f59304721c4150e03f903b6aa",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "scripts/deploy_prod.py": {
+      "base": "100644 1cb3f2e57d9b0282730b52d6f8769adef7c47769",
+      "head": "100644 9180c45151cfe63540e7b768bd69ca7f82e93e3a",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "src/airlie/config/schema.py": {
+      "base": "100644 6016956e439c3025f6c3c30d93ae1a97e687e165",
+      "head": "100644 e347aef29b363b17010a1dcc5ecd57611c402734",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "src/airlie/persistent/__init__.py": {
+      "base": "absent",
+      "head": "100644 2aab558e9d8f49b6018b054487e0364114f75657",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "src/airlie/persistent/store.py": {
+      "base": "absent",
+      "head": "100644 3db0b02284c49752aa151988372e7b884a33d963",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "tests/unit/test_deploy_prod.py": {
+      "base": "100644 a521b0c52844dba229f48f25cb51a238e0160e35",
+      "head": "100644 dccdc00c83e5eeae2be1ab04a4a0150f0ce22405",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "tests/unit/test_homenet_stack.py": {
+      "base": "100644 1bc85eea7a1e0a8b271a7da0debf225e32e95982",
+      "head": "100644 039a6da543ba717e4f400bf96ae156bc3de2f61a",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "tests/unit/test_persistent_store.py": {
+      "base": "absent",
+      "head": "100644 b69553f805d6a49e6a788127af51ed3740c7f0a6",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    "uv.lock": {
+      "base": "100644 dfedd3052d1dcc1012c46a056f4009d102dd01c1",
+      "head": "100644 9ccfe568091a03f74ba55c7b93363b406b920def",
+      "attrs": "diff=unspecified,binary=unspecified,text=unspecified"
+    },
+    ".gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "deploy/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "deploy/homenet/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "docs/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "docs/superpowers/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "docs/superpowers/handoffs/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "docs/superpowers/specs/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "scripts/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "src/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "src/airlie/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "src/airlie/config/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "src/airlie/persistent/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "tests/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    },
+    "tests/unit/.gitattributes": {
+      "base": "absent",
+      "head": "absent"
+    }
+  },
+  "lastModelId": "Qwen4-35B-A3B-oQ4e-mtp:262k@2c2a6f6e",
+  "lastReviewDate": "2026-12-26T02:17:50.555Z"
+}

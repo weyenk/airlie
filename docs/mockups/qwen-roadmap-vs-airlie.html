@@ -1,0 +1,235 @@
+<div class="wrap">
+  <h1>Qwen Code Roadmap vs Airlie</h1>
+  <p class="subtitle">Feature comparison — December 2026</p>
+
+  <div class="legend">
+    <span class="tag tag-both">✓ Both</span>
+    <span class="tag tag-qwen">◐ Qwen only</span>
+    <span class="tag tag-airlie">◑ Airlie only</span>
+    <span class="tag tag-diff">△ Different approach</span>
+  </div>
+
+  <section>
+    <h2>User Experience</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>Qwen Code</th><th>Airlie</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Terminal / Web UI</strong></td><td>✅ Terminal UI (TUI); Phase 2: Better UI, Unified Web Shell (V0.9.0)</td><td>Vue Studio web app (<code>task serve</code>); installable PWA; phone with push notifications</td><td><span class="tag tag-diff">△</span> Different surface — Qwen terminal-first; airlie web-first</td></tr>
+        <tr><td><strong>OpenAI Protocol</strong></td><td>✅ V0.1.0+</td><td>✅ OpenAI-compatible endpoint; also Anthropic wire format</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Anthropic Provider</strong></td><td>✅ V0.7.0</td><td>✅ <code>format: anthropic</code> per engine</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Settings / Config</strong></td><td>✅ Settings; Phase 2: Permission (P1, planned)</td><td>✅ YAML config, deep-merge, profiles, local overrides; Admin panel</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>OAuth / Auth</strong></td><td>✅ OAuth; Phase 2: Permission (planned)</td><td>✅ Passkeys, OIDC, email+password, invites, API key</td><td><span class="tag tag-airlie">◑</span> Airlie more auth surfaces</td></tr>
+        <tr><td><strong>Memory</strong></td><td>✅ Project + global memory (V0.0.9+)</td><td>✅ Auto-memory topic files; LTS shared bank for teams</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Cache Control</strong></td><td>✅ Prompt caching</td><td>✅ Prefix-cache aware ordering; cached repo maps</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Compress</strong></td><td>✅ Chat compression (V0.0.11)</td><td>— (no explicit compression)</td><td><span class="tag tag-qwen">◐</span> Qwen only</td></tr>
+        <tr><td><strong>Theme</strong></td><td>✅ Multi-theme</td><td>✅ Dark UI</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Session Management</strong></td><td>✅ V0.4.0</td><td>✅ Server-side threads (sqlite, per person)</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Export Chat</strong></td><td>✅ V0.8.0 (MD/HTML/JSON/JSONL)</td><td>— (board export only)</td><td><span class="tag tag-qwen">◐</span> Qwen only</td></tr>
+        <tr><td><strong>OnBoarding</strong></td><td>Phase 2 P1 (planned)</td><td>— (docs + <code>task doctor</code>)</td><td><span class="tag tag-qwen">◐</span> Qwen planned</td></tr>
+        <tr><td><strong>Multimodal Input</strong></td><td>✅ V0.6.0 (image, PDF, audio, video)</td><td>✅ File uploads, vision role; no audio/video</td><td><span class="tag tag-diff">△</span> Qwen broader</td></tr>
+        <tr><td><strong>Cross-platform</strong></td><td>Phase 2 P1 (in progress)</td><td>✅ macOS (Tart); Linux (Docker); browser UI</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>LogView</strong></td><td>Phase 2 P2 (planned)</td><td>✅ <code>events.jsonl</code>; Metrics tab</td><td><span class="tag tag-airlie">◑</span> Airlie has run observability</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Coding Workflow</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>Qwen Code</th><th>Airlie</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Slash Commands</strong></td><td>✅ V0.1.0+</td><td>✅ <code>/</code> commands in chat</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>MCP</strong></td><td>✅ V0.1.0+</td><td>✅ <code>airlie mcp</code> (stdio)</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>PlanMode</strong></td><td>✅ V0.0.14</td><td>✅ Studio chief plans; <code>writing-plans</code>; <code>task initiative</code></td><td><span class="tag tag-diff">△</span> Different model</td></tr>
+        <tr><td><strong>TodoWrite</strong></td><td>✅ V0.0.10</td><td>✅ <code>todo</code> tool; board cards</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>SubAgent</strong></td><td>✅ V0.0.11</td><td>✅ <code>task</code> tool; <code>@name</code>; squads</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Multi Model</strong></td><td>✅ V0.1.0+</td><td>✅ Catalog, per-role, dropdown, allowlist</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Chat Management</strong></td><td>✅ V0.1.0+</td><td>✅ Server-side threads</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Tools: Bash</strong></td><td>✅ (with <code>is_background</code>)</td><td>✅ <code>shell</code> in VM</td><td><span class="tag tag-diff">△</span> Airlie VM-isolated</td></tr>
+        <tr><td><strong>Tools: FileRead/Edit</strong></td><td>✅</td><td>✅ In VM</td><td><span class="tag tag-diff">△</span> Airlie VM-isolated</td></tr>
+        <tr><td><strong>Tools: TextSearch</strong></td><td>✅ (grep)</td><td>✅ (VM tools)</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Tools: WebFetch</strong></td><td>✅ V0.0.7+</td><td>✅ <code>web_fetch</code></td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Tools: WebSearch</strong></td><td>✅ V0.0.7+ (DashScope)</td><td>✅ <code>web_search</code> via SearXNG</td><td><span class="tag tag-diff">△</span> Different backends</td></tr>
+        <tr><td><strong>Tools: LSP</strong></td><td>✅ V0.7.0 (experimental)</td><td>—</td><td><span class="tag tag-qwen">◐</span> Qwen only</td></tr>
+        <tr><td><strong>Hooks</strong></td><td>Phase 2 P2 (in progress)</td><td>— (prompts hub closest)</td><td><span class="tag tag-qwen">◐</span> Qwen planned</td></tr>
+        <tr><td><strong>Skill</strong></td><td>✅ V0.6.0</td><td>✅ <code>skill</code> tool + role directories</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Headless Mode</strong></td><td>✅ V0.3.0</td><td>✅ Jobs API; <code>task run</code>; bridge</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Concurrent Runner</strong></td><td>✅ V0.6.0 (batch CLI)</td><td>✅ Board concurrency; topologies; worktrees</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Building Open Capabilities</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>Qwen Code</th><th>Airlie</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Custom Commands</strong></td><td>✅ V0.1.0+</td><td>✅ Slash commands; prompts hub</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>SDK</strong></td><td>✅ V0.4.0</td><td>✅ OpenAI API; jobs API; <code>airlie mcp</code></td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Extension System</strong></td><td>✅ V0.8.0</td><td>— (roles/skills are the model)</td><td><span class="tag tag-qwen">◐</span> Qwen only</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Integrating Community Ecosystem</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>Qwen Code</th><th>Airlie</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td><strong>VS Code Plugin</strong></td><td>✅ V0.5.0</td><td>— (point VS Code at endpoint)</td><td><span class="tag tag-qwen">◐</span> Qwen only</td></tr>
+        <tr><td><strong>ACP / Zed</strong></td><td>✅ V0.2.0</td><td>— (MCP only)</td><td><span class="tag tag-qwen">◐</span> Qwen only</td></tr>
+        <tr><td><strong>GitHub Actions</strong></td><td>✅ V0.5.0</td><td>✅ Pipeline + mutation nightly</td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>OpenCode Integration</strong></td><td>—</td><td>✅ <code>task opencode:install</code></td><td><span class="tag tag-airlie">◑</span> Airlie only</td></tr>
+        <tr><td><strong>Job Bus (hub + bridge)</strong></td><td>—</td><td>✅ Hub API + Mac bridge</td><td><span class="tag tag-airlie">◑</span> Airlie only</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Administrative Capabilities</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>Qwen Code</th><th>Airlie</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Stats</strong></td><td>✅ V0.1.0+ (usage, quota)</td><td>✅ Metrics tab; <code>task bench</code></td><td><span class="tag tag-both">✓</span> Both</td></tr>
+        <tr><td><strong>Feedback</strong></td><td>✅ V0.1.0+ (<code>/bug</code>); V0.7.0 dialog</td><td>—</td><td><span class="tag tag-qwen">◐</span> Qwen only</td></tr>
+        <tr><td><strong>Costs</strong></td><td>Phase 2 P2 (planned)</td><td>— (user's own endpoint)</td><td>Both absent</td></tr>
+        <tr><td><strong>Dashboard</strong></td><td>Phase 2 P2 (planned)</td><td>✅ Studio (Board, Workflows, Metrics, Admin)</td><td><span class="tag tag-airlie">◑</span> Airlie has it</td></tr>
+        <tr><td><strong>User Feedback Dialog</strong></td><td>✅ V0.7.0</td><td>—</td><td><span class="tag tag-qwen">◐</span> Qwen only</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Qwen Distinctive Features (Research)</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>Status</th><th>Airlie equivalent?</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Home Spotlight</strong></td><td>Research</td><td>— (Board is discovery)</td></tr>
+        <tr><td><strong>Competitive Mode</strong></td><td>Research</td><td>— (<code>task bench:compare</code>)</td></tr>
+        <tr><td><strong>Pulse</strong></td><td>Research</td><td>— (Metrics tab)</td></tr>
+        <tr><td><strong>Code Wiki</strong></td><td>Research</td><td>— (repo maps, not browsable)</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Airlie-Only Capabilities</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>Description</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Board (Kanban)</strong></td><td>Initiative → epic → story → subtask with workflow labels, auto-dispatch</td></tr>
+        <tr><td><strong>Workflow Engine</strong></td><td>YAML workflows (WORK, ROUND_ROBIN, SUPERVISOR_WORKERS, K_INDEPENDENT_TEAMS); visual builder</td></tr>
+        <tr><td><strong>Story Pipeline</strong></td><td>Card → plan → build → review → PR, with supervisor (Muse)</td></tr>
+        <tr><td><strong>Squads</strong></td><td>Per-person leader + member agents with shared task list</td></tr>
+        <tr><td><strong>Topologies</strong></td><td>Studio, single, teams (K + LTS), fork (fork-when-stuck)</td></tr>
+        <tr><td><strong>Repository VMs</strong></td><td>Tart VMs per chat, network isolation, always-ask approvals</td></tr>
+        <tr><td><strong>Prompts Hub</strong></td><td>Markdown prompts + rules + steering with contradiction gate</td></tr>
+        <tr><td><strong>Mutation Testing</strong></td><td>Per-PR mutant gating, nightly sweep, weekly whole-project</td></tr>
+        <tr><td><strong>LTS</strong></td><td>Shared memory bank, admission controller, trainable controller</td></tr>
+        <tr><td><strong>Push Notifications</strong></td><td>Web Push for blocked stories, review-ready, mockups</td></tr>
+        <tr><td><strong>Self-Update</strong></td><td>Update tab, digest pinning, drift states</td></tr>
+        <tr><td><strong>Job Bus</strong></td><td>Hub API + Mac bridge for external work enqueuing</td></tr>
+        <tr><td><strong>Bench Suite</strong></td><td>topology, lts, story, models, compare benchmarks</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Qwen-Only Capabilities (Gaps for airlie)</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>Status</th><th>Gap impact</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Chat Compression</strong></td><td>✅ V0.0.11</td><td>Helps long sessions</td></tr>
+        <tr><td><strong>Chat Export</strong></td><td>✅ V0.8.0</td><td>Missing — no conversation export</td></tr>
+        <tr><td><strong>LSP Support</strong></td><td>✅ V0.7.0</td><td>Missing — no language server</td></tr>
+        <tr><td><strong>Extension System</strong></td><td>✅ V0.8.0</td><td>Missing — no plugin mechanism</td></tr>
+        <tr><td><strong>VS Code Plugin</strong></td><td>✅ V0.5.0</td><td>Missing — no IDE extension</td></tr>
+        <tr><td><strong>ACP / Zed</strong></td><td>✅ V0.2.0</td><td>Missing — no ACP</td></tr>
+        <tr><td><strong>Feedback Dialog</strong></td><td>✅ V0.7.0</td><td>Missing — no structured feedback</td></tr>
+        <tr><td><strong>Hooks</strong></td><td>In progress</td><td>Missing — prompts hub closest</td></tr>
+        <tr><td><strong>OnBoarding</strong></td><td>Planned P1</td><td>Missing — no guided setup</td></tr>
+        <tr><td><strong>LogView</strong></td><td>Planned P2</td><td>Partial — events.jsonl, no UI</td></tr>
+        <tr><td><strong>Audio/Video</strong></td><td>✅ V0.6.0</td><td>Partial — image/file only</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="summary">
+    <h2>Summary</h2>
+    <div class="summary-grid">
+      <div class="summary-card">
+        <h3>Where airlie leads</h3>
+        <ul>
+          <li>Full workflow orchestration (board, pipeline, topologies)</li>
+          <li>VM-isolated repository chats with network control</li>
+          <li>Prompts hub with contradiction gate</li>
+          <li>Mutation testing pipeline</li>
+          <li>LTS shared memory across teams</li>
+          <li>Job Bus for external integration</li>
+          <li>Push notifications + PWA</li>
+          <li>Squads (per-turn leader + members)</li>
+        </ul>
+      </div>
+      <div class="summary-card">
+        <h3>Where Qwen Code leads</h3>
+        <ul>
+          <li>Terminal-first UX (airlie is web-only)</li>
+          <li>Chat compression</li>
+          <li>Chat export (MD/HTML/JSON/JSONL)</li>
+          <li>LSP integration</li>
+          <li>Extension system</li>
+          <li>VS Code + Zed/ACP integrations</li>
+          <li>In-app feedback dialog</li>
+          <li>Broad multimodal (audio, video)</li>
+        </ul>
+      </div>
+      <div class="summary-card">
+        <h3>Parity (both have it)</h3>
+        <ul>
+          <li>OpenAI + Anthropic protocol</li>
+          <li>Multi-model switching</li>
+          <li>MCP integration</li>
+          <li>Sub-agents / task tool</li>
+          <li>Skill system</li>
+          <li>Headless / batch mode</li>
+          <li>Memory management</li>
+          <li>Slash commands</li>
+          <li>Web search + fetch</li>
+        </ul>
+      </div>
+      <div class="summary-card">
+        <h3>Not on either roadmap</h3>
+        <ul>
+          <li><strong>Airlie:</strong> workflow engine, story pipeline, mutation testing, LTS, Job Bus, VM isolation, prompts hub, push notifications</li>
+          <li><strong>Qwen:</strong> competitive mode, pulse, code wiki, home spotlight (all research)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</div>
+
+<style>
+  .wrap { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 960px; margin: 0 auto; padding: 24px 16px; color: #1a1a2e; line-height: 1.5; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .subtitle { color: #666; margin: 0 0 20px; font-size: 0.9rem; }
+  h2 { font-size: 1.15rem; margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 2px solid #e0e0e0; }
+  h3 { font-size: 0.95rem; margin: 0 0 8px; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.78rem; font-weight: 600; }
+  .tag-both { background: #d4edda; color: #155724; }
+  .tag-qwen { background: #cce5ff; color: #004085; }
+  .tag-airlie { background: #fff3cd; color: #856404; }
+  .tag-diff { background: #e2d9f3; color: #4a2d7a; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th { text-align: left; padding: 8px 10px; background: #f5f5f5; border-bottom: 2px solid #ddd; font-weight: 600; }
+  td { padding: 8px 10px; border-bottom: 1px solid #eee; vertical-align: top; }
+  tr:hover td { background: #fafafa; }
+  code { background: #f0f0f0; padding: 1px 4px; border-radius: 3px; font-size: 0.82rem; }
+  .summary { margin-top: 32px; }
+  .summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 640px) { .summary-grid { grid-template-columns: 1fr; } }
+  .summary-card { background: #f8f9fa; border-radius: 8px; padding: 16px; border: 1px solid #e0e0e0; }
+  .summary-card ul { margin: 0; padding-left: 18px; font-size: 0.85rem; }
+  .summary-card li { margin-bottom: 4px; }
+  section { overflow-x: auto; }
+</style>
