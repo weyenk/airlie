@@ -17,6 +17,7 @@ const busy = ref(false);
 const args = computed(() => props.approval.arguments ?? {});
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const commits = computed(() => (Array.isArray(args.value.commits) ? args.value.commits.map((c) => (typeof c === "string" ? c : JSON.stringify(c))) : []));
+const passkeyPath = computed(() => (typeof args.value.approval_path === "string" ? args.value.approval_path : ""));
 
 const question = computed(() => {
   switch (props.approval.tool) {
@@ -78,6 +79,7 @@ async function answer(approved: boolean): Promise<void> {
         <ul v-if="commits.length" class="m-0 mt-1 list-none p-0 font-mono text-xs text-muted-foreground">
           <li v-for="c in commits" :key="c" class="[overflow-wrap:anywhere]">{{ c }}</li>
         </ul>
+        <a v-if="passkeyPath && !answered" class="mt-1 block text-xs" :href="passkeyPath">Sign this with your passkey</a>
       </div>
       <p v-if="approval.answer === 'failed'" role="status" class="m-0 text-xs font-medium text-danger-foreground">
         The approved call failed<template v-if="approval.error">: {{ approval.error }}</template>
@@ -86,7 +88,7 @@ async function answer(approved: boolean): Promise<void> {
       <p v-else-if="approval.expired" role="status" class="m-0 text-xs text-muted-foreground">This request expired; ask again</p>
       <div v-else class="flex flex-none items-center gap-2 max-[640px]:flex-wrap">
         <span v-if="streaming" data-wait class="text-xs text-muted-foreground">Answer when the reply ends</span>
-        <button type="button" :disabled="busy || streaming" class="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50" @click="answer(true)">Approve</button>
+        <button v-if="!passkeyPath" type="button" :disabled="busy || streaming" class="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50" @click="answer(true)">Approve</button>
         <button type="button" :disabled="busy || streaming" class="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold hover:bg-row-hover disabled:opacity-50" @click="answer(false)">Deny</button>
       </div>
     </div>

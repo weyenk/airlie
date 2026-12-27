@@ -5,8 +5,6 @@ import type { ChatKind, ThreadRow } from "@/api/sessions";
 import { liveResource } from "./live";
 import { useTurns } from "./turns";
 
-export type RepoGroup = { repo: string; sessions: ThreadRow[] };
-
 export const LAST_CHAT = "airlie.chat.last";
 /** The address of the thread an earlier version of the app kept in the tab (shown read-only). */
 export const LEGACY = "legacy";
@@ -29,8 +27,6 @@ export function rememberChat(id: string | null): void {
   }
 }
 
-const newestFirst = (a: ThreadRow, b: ThreadRow): number => b.updated - a.updated || b.created - a.created;
-
 /** The chats, current through the live feed on the `chat` topic. */
 export const useSessions = defineStore("sessions", () => {
   const live = liveResource("chat", listSessions);
@@ -38,23 +34,14 @@ export const useSessions = defineStore("sessions", () => {
   const loaded = computed(() => live.data.value !== undefined);
   const currentId = ref<string | null>(null);
 
-  /** Pinned repositories in pin order, each with its chats (none yet is fine); chats of repositories not pinned
-   * under "other" (never dropped: Review Focus 5); plain chats. Newest first inside each. */
-  function grouped(pins: string[]): { pinned: RepoGroup[]; other: RepoGroup[]; plain: ThreadRow[] } {
-    const sorted = [...rows.value].sort(newestFirst);
-    const byRepo = new Map<string, ThreadRow[]>();
-    const plain: ThreadRow[] = [];
-    for (const row of sorted) {
-      if (row.kind === "plain" || !row.repo) plain.push(row);
-      else byRepo.set(row.repo, [...(byRepo.get(row.repo) ?? []), row]);
-    }
-    const pinned = pins.map((repo) => ({ repo, sessions: byRepo.get(repo) ?? [] }));
-    const other = [...byRepo].filter(([repo]) => !pins.includes(repo)).map(([repo, sessions]) => ({ repo, sessions }));
-    return { pinned, other, plain };
-  }
-
-  async function create(kind: ChatKind, repo?: string, backend?: string): Promise<ThreadRow> {
-    const row = await createSession(kind, repo, undefined, backend);
+  async function create(
+    kind: ChatKind,
+    repo?: string,
+    backend?: string,
+    baseRef?: string,
+    workingMode?: string,
+  ): Promise<ThreadRow> {
+    const row = await createSession(kind, repo, baseRef, backend, workingMode);
     await live.refresh();
     return row;
   }
@@ -71,5 +58,20 @@ export const useSessions = defineStore("sessions", () => {
     await live.refresh();
   }
 
-  return { rows, loaded, error: live.error, refresh: live.refresh, grouped, currentId, create, remove, pinWorktree };
+  async function pinChat(id: string, pinned: boolean): Promise<void> {
+    await updateSession(id, { pinned });
+    await live.refresh();
+  }
+
+  return {
+    rows,
+    loaded,
+    error: live.error,
+    refresh: live.refresh,
+    currentId,
+    create,
+    remove,
+    pinWorktree,
+    pinChat,
+  };
 });

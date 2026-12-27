@@ -1,5 +1,6 @@
-"""A message that @names an agent: the roster reaches the chat model's system prompt, the `task` tool becomes
-reachable so it can route the question, and an ordinary message changes neither. The engine is scripted."""
+"""A message that @names an agent: the roster reaches the chat model's system prompt so it can route the
+question. The `task` tool is the delegation path and is reachable in every plain chat, named agent or not.
+The engine is scripted."""
 
 from __future__ import annotations
 
@@ -74,13 +75,14 @@ def test_a_message_naming_an_agent_makes_task_reachable(tmp_path: Path) -> None:
     assert "task" in tool_names(up.bodies[0])
 
 
-def test_an_ordinary_message_has_neither_the_roster_nor_a_task_tool(tmp_path: Path) -> None:
+def test_an_ordinary_message_has_no_roster_but_still_has_the_task_tool(tmp_path: Path) -> None:
     c, up = make(tmp_path)
 
     c.post("/v1/airlie/chat/turn", json=body("hello"))
 
     assert "## Agents" not in system_of(up.bodies[0])
-    assert "task" not in tool_names(up.bodies[0])
+    # the task tool is the chat's delegation path: a role or any allowed model, not only @named agents
+    assert "task" in tool_names(up.bodies[0])
 
 
 def test_an_email_address_or_a_path_namesnobody(tmp_path: Path) -> None:

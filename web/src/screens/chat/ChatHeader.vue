@@ -28,23 +28,32 @@ const heading = computed(() => props.session?.title || props.title || "New chat"
 const model = computed(() => (props.session ? info.label(props.session.id) : null));
 const usage = computed(() => (props.session ? turns.usage(props.session.id) : null));
 const chip = "inline-flex min-w-0 items-center gap-1 rounded-md bg-chip px-1.5 py-0.5 text-xs text-chip-foreground";
+const location = computed(() => {
+  const backend = props.session?.backend;
+  if (!backend) return null;
+  return { tart: "airlie", docker: "airlie", local: "This computer" }[backend] ?? backend;
+});
+const branch = computed(() => props.session?.base_ref || props.session?.branch || null);
 </script>
 
 <template>
   <header data-test="chat-header" class="border-b border-border px-3 py-1.5">
     <div class="flex items-center gap-2">
       <Button variant="ghost" size="icon-sm" :aria-label="shown ? 'Hide chats' : 'Show chats'" :aria-expanded="shown" @click="phone ? panel.togglePhone() : panel.toggleDesktop()"><PanelLeft /></Button>
-      <h1 class="m-0 min-w-0 grow truncate text-sm font-semibold">{{ heading }}</h1>
+      <h1 v-if="session || title" class="m-0 min-w-0 grow truncate text-sm font-semibold">{{ heading }}</h1>
+      <span v-else class="grow" />
       <template v-if="session && !phone">
         <span v-if="session.repo" data-repo :class="chip">{{ session.repo }}</span>
-        <span v-if="session.branch" data-branch :class="[chip, 'font-mono']"><GitBranch aria-hidden="true" class="size-3 flex-none" />{{ session.branch }}</span>
+        <span v-if="branch" data-branch :class="[chip, 'font-mono']"><GitBranch aria-hidden="true" class="size-3 flex-none" />{{ branch }}</span>
+        <span v-if="location" data-location :class="chip">{{ location }}</span>
         <span v-if="model" data-model class="inline-flex items-center gap-1 text-xs text-muted-foreground"><Cpu aria-hidden="true" class="size-3 flex-none" />{{ model }}</span>
         <ContextMeter :used="usage?.used ?? null" :limit="usage?.limit ?? null" />
       </template>
       <SessionStatus v-if="session" :session="session" />
     </div>
-    <div v-if="session && phone && (session.branch || model || usage)" data-phone-line class="flex min-w-0 items-center gap-2 pt-1 pl-10">
-      <span v-if="session.branch" data-branch class="inline-flex min-w-0 items-center gap-1 truncate font-mono text-xs"><GitBranch aria-hidden="true" class="size-3 flex-none" />{{ session.branch }}</span>
+    <div v-if="session && phone && (branch || location || model || usage)" data-phone-line class="flex min-w-0 items-center gap-2 pt-1 pl-10">
+      <span v-if="branch" data-branch class="inline-flex min-w-0 items-center gap-1 truncate font-mono text-xs"><GitBranch aria-hidden="true" class="size-3 flex-none" />{{ branch }}</span>
+      <span v-if="location" data-location class="truncate text-xs text-muted-foreground">{{ location }}</span>
       <span v-if="model" data-model class="flex-none text-xs text-muted-foreground">{{ model }}</span>
       <ContextMeter :used="usage?.used ?? null" :limit="usage?.limit ?? null" />
     </div>

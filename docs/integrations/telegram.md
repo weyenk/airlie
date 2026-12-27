@@ -60,12 +60,17 @@ telegram:
       airlie_user_id: "<the person's id from `airlie auth users`>"
 ```
 
-An account that is not listed is told it is not provisioned and goes no further.
+An account that is not listed is told it is not provisioned and goes no further. The map gates the
+**first** link only: when `companion.enabled: true`, a successful `/link` records the identity in
+the companion store (`identities`, `channel="telegram"`), and from then on the store answers who
+the account acts as — so the row can be removed from `telegram.users` without breaking re-links.
+The 0600 SQLite file still holds the per-user credential, turns, approvals and chat rows; only
+identity (and later, memory) lives in Postgres. `/unlink` removes the identity row too.
 
 ### 3. Link the account to its person
 
-The operator mints a one-time code; the person spends it in Telegram. The code is single-use and
-expires in 24 hours.
+A signed-in person mints their own one-time code in Settings, under Integrations (Link Telegram), or an operator
+mints one. The person spends it in Telegram. The code is single-use and expires in 24 hours.
 
 ```sh
 airlie auth users                                  # find the person's id
@@ -147,10 +152,30 @@ telegram:
 | `/business rights` | The business connections and rights this bot was granted |
 | `/miniapp menu` | Point the chat menu button at the configured Mini App |
 | `/chat` | Back to plain chat |
+| `/model [name]` | The models this chat can use; `name` sets one — checked against the offered models and stored at its exact id, so a case-misspelled name cannot pin the chat to a refusal |
+| `/repos`, `/repo <owner/name>` | List repositories; choose one — the name is checked as `owner/name` before it is stored, so a bare name cannot pin the chat to a refusal |
+| `/where`, `/where <name>` | List places a repository chat may run; choose one |
 | a photo, voice note or document | Rides along as an attachment |
 
 A destructive action (unlink, squad delete) waits for a second tap. A tool that needs approval asks
-with **Approve** / **Deny** buttons; answering resumes the turn with the person's own credential.
+with **Approve** / **Deny** buttons and names the tool, the exact command, the repository and the
+machine; answering resumes the turn with the person's own credential. If the resumed turn asks
+again, the bot asks again. A push or a pull request from a Mac is different: Telegram sends the
+link to the approval page, and a tap cannot stand in for the passkey. If that page cannot be
+opened, the push waits at the Mac.
+
+A repository task reports that it started, paused, needs approval, or finished. Telegram does not
+receive the command output or the file contents. The same chat is the one the web app lists. A
+pick serve refuses with a 4xx (a repository it cannot open, a squad that no longer exists) is said
+to the person and cleared: the chat goes back to plain chat rather than meeting the same refusal on
+every message. A 5xx keeps the pick, since that refusal is serve's to retry.
+
+A person links, chooses a repository and answers approvals only in a private chat with the bot. In a
+group those commands and buttons are refused, and a tool that needs approval there says so without
+naming the command. Plain chat, topics, guest and inline answers, and allowed peer bots (which link
+themselves where they speak) work in groups as described below. A repository task has no streamed
+preview, because a preview would show its output. Choosing another repository or place, or `/chat`,
+leaves the repository chat; the next message starts a new one.
 
 ## Streaming replies
 
@@ -166,6 +191,10 @@ Two consequences of that:
   whole, and a preview is not worth losing an answer over. The finished message carries the formatting.
 - **Previews are private-chat only.** Wherever Telegram refuses a draft, the adapter logs it, keeps the
   typing indicator, and answers in one message at the end — how every reply looked before drafts existed.
+
+A turn serve refuses before it streams — a model pick it does not allow, a refusal of its own — is sent as
+an ordinary message naming the refusal. That send is what drops the empty "Thinking…" preview, so the person
+never stares at a draft that was never going to fill.
 
 Every draft carries a **Stop** button. Pressing it reaches the adapter as a `stopped_message_generation`
 update, which becomes `POST /v1/airlie/chat/threads/<id>/stop` sent as that person: generation is

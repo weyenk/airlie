@@ -117,6 +117,7 @@ def test_the_system_prompt_carries_the_bootstrap_and_the_skills_listing(tmp_path
 def test_a_plain_chat_offers_the_model_only_the_plain_tools(tmp_path: Path) -> None:
     c, up = client_for(tmp_path)
     post(c)
+    # `task` is the delegation path (a role, an agent, or any allowed model), not a repository tool
     assert tool_names(up.bodies[0]) == {
         "web_search",
         "web_fetch",
@@ -124,6 +125,7 @@ def test_a_plain_chat_offers_the_model_only_the_plain_tools(tmp_path: Path) -> N
         "todo",
         "offer_repository",
         "review",
+        "task",
     }
 
 
@@ -839,7 +841,7 @@ def test_thread_get_returns_the_thread_and_404s_for_none(tmp_path: Path) -> None
     t = c.get("/v1/airlie/chat/threads/t1").json()
     assert t["todos"] == [{"id": "1", "text": "x", "status": "pending"}]
     keys = {"id", "title", "kind", "repo", "base_ref", "branch", "running", "created", "updated", "todos"}
-    keys |= {"model", "worktree_pinned"}
+    keys |= {"model", "backend", "worktree_pinned", "pinned", "working_mode"}
     keys.add("messages")
     assert set(t) == keys and t["repo"] is None and t["branch"] is None
     assert t["worktree_pinned"] is False

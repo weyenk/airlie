@@ -68,6 +68,35 @@ class TelegramBot:
             raise TelegramAPI(f"telegram {method} failed: {data.get('description', response.status_code)}")
         return data.get("result")
 
+    async def send_photo(
+        self,
+        chat_id: int | str,
+        data: bytes,
+        *,
+        caption: str = "",
+        message_thread_id: int | None = None,
+    ) -> Any:
+        """One picture as multipart sendPhoto: the Bot API takes the file as form data, so this is the
+        one method that does not ride `call`'s JSON."""
+        payload: dict[str, Any] = {"chat_id": chat_id}
+        if caption:
+            payload["caption"] = caption
+        if message_thread_id:
+            payload["message_thread_id"] = message_thread_id
+        try:
+            response = await self._client.post(
+                "/sendPhoto", data=payload, files={"photo": ("image.png", data, "image/png")}
+            )
+        except httpx.HTTPError as e:
+            raise TelegramAPI(f"telegram sendPhoto failed: {type(e).__name__}") from e
+        try:
+            body = response.json()
+        except ValueError as e:
+            raise TelegramAPI(f"telegram sendPhoto answered non-JSON ({response.status_code})") from e
+        if response.status_code != 200 or not body.get("ok"):
+            raise TelegramAPI(f"telegram sendPhoto failed: {body.get('description', response.status_code)}")
+        return body.get("result")
+
     async def send_message(
         self,
         chat_id: int | str,
@@ -83,32 +112,47 @@ class TelegramBot:
         sends it on behalf of a business account. Both ride the plain retry too."""
         from airlie.serve.telegram.markdown import telegram_markdown
 
-        payload: dict[str, Any] = {"chat_id": chat_id, "text": telegram_markdown(text)[:4096]}
-        payload["parse_mode"] = "MarkdownV2"
         topic = REPLY_TOPIC.get()
         if not message_thread_id and not business_connection_id and topic and topic[0] == str(chat_id):
             message_thread_id = topic[1]
-        if reply_markup is not None:
-            payload["reply_markup"] = json.dumps(reply_markup)
-        if message_thread_id:
-            payload["message_thread_id"] = message_thread_id
-        if business_connection_id:
-            payload["business_connection_id"] = business_connection_id
-        try:
-            return await self.call("sendMessage", **payload)
-        except TelegramAPI as e:
-            if "can't parse entities" not in str(e):
-                raise
-            # The rejected text, so a conversion gap is diagnosable rather than guessed at.
-            log.warning("markdown rejected, sending plain: %s\nTEXT: %r", e, payload["text"][:600])
-            plain: dict[str, Any] = {"chat_id": chat_id, "text": text[:4096]}
+
+        def payload(body: str, *, markdown: bool, thread: int | None) -> dict[str, Any]:
+            out: dict[str, Any] = {"chat_id": chat_id, "text": body[:4096]}
+            if markdown:
+                out["parse_mode"] = "MarkdownV2"
             if reply_markup is not None:
-                plain["reply_markup"] = json.dumps(reply_markup)
-            if message_thread_id:
-                plain["message_thread_id"] = message_thread_id
+                out["reply_markup"] = json.dumps(reply_markup)
+            if thread:
+                out["message_thread_id"] = thread
             if business_connection_id:
-                plain["business_connection_id"] = business_connection_id
-            return await self.call("sendMessage", **plain)
+                out["business_connection_id"] = business_connection_id
+            return out
+
+        # A thread Telegram no longer knows (a topic closed since the update was sent, or a
+        # replayed update) must not cost the reply: drop the thread and send to the chat instead.
+        markdown = True
+        while True:
+            try:
+                return await self.call(
+                    "sendMessage",
+                    **payload(
+                        telegram_markdown(text) if markdown else text,
+                        markdown=markdown,
+                        thread=message_thread_id,
+                    ),
+                )
+            except TelegramAPI as e:
+                if "message thread not found" in str(e) and message_thread_id:
+                    log.warning("message thread %s not found, sending without it: %s", message_thread_id, e)
+                    message_thread_id = None
+                elif "can't parse entities" in str(e) and markdown:
+                    # The rejected text, so a conversion gap is diagnosable rather than guessed at.
+                    log.warning(
+                        "markdown rejected, sending plain: %s\nTEXT: %r", e, telegram_markdown(text)[:600]
+                    )
+                    markdown = False
+                else:
+                    raise
 
     async def send_message_draft(
         self,
@@ -349,19 +393,36 @@ class AirlieClient:
     """Loopback calls to `task serve` as one linked person: the Bearer token is their per-user credential."""
 
     def __init__(self, base_url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), transport=transport, timeout=600.0)
+        self.base_url = base_url.rstrip("/")
+        self._client = httpx.AsyncClient(base_url=self.base_url, transport=transport, timeout=600.0)
 
     async def request(self, method: str, path: str, token: str | None, body: Any = None) -> Any:
         # No token means an unauthenticated route (the pairing exchange); an empty Bearer would be
         # rejected by httpx before the request ever left.
         headers = {"Authorization": f"Bearer {token}"} if token else {}
+        # A bytes body is an upload: the uploads route streams the raw bytes, so they go as content,
+        # never as JSON for httpx to encode.
+        payload: dict[str, Any] = {"json": body}
+        if isinstance(body, (bytes, bytearray)):
+            payload = {"content": bytes(body)}
         try:
-            response = await self._client.request(method, path, json=body, headers=headers)
+            response = await self._client.request(method, path, headers=headers, **payload)
         except httpx.HTTPError as e:
             raise AirlieHTTP(0, f"{type(e).__name__}: could not reach airlie serve") from e
         if response.status_code >= 400:
             raise AirlieHTTP(response.status_code, response.text)
         return response.json() if response.content else None
+
+    async def get_bytes(self, path: str, token: str | None) -> bytes:
+        """A binary answer (an uploaded picture): the body as bytes, the same 4xx seam as `request`."""
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        try:
+            response = await self._client.get(path, headers=headers)
+        except httpx.HTTPError as e:
+            raise AirlieHTTP(0, f"{type(e).__name__}: could not reach airlie serve") from e
+        if response.status_code >= 400:
+            raise AirlieHTTP(response.status_code, response.text)
+        return response.content
 
     async def stream(self, path: str, token: str, body: Any) -> AsyncIterator[dict[str, Any]]:
         """POST that answers as an SSE stream: each `data:` line is one JSON event. The stream ends at

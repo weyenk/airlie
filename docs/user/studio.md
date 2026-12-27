@@ -68,9 +68,8 @@ Type `@` to see the agents you can address. These come from `chat.agents` in you
 
 When you address an agent:
 1. The role is added to the chat model's prompt as a roster
-2. The `task` tool becomes reachable
-3. The model routes the question to that agent
-4. The agent answers on its own prompt, sampling, and model
+2. The model routes the question to that agent through the `task` tool (reachable in every chat, named agent or not)
+3. The agent answers on its own prompt, sampling, and model
 
 Example:
 

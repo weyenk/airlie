@@ -1,10 +1,12 @@
-"""The `task` tool of a repository chat: a subagent with a fresh context on a role the model chooses, working
-in the session's VM. It gets the role's own prompt and the one prompt it was given, never the chat's history.
-Its tools are the chat's VM tools (the same `ctx`, so the same VM and `box_env`) minus the ones that reach
-past the VM or the person: it has no `task` (depth 1), no `push_branch` or `open_pr`, no `skill` or `todo`,
-and no tool the kind asks the person about first, so no confirmation can be reached from it. Its model calls
-go through `engine_for(role)`: in serve a managed engine, so each call holds the role's engine (a reviewer
-starts Muse on demand, and waits for memory with the reason shown)."""
+"""The `task` tool: a subagent with a fresh context on the role (or agent) the model chooses, in the
+session's VM on a repository chat and answer-only on a plain chat. It gets the role's own prompt and the
+one prompt it was given, never the chat's history. Its tools are the chat's VM tools (the same `ctx`, so
+the same VM and `box_env`) minus the ones that reach past the VM or the person: it has no `task`
+(depth 1), no `push_branch` or `open_pr`, no `skill` or `todo`, and no tool the kind asks the person
+about first, so no confirmation can be reached from it. A `model` argument runs the task on any model the
+server allows. Its model calls go through `engine_for(role, model)`: in serve a managed engine, so each
+call holds the role's engine (a reviewer starts Muse on demand, and waits for memory with the reason
+shown)."""
 
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from airlie.chat.studio_stack import SkillLibrary
 from airlie.config.schema import AirlieConfig
 from airlie.engine.protocol import Engine
 from airlie.engine.types import EngineError, GenRequest, Message, ToolCall
+from airlie.models.resolve import resolve_model
 from airlie.skills.library import Skill, prompt_text
 from airlie.tools.loop import generate_with_tools
 from airlie.tools.protocol import ToolContext, ToolResult
@@ -85,10 +88,12 @@ class Task:
         library: SkillLibrary | None = None,
         chat_skills: Mapping[str, Skill] | None = None,
         kind: ChatKind = "repository",
+        models_for: Callable[[], Awaitable[Sequence[str]]] | None = None,
         agents: Sequence[AgentDef] = (),
     ) -> None:
         self._cfg = cfg
         self._engine_for = engine_for
+        self._models_for = models_for
         self._library = library
         self._chat_skills: Mapping[str, Skill] = chat_skills or {}
         self._kind = kind
@@ -101,14 +106,21 @@ class Task:
         listed = [*self.roles, *self._agents]
         held = subagent_tools(cfg, self._kind)
         tools = f"has these tools: {', '.join(held)}" if held else "has no tools and only answers"
+        vm = "in this VM, " if self._kind == "repository" else ""
         self.description = (
-            "Run a subagent with a fresh context on a role, in this VM, and get its final answer back. It "
+            f"Run a subagent with a fresh context on a role, {vm}and get its final answer back. It "
             "sees only the prompt you give it (write it so it stands alone: what to do, which files, what to "
             f"return), {tools}, and cannot push, open a pull request or start "
             f"another task. Roles: {', '.join(self.roles)}; none means {self.default_role}."
             + (
                 f" Agents: {', '.join(self._agents)}; each answers on its own instructions."
                 if self._agents
+                else ""
+            )
+            + (
+                " `model` runs the task on a model of your choosing instead of the role's or agent's —"
+                " any model the server allows — when the work wants a different one."
+                if self._models_for is not None
                 else ""
             )
         )
@@ -123,6 +135,11 @@ class Task:
                     else "the role to run the task as",
                 },
                 "prompt": {"type": "string", "description": "the task, complete in itself"},
+                "model": {
+                    "type": "string",
+                    "description": "run the task on this model instead of the role's or agent's, when the "
+                    "work wants a different one",
+                },
             },
             "required": ["prompt"],
         }
@@ -184,6 +201,20 @@ class Task:
             # with one argument; the override is passed only when there is one.
             engine_role = agent.role if agent is not None and agent.role else role
             engine_model = agent.model if agent is not None else None
+            model_arg = str(args.get("model") or "").strip()
+            if model_arg:
+                # a named model overrides the agent's own pick; the server's allowed list is the gate
+                if self._models_for is None:
+                    return ToolResult(False, "error: this server does not let a task name its own model")
+                allowed = await self._models_for()
+                resolved = resolve_model(model_arg, allowed)
+                if resolved is None:
+                    return ToolResult(
+                        False,
+                        f"error: model '{model_arg}' is not allowed for a task; the models are "
+                        f"{', '.join(allowed)}",
+                    )
+                engine_model = resolved
             engine = (
                 self._engine_for(engine_role, engine_model) if engine_model else self._engine_for(engine_role)
             )

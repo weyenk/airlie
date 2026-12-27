@@ -41,6 +41,33 @@ def turn_ctx(session: str = "s1") -> TurnContext:
     return TurnContext(session, "noah", "repository", None)  # type: ignore[arg-type]
 
 
+def test_an_approval_survives_a_restart_and_a_changed_command_does_not(
+    cfg: AirlieConfig, tmp_path: Path
+) -> None:
+    path = tmp_path / "approvals.sqlite"
+    first = Confirmations(cfg, path)
+    first.bind("s1", "pat", "dev-1", "acme/api")
+    first.for_device("s1")
+    asked = first.request("s1", "call_1", "shell", {"cmd": "git status"})
+    first.approve("s1", [Approval(id=asked, approved=True)])
+
+    again = Confirmations(cfg, path)
+    again.bind("s1", "pat", "dev-1", "acme/api")
+    again.for_device("s1")
+    assert again.check("s1", "shell", {"cmd": "git status --short"}) == "pending"
+    assert again.check("s1", "shell", {"cmd": "git status"}) == "allowed"
+    assert again.check("s1", "shell", {"cmd": "git status"}) == "pending"
+
+
+def test_an_expired_approval_is_refused(cfg: AirlieConfig) -> None:
+    clock = {"t": 1000.0}
+    c = Confirmations(cfg, now=lambda: clock["t"], ttl_s=10)
+    asked = c.request("s1", "call_1", "push_branch", {})
+    c.approve("s1", [Approval(id=asked, approved=True)])
+    clock["t"] = 1020.0
+    assert c.check("s1", "push_branch", {}) == "pending"
+
+
 def test_an_unapproved_push_is_refused(cfg: AirlieConfig) -> None:
     c = Confirmations(cfg)
 

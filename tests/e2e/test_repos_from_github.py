@@ -179,3 +179,40 @@ def test_a_person_connects_github_sees_their_repositories_and_opens_a_repository
         panel.locator(f"section[aria-label='{REPO}'] [data-test=chat-row]"),
         "the chat is listed under its repository",
     ).to_have_count(1)
+
+
+def test_a_repository_list_longer_than_the_screen_scrolls_inside_its_menu(
+    app_page: Page, github_chat: tuple[Server, RepoFakes, FakeGitHubUser], evidence: Evidence
+) -> None:
+    server, _fakes, fake = github_chat
+    names = [f"o/r{i:02d}" for i in range(40)]
+    fake.grant("weyenk", {1: [(name, True) for name in names]})
+    app_page.set_viewport_size({"width": 1280, "height": 800})
+    app_page.goto(f"{server.url}/new")
+    panel = app_page.locator("aside[aria-label=Chats]")
+    panel.get_by_role("button", name="Connect GitHub").click()
+    fake.approve(panel.locator("[data-test=link-code]").inner_text(), "weyenk")
+    panel.get_by_text("GitHub: @weyenk").wait_for(timeout=30_000)
+
+    menu = app_page.get_by_role("listbox", name="Repositories")
+    search = menu.get_by_label("Search repositories")
+    for width, height in ((1280, 800), (390, 844), (375, 667)):
+        size = f"{width}x{height}"
+        app_page.set_viewport_size({"width": width, "height": height})
+        app_page.get_by_role("button", name="Repository", exact=True).click()
+        evidence.expect(search, f"the search box is on screen at {size}").to_be_in_viewport(ratio=1)
+        first = menu.get_by_role("option", name="No repo")
+        evidence.expect(first, f"the list opens at its top at {size}").to_be_in_viewport(ratio=1)
+        header, box = app_page.locator("header").first.bounding_box(), menu.bounding_box()
+        assert header and box
+        assert box["y"] >= header["y"] + header["height"]
+
+        first.hover()
+        app_page.mouse.wheel(0, 10_000)
+        last = menu.get_by_role("option", name=names[-1])
+        evidence.expect(last, f"scrolling reaches the last repository at {size}").to_be_in_viewport(ratio=1)
+        evidence.expect(search, f"the search box stays put at {size}").to_be_in_viewport(ratio=1)
+        last.click()
+        evidence.expect(
+            app_page.get_by_role("button", name="Repository", exact=True), f"it is chosen at {size}"
+        ).to_have_text(names[-1])

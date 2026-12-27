@@ -41,6 +41,8 @@ from airlie.chat.hooks import UnknownSkill, default_hooks, slash_section
 from airlie.chat.sources_api import sources_router
 from airlie.chat.studio_stack import open_chat_library
 from airlie.chat.threads import ThreadStore
+from airlie.companion.api import companion_router
+from airlie.companion.store import CompanionStore, open_companion
 from airlie.config import AirlieConfig
 from airlie.engine.anthropic import (
     anthropic_headers,
@@ -122,6 +124,9 @@ NEXT_DIR = Path(__file__).parent / "web_next"
 API serves it. Not in git; without it the app's paths answer 503 and say how to build it."""
 
 log = logging.getLogger(__name__)
+
+_COMPANION_UNSET: Any = object()
+"""Sentinel for `create_app(companion=...)`: unset opens from cfg, an explicit None disables."""
 
 NEXT_NOT_BUILT = "the web app is not built: run task web:build"
 IMMUTABLE = "public, max-age=31536000, immutable"
@@ -427,6 +432,10 @@ class StartRun(PlanRequest):
     synthesise: bool = True
 
 
+class WorkflowRunRequest(BaseModel):
+    inputs: dict[str, Any] = Field(default_factory=dict)
+
+
 ISSUE_REPO = (
     "repo is for a written request (text) only: an issue's repository is its repo:<owner>/<name> label, and "
     "only a person's `task story --repo` builds an issue elsewhere"
@@ -689,6 +698,7 @@ def create_app(
     chat_engine_probe: Callable[[str], Awaitable[None]] | None = None,
     run_start: Callable[..., Awaitable[Any]] | None = None,
     run_engine: Callable[[], Any] | None = None,
+    companion: CompanionStore | None = _COMPANION_UNSET,
 ) -> FastAPI:
     """`api_key`: when set, `Authorization: Bearer <key>` is the admin; every /v1 route needs a principal
     (the key, a Tailscale identity or a passkey session: airlie.auth.principal).
@@ -715,7 +725,9 @@ def create_app(
     `/models` of the `workflow` engine, else the first engine with a base url; tests give a fake).
     `run_start` replaces what the board run dispatcher calls to run an approved card's workflow (default:
     airlie.workflow.trigger.start_workflow, in the card's checkout, over `run_engine`'s engine: default an
-    HTTP engine; tests give a fake). The dispatcher is `app.state.dispatcher`."""
+    HTTP engine; tests give a fake). The dispatcher is `app.state.dispatcher`.
+    `companion` is the health/memory store (default: opened from `cfg.companion`; None disables it, and
+    its routes answer 503)."""
     app = FastAPI(title="airlie", version=__version__)
     started_commit = (
         build_commit()
@@ -820,6 +832,10 @@ def create_app(
                 raise HTTPException(400, f"image not found: {p}")
         return images
 
+    if companion is _COMPANION_UNSET:
+        companion = open_companion(cfg.companion)
+    app.state.companion = companion
+    app.include_router(companion_router(companion))
     store = auth_store or AuthStore(cfg.observability.state_dir.expanduser() / "auth.sqlite")
     resolver = Resolver(
         store,
@@ -833,7 +849,11 @@ def create_app(
     @app.middleware("http")
     async def _require_principal(request: Request, call_next: Callable[..., Any]) -> Any:
         principal: Principal | None = None
-        if request.url.path.startswith("/v1") and request.url.path not in PUBLIC_PATHS:
+        if (
+            request.url.path.startswith("/v1")
+            and request.url.path not in PUBLIC_PATHS
+            and request.url.path != "/v1/airlie/devices/claim"
+        ):
             try:
                 principal = await resolver.resolve(request)
             except NotInvited:
@@ -1151,7 +1171,7 @@ def create_app(
     )
     app.state.chat_threads = chat_threads
     app.state.chat_hooks = chat_hooks
-    confirmations = Confirmations(cfg)
+    confirmations = Confirmations(cfg, cfg.observability.state_dir.expanduser() / "chat" / "approvals.sqlite")
 
     async def repo_names_known() -> list[str]:
         labels = [label for item in board.list() for label in item.labels]
@@ -1196,6 +1216,15 @@ def create_app(
     chat_threads.on_delete(repo_chats.delete)  # a chat's VM goes with it
     chat_busy = Busy()
 
+    from airlie.devices.hub import DeviceHub
+
+    device_hub = DeviceHub()
+    app.state.device_hub = device_hub
+    repo_chats._hub = device_hub
+    repo_chats._device_owner = store.device_owner
+    repo_chats._auth_store = store
+    confirmations.device_probe = repo_chats.probe_device
+
     chat_prewarms: set[asyncio.Task[None]] = set()
     app.state.chat_prewarms = chat_prewarms  # the VMs new repository chats start in the background
     app.state.chat_busy = chat_busy  # `Server.shutdown` stops its turns before uvicorn waits for them
@@ -1213,6 +1242,7 @@ def create_app(
             library_error=library_error,
             manager=manager,
             attach=attach_for,
+            uploads=uploads,
             transport=transport,
             busy=chat_busy,
             repo_sessions=repo_chats,
@@ -1226,6 +1256,9 @@ def create_app(
             chat_slot=dispatcher.request_chat_slot,
             engine_probe=chat_prober,
             agents=agents,
+            devices=store.devices,
+            device_online=lambda device_id: device_hub.online(device_id),
+            device_repos=lambda device_id: list(device_hub.repos.get(device_id, [])),
         )
     )
     app.include_router(
@@ -1238,6 +1271,9 @@ def create_app(
     app.include_router(
         pins_router(store, lambda topic, key: feed.publish(topic, key), repo_access, known_repos)
     )
+    from airlie.devices.api import devices_router
+
+    app.include_router(devices_router(store, device_hub, cfg.auth))
     if squads is not None:
         from airlie.cli import _http_engine
         from airlie.engine.protocol import Engine
@@ -1508,6 +1544,47 @@ def create_app(
         )
         job = jobs.start("run", orch.run_dir.run_id, orch.run_dir.events_path, _finish_run(work))
         return {"job_id": job.id, "kind": job.kind}
+
+    @app.post("/v1/workflows/{name}/run")
+    async def run_workflow_route(name: str, body: WorkflowRunRequest, req: Request) -> dict[str, Any]:
+        """Run a workflow from `config/workflows/` with `inputs` and return its outputs — the execution
+        surface the workflow screen (and anything else) calls. The run's tool nodes (`generate_image`) get
+        the caller's own uploads and ownership; a model node runs over the chat role's engine, started as
+        the board starts it (starting holds no connection, so a tool-only workflow never touches the network
+        through it)."""
+        principal = getattr(req.state, "principal", None)
+        if principal is None:
+            raise HTTPException(401, "not authenticated")
+        if name not in cfg.workflows:
+            raise HTTPException(404, f"no workflow {name!r}")
+        from airlie.cli import _http_engine
+        from airlie.tools.image_gen import GenerateImage
+        from airlie.tools.protocol import ToolContext
+        from airlie.tools.registry import ToolRegistry
+        from airlie.workflow.trigger import start_workflow
+
+        engine_name = cfg.engine_for_role("chat") if "chat" in cfg.roles else next(iter(cfg.engines))
+        engine = _http_engine(cfg, engine_name, transport=transport)
+        workdir = state / "runs" / f"workflow-{name}-{uuid.uuid4().hex}"
+        workdir.mkdir(parents=True, exist_ok=True)
+        registry = ToolRegistry(
+            [GenerateImage(cfg, uploads, str(principal.user_id), transport=transport)],
+            ToolContext(worktree=workdir, role="workflow"),
+        )
+        await engine.start()
+        try:
+            result = await start_workflow(
+                name,
+                cfg=cfg,
+                engine=engine,
+                workdir=workdir,
+                card=body.inputs,
+                tools=registry,
+                owner=str(principal.user_id),
+            )
+        finally:
+            await engine.stop()
+        return {"outputs": result.outputs, "ended": result.ended}
 
     @app.post("/v1/airlie/stories", status_code=202)
     async def start_story(req: StoryRequest) -> dict[str, Any]:
@@ -2011,6 +2088,8 @@ def create_app(
             await app.state.update_ticker.stop()
         if update_store is not None:
             update_store.close()
+        if companion is not None:
+            companion.close()
 
     api_prefixes = ("v1", "health", "docs", "redoc", "openapi.json")
 

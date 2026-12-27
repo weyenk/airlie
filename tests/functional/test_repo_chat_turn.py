@@ -483,6 +483,8 @@ def test_a_plain_chat_still_has_no_repository_tools_and_no_vm(tmp_path: Path) ->
 
     rig.post(plain)
 
+    # `task` is the delegation path (a role, an agent, or any allowed model), not a repository tool,
+    # and a plain chat's subagent still gets no VM of its own
     assert tool_names(rig.up.bodies[0]) == {
         "web_search",
         "web_fetch",
@@ -490,6 +492,7 @@ def test_a_plain_chat_still_has_no_repository_tools_and_no_vm(tmp_path: Path) ->
         "todo",
         "offer_repository",
         "review",
+        "task",
     }
     assert rig.fakes.boxes == {}
 
@@ -996,7 +999,8 @@ def test_a_prompt_from_before_a_restart_reads_expired(tmp_path: Path) -> None:
     )
     parts = TestClient(restarted).get("/v1/airlie/chat/threads/t1").json()["messages"][1]["parts"]
 
-    assert next(p for p in parts if p["type"] == "data-approval")["data"]["expired"] is True
+    # Approvals are stored, so a restart still holds the unanswered prompt.
+    assert "expired" not in next(p for p in parts if p["type"] == "data-approval")["data"]
     rig.post(answer(asked))
     shown = shown_prompt(rig)["data"]
     assert shown["answer"] == "approved" and "expired" not in shown  # an answered prompt keeps its answer

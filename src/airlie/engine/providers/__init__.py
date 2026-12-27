@@ -33,6 +33,7 @@ def get_adapter(name: str) -> ProviderAdapter | None:
 
 def available_providers() -> frozenset[str]:
     """The set of provider names that have adapters implemented."""
+    load_all_providers()
     return frozenset(_ADAPTERS.keys())
 
 

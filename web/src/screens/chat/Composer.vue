@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowUp, Plus, Square } from "lucide-vue-next";
+import { ArrowUp, Square } from "lucide-vue-next";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ApiError } from "@/api";
@@ -12,6 +12,7 @@ import { useSessions } from "@/stores/sessions";
 import { useTurns } from "@/stores/turns";
 import AgentMenu from "./AgentMenu.vue";
 import AttachTray from "./AttachTray.vue";
+import PlusMenu from "./PlusMenu.vue";
 import SlashMenu from "./SlashMenu.vue";
 import { clearPreviews, useAttachments } from "./attachments";
 
@@ -276,15 +277,7 @@ onMounted(async () => {
       <SlashMenu v-else-if="menuOpen" :skills="shown" :active="Math.min(active, cap)" @choose="choose" />
       <AttachTray v-if="att.pending.value.length && !menuOpen && !agentOpen" :items="att.pending.value" @remove="att.remove" />
       <div class="flex items-end gap-2">
-        <button
-          type="button"
-          aria-label="Attach a file"
-          title="Attach a picture, video or file"
-          class="inline-flex size-[38px] flex-none items-center justify-center rounded-full border border-border bg-card text-foreground hover:bg-muted"
-          @click="picker?.click()"
-        >
-          <Plus class="size-5" />
-        </button>
+        <PlusMenu @attach="picker?.click()" />
         <textarea
           id="msg"
           ref="box"
@@ -318,14 +311,14 @@ onMounted(async () => {
         </button>
       </div>
       <p v-if="failed" role="alert" class="m-0 text-[13px] text-danger-foreground">{{ failed }}</p>
-      <div v-if="models.length || askFirst.length" data-test="composer-footer" class="flex flex-wrap items-center gap-1.5 text-xs">
+      <div v-if="models.length || askFirst.length" data-test="composer-footer" class="flex flex-wrap items-center gap-1.5 pl-[46px] text-xs">
         <select
           v-if="models.length"
           data-model-select
           aria-label="Model"
           title="The model this chat runs on"
           :disabled="busy"
-          class="max-w-[14rem] truncate rounded-md border-0 bg-chip px-1.5 py-0.5 text-chip-foreground disabled:opacity-60"
+          class="max-w-[14rem] truncate rounded-md border-0 bg-background px-1.5 py-0.5 text-foreground disabled:opacity-60"
           @change="pick($event)"
         >
           <option v-for="m in models" :key="m.id" :value="m.id" :selected="m.id === modelId">{{ m.label }}</option>

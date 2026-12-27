@@ -14,7 +14,9 @@ from an admin or the deletion of the person, never a background pass."""
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import secrets
 import sqlite3
 import time
@@ -145,6 +147,13 @@ create table if not exists source_links (
 create table if not exists passwords (
     user_id text primary key references users(id) on delete cascade,
     email text not null unique, password_hash text not null, updated_at real not null);
+create table if not exists device_pairings (
+    digest text primary key, user_id text not null references users(id) on delete cascade,
+    expires_at real not null, created_at real not null);
+create table if not exists devices (
+    id text primary key, user_id text not null references users(id) on delete cascade,
+    name text not null, token_digest text not null unique, public_key text not null,
+    created_at real not null, revoked_at real, passkey text not null default '');
 create table if not exists oidc_bindings (
     iss text not null, sub text not null, user_id text not null references users(id) on delete cascade,
     email_display text, groups_cached_at real, bound_at real not null, bound_by text not null,
@@ -208,6 +217,128 @@ class AuthStore:
         for column in _SESSION_COLUMNS:
             if column not in have:
                 self.conn.execute(f"alter table sessions add column {column} text")
+        device_cols = {row[1] for row in self.conn.execute("pragma table_info(devices)")}
+        if "passkey" not in device_cols:
+            self.conn.execute("alter table devices add column passkey text not null default ''")
+        self.conn.execute(
+            "create table if not exists device_pushes ("
+            "id text primary key, user_id text not null, device_id text not null, "
+            "repo text not null, branch text not null, detail text not null, "
+            "challenge text not null, state text not null, created real not null)"
+        )
+
+    def make_device_pairing(self, user_id: str, seconds: float = 600) -> str:
+        """A one-time code a Mac spends to join this person. Only its digest is stored."""
+        if self.user(user_id) is None:
+            raise ValueError(f"no user with id {user_id!r}")
+        code = secrets.token_urlsafe(16)
+        self.conn.execute(
+            "insert into device_pairings (digest, user_id, expires_at, created_at) values (?, ?, ?, ?)",
+            (_digest(code), user_id, self._now() + seconds, self._now()),
+        )
+        return code
+
+    def claim_device(self, code: str, name: str, public_key: str) -> tuple[str, str, str] | None:
+        """Spend a pairing code. Returns (device id, raw token, user id). The token is shown once."""
+        row = self.conn.execute(
+            "delete from device_pairings where digest = ? returning user_id, expires_at",
+            (_digest(code),),
+        ).fetchone()
+        if row is None or row[1] < self._now():
+            return None
+        device_id = f"dev-{uuid.uuid4().hex}"
+        token = secrets.token_urlsafe(32)
+        # The Mac checks later push signatures against the passkeys this person had when it was paired.
+        snapshot = [
+            {
+                "id": base64.b64encode(cred.id).decode(),
+                "public_key": base64.b64encode(cred.public_key).decode(),
+                "sign_count": cred.sign_count,
+            }
+            for cred in self.credentials(row[0])
+        ]
+        passkey = json.dumps(snapshot) if snapshot else ""
+        self.conn.execute(
+            "insert into devices "
+            "(id, user_id, name, token_digest, public_key, created_at, revoked_at, passkey) "
+            "values (?, ?, ?, ?, ?, ?, null, ?)",
+            (device_id, row[0], name, _digest(token), public_key, self._now(), passkey),
+        )
+        return device_id, token, row[0]
+
+    def device_passkey(self, device_id: str) -> str:
+        row = self.conn.execute(
+            "select passkey from devices where id = ? and revoked_at is null", (device_id,)
+        ).fetchone()
+        return "" if row is None else str(row[0] or "")
+
+    def save_device_push(
+        self,
+        push_id: str,
+        user_id: str,
+        device_id: str,
+        repo: str,
+        branch: str,
+        detail: str,
+        challenge: str,
+    ) -> None:
+        self.conn.execute(
+            "insert into device_pushes "
+            "(id, user_id, device_id, repo, branch, detail, challenge, state, created) "
+            "values (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+            (push_id, user_id, device_id, repo, branch, detail, challenge, self._now()),
+        )
+
+    def push(self, push_id: str) -> dict[str, str] | None:
+        row = self.conn.execute(
+            "select id, user_id, device_id, repo, branch, detail, challenge, state "
+            "from device_pushes where id = ?",
+            (push_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        keys = ("id", "user_id", "device_id", "repo", "branch", "detail", "challenge", "state")
+        return dict(zip(keys, row, strict=True))
+
+    def set_push_state(self, push_id: str, state: str) -> None:
+        self.conn.execute("update device_pushes set state = ? where id = ?", (state, push_id))
+
+    def device_for_token(self, token: str) -> tuple[str, str, str] | None:
+        """(device id, user id, name) when the token is live, else None."""
+        row = self.conn.execute(
+            "select id, user_id, name from devices where token_digest = ? and revoked_at is null",
+            (_digest(token),),
+        ).fetchone()
+        return None if row is None else (row[0], row[1], row[2])
+
+    def device_owner(self, device_id: str) -> str | None:
+        row = self.conn.execute(
+            "select user_id from devices where id = ? and revoked_at is null",
+            (device_id,),
+        ).fetchone()
+        return None if row is None else str(row[0])
+
+    def devices(self, user_id: str) -> list[dict[str, str]]:
+        rows = self.conn.execute(
+            "select id, name, public_key from devices "
+            "where user_id = ? and revoked_at is null order by created_at",
+            (user_id,),
+        ).fetchall()
+        return [{"id": r[0], "name": r[1], "public_key": r[2]} for r in rows]
+
+    def rename_device(self, user_id: str, device_id: str, name: str) -> bool:
+        cur = self.conn.execute(
+            "update devices set name = ? where id = ? and user_id = ? and revoked_at is null",
+            (name, device_id, user_id),
+        )
+        return cur.rowcount > 0
+
+    def revoke_device(self, user_id: str, device_id: str) -> bool:
+        cur = self.conn.execute(
+            "update devices set revoked_at = ? where id = ? and user_id = ? and revoked_at is null",
+            (self._now(), device_id, user_id),
+        )
+        return cur.rowcount > 0
 
     def close(self) -> None:
         self.conn.close()

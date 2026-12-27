@@ -29,7 +29,7 @@ interrogate reviewers: Qwen3.8-Flash-Next-oQ3h-mtp, NemoChonk-Nano-95B-A7B-Previ
 ## How Airlie runs these lines
 
 The chat thread already has a model. `inherit-parent` and `auto` mean that model.
-A repository chat's `task` tool picks an Airlie role (`architect`, `reviewer`, `product`, `security`), not a free model id. When the task tool cannot select the model named here, run that role and say which model actually answered.
-A plain chat has no `task` tool. Do the work inline on the chat model.
+The `task` tool exists in plain chats too, and its `model` argument runs the task on any model the server allows — that is how a line named here is honoured. When the model named here is not one the server allows, run the role and say which model actually answered.
+On a plain chat the subagent has no tools and only answers; the work still happens, just without a VM.
 
 `Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp` is for low-refusal chat only. Do not assign it to a Studio Stack role.

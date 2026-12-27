@@ -3,10 +3,10 @@
   <img src="docs/readme/wordart.png" alt="airlie" width="420" />
 </p>
 
-> **This is the deep reference, not the front door.** For a human-readable overview, start at
-> [`README.md`](README.md). Agents: [`AGENTS.md`](AGENTS.md) is the operating manual (rules, layout, test
-> gate). This file keeps the full product detail: every tab, the complete task table, the API routes,
-> topologies, configuration, the prompts hub, and repository-chat VMs.
+> **The deep reference, written for agents.** The full product detail lives here: every tab, the complete
+> task table, the API routes, topologies, configuration, the prompts hub, and repository-chat VMs. This is
+> not the front door — for a human-readable overview start at [`README.md`](README.md), and for the rules an
+> agent follows inside this codebase (layout, the don'ts, the test gate) read [`AGENTS.md`](AGENTS.md).
 
 airlie is an agentic workflow platform: board, chat, roles, topologies and the Job Bus around work you want
 done. Today it runs development workflows end to end — from a card through planning, build and review to PR.
@@ -48,19 +48,26 @@ standard chunks (`start`, `start-step`, `text-*`, `reasoning-*`, `tool-input-*`,
 | `GET /v1/airlie/chat/threads[?kind=]` | your threads, newest first |
 | `GET /v1/airlie/chat/threads/{id}` | one thread with its messages and todos; 404 |
 | `PATCH /v1/airlie/chat/threads/{id}` | sets the thread's `model`; 400 a model that is not allowed in airlie; 404 |
-| `GET /v1/airlie/chat/options` | the models you can pick (`{id, label}`: live upstream ids that are allowed in airlie) and the agents (`{id, label}`: the roles in `chat.agents`) |
+| `GET /v1/airlie/chat/options` | the models you can pick (`{id, label}`: live upstream ids that are allowed in airlie), the model a new chat starts with (`default`), and the agents (`{id, label}`: the roles in `chat.agents`) |
 | `DELETE /v1/airlie/chat/threads/{id}` | 204; 409 while a turn is running; 404 |
 | `POST /v1/airlie/chat/threads/{id}/stop` | cancels the running turn and saves the partial reply as `interrupted`; 204 (also when nothing is running); 404 |
+| `GET /v1/airlie/chat/threads/{id}/stream` | the turn that thread is running, replayed from its first chunk and followed to its end (a turn that goes on with a stored message after a permission answer: that message's parts first); 204 when no turn is running, 401, 404 |
 
 A client that disconnects does not stop the turn: it finishes, is saved to the thread and notifies `on_finish`.
 Stop is the explicit call above. Threads live on the server (sqlite, per signed-in person), so a reload or another
-device reads the same conversation.
+device reads the same conversation — and a conversation that is mid-turn is not left behind: the person's message is
+written before the turn's first chunk (and before it waits for a run slot), and every chunk the turn sends is kept until it ends (`chat/replay.py`), so a
+client that comes back reads `…/threads/{id}/stream` and watches the same reply go on. The Studio store does that on
+its own when the thread it opens says `running`.
 
 **Model and agents.** The Composer has a model dropdown, saved on the thread, and you address an agent by typing
 `@name`. An agent is a role from `chat.agents`: naming one puts it in the chat model's prompt as a roster and makes
 the `task` tool reachable, so the model routes the question to that agent, which answers on its own prompt,
 sampling and model. Its answer comes back to the model as that call's result, so the model can ask it again or ask
-another agent. A message that names nobody is unchanged, and the tools always come from the chat kind. Prompt order
+another agent. The `task` tool is reachable in every plain chat, named agent or not: besides roles and agents it
+takes an optional `model` — any model the server allows — so a chat pinned to one model can farm work to another
+mid-conversation. A message that names nobody keeps the roster out of the prompt, and the rest of the tools always
+come from the chat kind. Prompt order
 is platform, kind, the chat role, the addressed agents, then the loaded skill, so an ordinary turn keeps the
 platform and kind prefix cache warm (a model switch starts a new cache). The turn body may also carry `model` to
 apply before that turn.
@@ -70,7 +77,9 @@ apply before that turn.
 list intersected with the allowlist. In Admin, the Models table has an **Allowed in airlie** toggle per upstream
 id (sqlite, on by default; admins only). A model that is allowed shows up in Chat, in the workflow model pickers
 and in the `task serve` model catalog; one that is not is hidden from all three and refused with a 400 even if
-the upstream still serves it.
+the upstream still serves it. A pick that differs only by case or whitespace resolves to the allowed id when it
+names exactly one — a chat pinned `uncensored` runs on an engine that serves `Uncensored` — and the 400 names the
+allowed models so the person can correct it.
 
 A plain chat has no repository. Its tools are
 readonly: `web_search` and `web_fetch` (when the web tools are configured), `skill`, `todo`, `offer_repository`, and `review`. There is no file
@@ -261,6 +270,7 @@ Run `task` to list them. The ones that exist today:
 | `task auth:admin` / `auth:invite` / `auth:users` / `auth:revoke` | first admin invite link / invite a person (passkey) / list people / revoke; Admin in the web app; `docs/integrations/sign-in.md` |
 | `task tunnel` | Cloudflare quick tunnel for `task serve` on 8090 (Cursor and other cloud clients); run serve with `--api-key` first |
 | `task bridge` / `bridge:launchd:install` / `bridge:launchd:uninstall` | Job Bus worker: claim/result to the hub, studio and llm jobs on loopback `task serve` (`src/airlie/serve/bridge/README.md`) |
+| `task telegram` | Telegram adapter: one account per airlie person, outbound `getUpdates` polling so a server behind a NAT needs no public URL; a webhook only when `telegram.public_url` is set (`docs/integrations/telegram.md`) |
 | `task hub:install` / `hub:check` / `hub:gate` | Job Bus hub npm deps / typecheck + contract tests / the hub gate |
 | `task opencode:install` | copy the OpenCode chief, its subagents, `/studio` and `/story` into `~/.config/opencode` and register `airlie mcp`, an MCP server (stdio) that gives OpenCode the tools `airlie_plan`, `airlie_run`, `airlie_status`, `airlie_cancel` and `airlie_story` over `task serve`'s jobs API, in its `opencode.json` (merged into an entry you already have; after a backup when it changes the file; `docs/integrations/local-agents.md`) |
 | `task bench:topology -- --topologies single,teams,fork,studio --repeats 3` | experimental topologies and studio on the graded tasks: wall-clock, steps, forks, winner graded by the hidden tests |
@@ -403,7 +413,7 @@ committed one is `workflow`:
 The chat panel lists the repositories each signed-in person can reach on GitHub when
 `chat.sources` includes `github_app` (as in the committed `airlie.yaml`). Until they link,
 **Connect GitHub** shows the device-flow code and a link to GitHub; after approval the panel lists
-their installations' repositories, plus any **extras** that are local checkouts only (pinned by hand).
+their installations' repositories. A checkout on a paired device is chosen when the chat starts.
 Set `story.github_app.client_id` in `airlie.local.yaml`, turn **Device flow** on for the App, and put the
 App's client secret at `story.github_app.client_secret_file` (0600) so refresh and revocation work;
 linked tokens are sealed with `story.github_app.token_key_file` (losing that file drops every link — people
@@ -452,9 +462,28 @@ command; it needs macOS 26 or later; there is no `softnet install`).
   commits and the changed paths, and says when they touch `.github/workflows/` (then the push's token may change
   workflows). The yes is for that head; a commit made after it is asked about again. `open_pr` is asked about
   with its title, branch and the head that was pushed.
-- **`task` tool.** A fresh-context subagent on one of `chat.task.roles` (default `coder`, `reviewer`, `tester`,
-  `architect`), in the same VM, holding its engine through the manager. It has no `task`, push or PR tool.
-- **`boxes:` keys.** `backend`, `image`, `memory_gb` (8), `cpus` (4), `disk_gb` (40), `idle_stop_s` (900; the VM
+- **`task` tool.** A fresh-context subagent on one of `chat.task.roles`, in the same VM (repository chats),
+  holding its engine through the manager; plain chats get the same tool for delegation and for a `model`
+  pick, and its subagent only answers there. It has no `task`, push or PR tool.
+- **`generate_image` tool.** Renders a picture on the deployment's gen server (`tools.image_gen`: an
+  OpenAI-shaped images endpoint — Rapid-MLX on the Studio, `docs/integrations/local-gen.md`) and stores it
+  with the chat's attachments; the Telegram adapter sends it as a photo, the web chat links it. With
+  `image` — the id of a picture attached to the conversation, listed in the tool's description — the render
+  is an edit on that picture (the server's `/images/edits`), which is the chat's image-to-image. A config
+  without `base_url` never sees the tool, and a chat offers it only when `chat.kinds.<kind>.tools` lists it.
+- **`run_workflow` tool.** Runs a named workflow from `config/workflows/` with its declared inputs and returns
+  its outputs — how a chat calls a workflow (the model names one, e.g. `text-to-image`, and gives its inputs).
+  The workflow's `generate_image` tool nodes run with the person's own uploads and ownership, so a rendered
+  picture is stored as theirs. A deployment with no workflows never sees the tool; a chat offers it only when
+  its kind's tools list names it. The same workflows run from the board (a card's `workflow:<name>` label),
+  `task run`, and `POST /v1/workflows/<name>/run` (the run route, which returns the outputs).
+- **A paired Mac.** A person pairs a Mac with a one-time code (`airlie device pair`). The Mac dials out.
+  Repository chats on that Mac skip the server mirror. A push or a pull request is signed with the passkey
+  saved at pairing, on `/approve-push/<id>`, and the Mac checks that signature itself. Without a passkey, or
+  if the page cannot be opened, the push waits until someone approves it on the Mac (`airlie device pushes`,
+  `airlie device approve-push`, or the menu bar app built by `mac/build.sh`). A chat yes does not push.
+  The daemon runs without the menu bar app.
+- **`boxes:` keys.** `backend`, `allow_local` (false: a repository chat may name `local` only when this is true or `backend` is `local`), `image`, `memory_gb` (8), `cpus` (4), `disk_gb` (40), `idle_stop_s` (900; the VM
   stops, its disk stays), `setup_timeout_s`, `boot_timeout_s`, `bundle_max_mb`, `network`. Deleting the chat
   deletes the VM; when `tart delete` fails the chat stays and the delete says which VM, so no disk is left
   without a chat. A running VM counts its `memory_gb` in `task doctor`. While a VM starts, the chat shows why it
@@ -511,6 +540,12 @@ error names the key path.
 
 A workflow has four node kinds (`WORK`, `ROUND_ROBIN`, `SUPERVISOR_WORKERS`, `K_INDEPENDENT_TEAMS`) wired by
 `edges` (`when` / `loop` on the wire). A `WORK` node has exactly one of `prompt`, `prompt_id`, or `run`.
+
+The persistent bot's store is the `persistent` block (off by default): one Postgres database, identities
+bound by `(channel, external_id)` to an airlie owner and opaque per-owner memory rows
+(`src/airlie/persistent/`). It names no interface — Telegram is one front end among others. The DSN comes
+from `AIRLIE_PERSISTENT_DSN` (environment wins over a `persistent.dsn` SecretStr in `airlie.local.yaml`);
+the homenet stack ships the Postgres service and `persistent.enabled: true`.
 
 The web app's workflow builder (Workflows, then a name or New) draws that file: a box per node, ports for outputs,
 lines for edges. Double-click a box for its fields; Save draft stores a draft a card can choose.
@@ -582,6 +617,15 @@ task gpu:limit
 ```
 
 `task doctor` tells you if it is missing.
+
+## Documentation
+
+- **[User documentation](docs/user/)** — Official docs for users: installation, core concepts, using the Studio, running workflows, configuration, integrations, troubleshooting
+- **[Getting started guide](docs/user/getting-started.md)** — Your first 15 minutes with Airlie
+- **[Core concepts](docs/user/concepts.md)** — Roles, workflows, topologies, the board, chat, engines
+- **[Using the Studio](docs/user/studio.md)** — Detailed guide to the web interface
+
+For agent-facing documentation (how AI agents should interact with the codebase), see [`AGENTS.md`](AGENTS.md).
 
 ## License
 

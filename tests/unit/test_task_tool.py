@@ -324,9 +324,42 @@ def test_the_parameters_are_an_object_of_a_role_and_a_prompt(cfg: AirlieConfig) 
                 "description": "the role to run the task as",
             },
             "prompt": {"type": "string", "description": "the task, complete in itself"},
+            "model": {
+                "type": "string",
+                "description": "run the task on this model instead of the role's or agent's, when the "
+                "work wants a different one",
+            },
         },
         "required": ["prompt"],
     }
+
+
+async def test_a_named_model_resolves_and_overrides_the_run(cfg: AirlieConfig) -> None:
+    engine = FakeEngine({"architect": [FakeReply(text="done")]})
+    seen: list[tuple[str, str | None]] = []
+
+    def engine_for(role: str, model: str | None = None) -> Any:
+        seen.append((role, model))
+        return engine
+
+    async def models_for() -> list[str]:
+        return ["Uncensored", "Qwen4"]
+
+    t = Task(cfg, engine_for, models_for=models_for)
+    result = await t.run({"prompt": "say hi", "model": "uncensored"}, ctx_for(vm()))
+    assert (result.ok, result.output) == (True, "done")
+    assert seen == [("architect", "Uncensored")]
+
+
+async def test_a_model_the_server_does_not_allow_fails_with_the_allowed_list(cfg: AirlieConfig) -> None:
+    engine = FakeEngine({"architect": [FakeReply(text="done")]})
+
+    async def models_for() -> list[str]:
+        return ["Uncensored", "Qwen4"]
+
+    t = Task(cfg, lambda role: engine, models_for=models_for)
+    result = await t.run({"prompt": "say hi", "model": "klingon"}, ctx_for(vm()))
+    assert result.ok is False and "klingon" in result.output and "Uncensored" in result.output
 
 
 async def test_a_chat_role_subagent_gets_the_slash_command_list_but_no_bootstrap(

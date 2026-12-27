@@ -14,6 +14,8 @@ from airlie.boxes.mirror import Mirror, MirrorError
 from airlie.boxes.protocol import ExecResult
 from airlie.boxes.transit import TransitError, harvest, push_branch
 from airlie.chat.repo_session import repo_mirrors
+from airlie.config import GitHubAppSpec
+from airlie.story.github_app import GitHubApp
 from airlie.story.publish import Publisher, run_cmd
 from tests.support.box import FakeBox
 from tests.support.git import git
@@ -163,6 +165,23 @@ async def test_each_repository_pushes_through_its_own_publisher_after_another_wa
     assert github.minted_for()[-1] == ["a"]
     assert mirrors("o/a", "source") is a and a.publisher is not b.publisher
     assert (a.publisher.repository, b.publisher.repository) == ("o/a", "o/b")
+
+
+async def test_a_missing_app_key_reads_the_local_checkout(tmp_path: Path) -> None:
+    """With the App named but its key absent, a source repository is read from the checkout, not GitHub."""
+    checkout = local_checkout(tmp_path)
+    app = GitHubApp(GitHubAppSpec(app_id=1, key_file=tmp_path / "missing.pem"))
+    mirrors = repo_mirrors(
+        tmp_path / "mirrors",
+        lambda: Publisher(app=app, publish="single"),
+        run=run_cmd,
+        local_checkout=lambda repo: checkout,
+    )
+    mirror = mirrors("o/checkout", "source")
+    await mirror.refresh()
+    origin = git(mirror.path, "remote", "get-url", "origin").strip()
+    assert Path(origin) == checkout
+    assert "main" in git(mirror.path, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin")
 
 
 async def test_a_mirror_without_a_checkout_or_app_says_what_is_missing(tmp_path: Path) -> None:

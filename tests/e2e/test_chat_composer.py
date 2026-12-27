@@ -58,7 +58,8 @@ STORY = "Add a New chat button\n\nChat gets a button that clears the thread. Don
 
 def attach(page: Page, *files: FilePayload) -> None:
     with page.expect_file_chooser() as chooser:
-        page.get_by_role("button", name="Attach a file").click()
+        page.get_by_role("button", name="Add").click()
+        page.get_by_role("menuitem", name="Add file").click()
     chooser.value.set_files(list(files))
 
 
@@ -81,10 +82,13 @@ def test_the_plus_opens_the_file_chooser_and_the_story_quick_reply_fills_the_box
     app_page: Page, server: Server, evidence: Evidence
 ) -> None:
     open_chat(app_page, server)
-    plus = app_page.get_by_role("button", name="Attach a file")
-    evidence.expect(plus, "the + is Attach").to_be_visible()
+    plus = app_page.get_by_role("button", name="Add")
+    evidence.expect(plus, "the + opens Add").to_be_visible()
+    plus.click()
+    later = app_page.get_by_role("menuitem", name="Reference file")
+    evidence.expect(later, "later items stay in the menu").to_be_disabled()
     with app_page.expect_file_chooser() as chooser:
-        plus.click()
+        app_page.get_by_role("menuitem", name="Add file").click()
     assert chooser.value.is_multiple()
     evidence.expect(app_page, "the + does not leave Chat").to_have_url(re.compile(r"/(chat/[^/]+)?$"))
     app_page.locator("[data-quick]", has_text="/story").click()

@@ -433,6 +433,35 @@ def test_a_markdown_refusal_still_sends_the_reply_in_its_thread() -> None:
     assert "parse_mode" not in retry
 
 
+def test_a_stale_thread_still_delivers_the_reply_to_the_chat() -> None:
+    """A topic Telegram no longer knows (closed since the update was sent) must not cost the
+    reply: the send retries once, in the same format, without the thread."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if len(seen) == 1:
+            return httpx.Response(
+                200, json={"ok": False, "description": "Bad Request: message thread not found"}
+            )
+        return httpx.Response(200, json={"ok": True, "result": {}})
+
+    bot = TelegramBot(BOT, transport=httpx.MockTransport(handler))
+
+    async def send() -> None:
+        await bot.send_message(222, "hi", message_thread_id=9)
+
+    try:
+        asyncio.run(send())
+    finally:
+        asyncio.run(bot.close())
+    assert len(seen) == 2, "the refusal retries without the thread"
+    retry = json.loads(seen[1].content)
+    assert "message_thread_id" not in retry
+    assert retry["text"] == "hi"
+    assert retry["parse_mode"] == "MarkdownV2"
+
+
 def test_the_topic_methods_wrap_the_forum_topic_api() -> None:
     seen: list[httpx.Request] = []
     bot = _recording_bot(seen)

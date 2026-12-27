@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -62,6 +65,11 @@ class _Item:
     tool: str
     digest: str
     state: Literal["pending", "approved", "denied"] = "pending"
+    owner: str = ""
+    device: str = ""
+    repo: str = ""
+    command: str = ""
+    expires: float = 0.0
 
 
 def digest_of(args: Mapping[str, Any]) -> str:
@@ -86,10 +94,83 @@ A tool has one when it has `subject(args)` and `run_approved(args, subject, ctx)
 
 
 class Confirmations:
-    def __init__(self, cfg: AirlieConfig) -> None:
+    def __init__(
+        self,
+        cfg: AirlieConfig,
+        path: Path | None = None,
+        *,
+        now: Callable[[], float] = time.time,
+        ttl_s: float = 900,
+    ) -> None:
         self._cfg = cfg
         self._items: dict[str, _Item] = {}
         self._subjects: dict[str, dict[str, Subject]] = {}
+        self._device: set[str] = set()
+        self._standing: set[tuple[str, str, str]] = set()
+        self._said_yes: set[tuple[str, str, str]] = set()
+        self._bind: dict[str, tuple[str, str, str]] = {}
+        self.device_probe: Any = None
+        self._now = now
+        self._ttl = ttl_s
+        self._db: sqlite3.Connection | None = None
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+            self._db.execute(
+                "create table if not exists approvals ("
+                "id text primary key, session text, tool text, digest text, state text, "
+                "owner text, device text, repo text, command text, expires real)"
+            )
+            for row in self._db.execute(
+                "select id, session, tool, digest, state, owner, device, repo, command, expires "
+                "from approvals"
+            ):
+                self._items[row[0]] = _Item(*row)
+
+    def bind(self, session_id: str, owner: str, device: str, repo: str) -> None:
+        """What a later approval is bound to: this person, Mac and repository."""
+        self._bind[session_id] = (owner, device, repo)
+
+    def pending(self, owner: str) -> list[dict[str, Any]]:
+        now = self._now()
+        return [
+            {
+                "id": item.id,
+                "session": item.session,
+                "tool": item.tool,
+                "device": item.device,
+                "repo": item.repo,
+                "command": item.command,
+            }
+            for item in self._items.values()
+            if item.owner == owner and item.state == "pending" and item.expires > now
+        ]
+
+    def _write(self, item: _Item) -> None:
+        if self._db is None:
+            return
+        self._db.execute(
+            "insert or replace into approvals "
+            "(id, session, tool, digest, state, owner, device, repo, command, expires) "
+            "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                item.id,
+                item.session,
+                item.tool,
+                item.digest,
+                item.state,
+                item.owner,
+                item.device,
+                item.repo,
+                item.command,
+                item.expires,
+            ),
+        )
+
+    def _drop_id(self, item_id: str) -> None:
+        self._items.pop(item_id, None)
+        if self._db is not None:
+            self._db.execute("delete from approvals where id = ?", (item_id,))
 
     def use_subjects(self, session_id: str, subjects: Mapping[str, Subject]) -> None:
         """The subjects of the session's tools that have one, for this turn's registry (guard sets them)."""
@@ -105,21 +186,53 @@ class Confirmations:
         found = self._subjects.get(session_id, {}).get(tool)
         return args if found is None else await found(args)
 
-    def required(self, tool: str, kind: ChatKind = "repository") -> bool:
+    def for_device(self, session_id: str) -> None:
+        """This chat runs on a Mac: its commands ask unless the Mac's own rules allow them."""
+        self._device.add(session_id)
+
+    def mark_standing(self, session_id: str, tool: str, args: Mapping[str, Any]) -> None:
+        self._standing.add((session_id, tool, digest_of(args)))
+
+    def person_said_yes(self, session_id: str, tool: str, args: Mapping[str, Any]) -> bool:
+        return (session_id, tool, digest_of(args)) in self._said_yes
+
+    def required(self, tool: str, kind: ChatKind = "repository", session_id: str = "") -> bool:
+        if session_id in self._device and tool in {"shell", "git", "run_tests"}:
+            return True
         return tool in needs_yes(kind, self._cfg)  # the config cannot drop the always-asked ones
 
     def request(self, session_id: str, call_id: str, tool: str, args: Mapping[str, Any]) -> str:
         """Record that `tool` with `args` waits for a yes and return the request's id; the same call asked
         again before it is answered is the same request."""
         digest = digest_of(args)
+        now = self._now()
         for item in self._items.values():
-            if (item.session, item.tool, item.digest, item.state) == (session_id, tool, digest, "pending"):
+            same = (item.session, item.tool, item.digest, item.state) == (
+                session_id,
+                tool,
+                digest,
+                "pending",
+            )
+            if same and (item.expires == 0 or item.expires > now):
                 return item.id
         mine = [i for i in self._items.values() if i.session == session_id and i.state == "pending"]
         if len(mine) >= MAX_PENDING_PER_SESSION:
-            del self._items[mine[0].id]  # the oldest unanswered request goes
-        item = _Item(uuid.uuid4().hex, session_id, tool, digest)
+            self._drop_id(mine[0].id)  # the oldest unanswered request goes
+        owner, device, repo = self._bind.get(session_id, ("", "", ""))
+        command = str(args.get("cmd") or args.get("command") or json.dumps(dict(args), sort_keys=True))
+        item = _Item(
+            uuid.uuid4().hex,
+            session_id,
+            tool,
+            digest,
+            owner=owner,
+            device=device,
+            repo=repo,
+            command=command,
+            expires=now + self._ttl,
+        )
         self._items[item.id] = item
+        self._write(item)
         return item.id
 
     def approve(self, session_id: str, approvals: Sequence[Approval]) -> list[Answered]:
@@ -128,22 +241,26 @@ class Confirmations:
         applied: list[Answered] = []
         for a in approvals:
             item = self._items.get(a.id)
-            if item is not None and item.session == session_id and item.state == "pending":
+            expired = item is not None and item.expires and item.expires <= self._now()
+            if item is not None and item.session == session_id and item.state == "pending" and not expired:
                 item.state = "approved" if a.approved else "denied"
+                self._write(item)
                 applied.append(Answered(item.id, item.tool, a.approved))
         return applied
 
     def waiting(self, session_id: str, approval_id: str) -> bool:
-        """The request is this session's and still waits for an answer (a restart forgets every one)."""
+        """The request is this session's and still waits for an answer, and has not expired."""
         item = self._items.get(approval_id)
-        return item is not None and item.session == session_id and item.state == "pending"
+        if item is None or item.session != session_id or item.state != "pending":
+            return False
+        return not item.expires or item.expires > self._now()
 
     def drop(self, session_id: str, approval_ids: Sequence[str]) -> None:
         """Forget these requests of the session: the reply that asked them is gone (a retry replaced it)."""
         for approval_id in approval_ids:
             item = self._items.get(approval_id)
             if item is not None and item.session == session_id:
-                del self._items[approval_id]
+                self._drop_id(approval_id)
 
     def reopen(self, session_id: str, answers: Sequence[Answered]) -> None:
         """Put answers `approve` applied back to waiting: the turn they came with never started, so the
@@ -152,6 +269,7 @@ class Confirmations:
             item = self._items.get(a.id)
             if item is not None and item.session == session_id:
                 item.state = "pending"
+                self._write(item)
 
     def status(
         self, session_id: str, tool: str, args: Mapping[str, Any], kind: ChatKind = "repository"
@@ -169,9 +287,13 @@ class Confirmations:
     def _answer(
         self, session_id: str, tool: str, args: Mapping[str, Any], kind: ChatKind, *, spend: bool
     ) -> Answer:
-        if not self.required(tool, kind):
-            return "allowed"
         digest = digest_of(args)
+        if (session_id, tool, digest) in self._standing:
+            if spend:
+                self._standing.discard((session_id, tool, digest))
+            return "allowed"
+        if not self.required(tool, kind, session_id):
+            return "allowed"
         for item in self._items.values():
             if (item.session, item.tool, item.digest) != (
                 session_id,
@@ -179,8 +301,17 @@ class Confirmations:
                 digest,
             ) or item.state == "pending":
                 continue
+            if item.expires and item.expires <= self._now():
+                if spend:
+                    self._drop_id(item.id)
+                return "pending"
+            bound = self._bind.get(session_id)
+            if bound and (item.owner, item.device, item.repo) != bound:
+                return "pending"
             if spend:
-                del self._items[item.id]
+                self._drop_id(item.id)
+                if item.state == "approved":
+                    self._said_yes.add((session_id, tool, digest))
             return "allowed" if item.state == "approved" else "denied"
         return "pending"
 
@@ -190,7 +321,7 @@ class Confirmations:
         for item_id in [
             i.id for i in self._items.values() if i.session == session_id and i.state != "pending"
         ]:
-            del self._items[item_id]
+            self._drop_id(item_id)
 
     def __len__(self) -> int:
         return len(self._items)
@@ -198,7 +329,7 @@ class Confirmations:
     def forget(self, session_id: str) -> None:
         self._subjects.pop(session_id, None)
         for item_id in [i.id for i in self._items.values() if i.session == session_id]:
-            del self._items[item_id]
+            self._drop_id(item_id)
 
 
 def before_tool(confirmations: Confirmations) -> Any:
@@ -206,7 +337,18 @@ def before_tool(confirmations: Confirmations) -> Any:
     spends nothing: `Confirmed` does, when the call runs."""
 
     async def hook(ctx: TurnContext, call: ToolCall) -> Verdict | None:
-        if not confirmations.required(call.name, ctx.kind):
+        if confirmations.device_probe is not None and call.name in {"shell", "git", "run_tests"}:
+            try:
+                parsed = parse_tool_args(call.arguments)
+            except ValueError:
+                return None
+            verdict = await confirmations.device_probe(ctx.thread_id, call.name, parsed)
+            if verdict == "allow":
+                confirmations.mark_standing(ctx.thread_id, call.name, parsed)
+                return None
+            if verdict == "deny":
+                return Verdict("denied", f"error: the Mac refused {call.name}", None, parsed)
+        if not confirmations.required(call.name, ctx.kind, ctx.thread_id):
             return None
         try:
             parsed = parse_tool_args(call.arguments)
@@ -238,7 +380,7 @@ def guard(
     subjects: dict[str, Subject] = {}
     for name in registry.names():
         tool = registry.get(name)
-        if tool is not None and confirmations.required(name, kind):
+        if tool is not None and confirmations.required(name, kind, session_id):
             if _has_subject(tool):
                 subjects[name] = cast(Any, tool).subject
             registry.add(Confirmed(tool, confirmations, session_id, kind))

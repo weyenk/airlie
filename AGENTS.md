@@ -33,7 +33,7 @@ behaviour you have not seen in the current tree.
 An agentic workflow platform: board, chat, roles, topologies and a Job Bus around work you want done. It
 hosts no models — every engine is a remote HTTP endpoint (`kind: http`) the operator points at. `task serve`
 is the product: a web app (chat, board, workflows, metrics, admin) plus an OpenAI-compatible API on
-`127.0.0.1:8090`. Full product overview: [`README.md`](README.md) (humans), [`README.agents.md`](README.agents.md)
+`127.0.0.1:8090`. Full product overview: [`README.md`](README.md) (humans), [`README.dev.md`](README.dev.md)
 (everything: task table, API routes, topologies, configuration reference, prompts hub, repository-chat VMs).
 
 ## Layout
@@ -57,7 +57,7 @@ is the product: a web app (chat, board, workflows, metrics, admin) plus an OpenA
 - **Never bypass the test gate**, and never run tests selectively and call a change done.
 - **Never add a new test that exceeds the unit budget** (see Test gate) without quarantining it with a
   `slow:` or `clock:` reason.
-- **Never edit `README.agents.md`'s or `docs/` claims about behaviour without checking the code** — the docs
+- **Never edit `README.dev.md`'s or `docs/` claims about behaviour without checking the code** — the docs
   are written from code, and a wrong doc is worse than none.
 - **Never start an inference server.** Airlie is the agent/workflow layer; inference is the operator's.
 - **Never use a timer ticker or polling loop for board runs** — the dispatcher pumps on events (see below).
@@ -76,11 +76,16 @@ Edit the fragment that owns a section. Unknown keys are errors, and every error 
 - Catalog models are names/labels in [`config/models.yaml`](config/models.yaml); roles pick a model and
   the engine is derived from it — swapping endpoints never touches the roles.
 - Workflows live under [`config/workflows/`](config/workflows/), pulled in by an `includes:` glob — an
-  empty glob match is an error, so omit the include until a file exists. Production ships none; test
-  copies are under `tests/fixtures/workflows/`. Four node kinds: `WORK`, `ROUND_ROBIN`,
-  `SUPERVISOR_WORKERS`, `K_INDEPENDENT_TEAMS`, wired by `edges` (`when` / `loop` on the wire). A `WORK`
-  node has exactly one of `prompt` / `prompt_id` / `run`. `GET /v1/workflows/catalog` lists kinds under
-  `node_kinds` (the catalog's separate `kinds` key is output-field value kinds, not node kinds).
+  empty glob match is an error, so omit the include until a file exists. Production ships the two image
+  workflows (`text-to-image`, `image-to-image`); test copies are under `tests/fixtures/workflows/`. Four
+  node kinds: `WORK`, `ROUND_ROBIN`, `SUPERVISOR_WORKERS`, `K_INDEPENDENT_TEAMS`, wired by `edges`
+  (`when` / `loop` on the wire). A `WORK` node has exactly one of `prompt` / `prompt_id` / `run` / `tool`;
+  `tool` names a chat tool and renders `{name}` `args` for it, and the tool's answer becomes the node's
+  output. A workflow starts one of five ways, all through `workflow.trigger.start_workflow`: an approved
+  board card's `workflow:<name>` label (see **Board runs** below), a story (`POST /v1/airlie/stories` with
+  `workflow`, which creates such a card), `task run` / `airlie run <name>`, `POST /v1/workflows/<name>/run`,
+  or a chat's `run_workflow` tool. `GET /v1/workflows/catalog` lists kinds under `node_kinds` (the
+  catalog's separate `kinds` key is output-field value kinds, not node kinds).
 - **Board runs**: approving a card on `/v1/board` notifies `RunDispatcher`
   (`src/airlie/serve/dispatcher.py`, wired in `serve/app.py` via `build_dispatcher` and
   `board_router(notify=…)`). It pumps on board status changes, run finish, and chat lease release —
@@ -101,7 +106,7 @@ Edit the fragment that owns a section. Unknown keys are errors, and every error 
 - `task serve`'s manager owns on-demand resources it registers (repository-chat VMs under `boxes`).
   SearXNG for `web_search` is outside the manager (`task searxng:up`).
 
-Full configuration reference (every key, the prompts hub, profiles, LTS): [`README.agents.md`](README.agents.md).
+Full configuration reference (every key, the prompts hub, profiles, LTS): [`README.dev.md`](README.dev.md).
 
 ## Test gate
 
@@ -135,7 +140,7 @@ the same role with different stances on one `governs` subject, unless one `yield
 conflict is listed in that test's `ACCEPTED`. A new rule or nudge needs a non-empty `governs`. After a
 wording change, regenerate the golden snapshot:
 `AIRLIE_WRITE_PROMPT_TEXTS=1 uv run pytest tests/unit/test_prompt_texts.py` (that run fails on purpose
-after writing; rerun without the flag and review the JSON diff). Details: [`README.agents.md`](README.agents.md),
+after writing; rerun without the flag and review the JSON diff). Details: [`README.dev.md`](README.dev.md),
 *Prompts*.
 
 ## When you change code
@@ -144,7 +149,7 @@ after writing; rerun without the flag and review the JSON diff). Details: [`READ
 2. Make the smallest coherent change. Match the surrounding voice and structure.
 3. Run the Test gate in full, in order. Fix what it reports; do not delete or skip a failing test to get
    green — quarantine it with a reason if it is genuinely a budget or clock problem.
-4. Docs are part of the change: if behaviour changed, update the owning doc (this file, `README.agents.md`,
+4. Docs are part of the change: if behaviour changed, update the owning doc (this file, `README.dev.md`,
    the relevant `docs/` page) in the same change.
 5. Report what you changed, what the gate said, and anything you could not verify.
 

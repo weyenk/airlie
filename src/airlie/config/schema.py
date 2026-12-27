@@ -280,7 +280,7 @@ CHAT_TOOLS = frozenset(
     {
         "read_file", "write_file", "edit_file", "list_dir", "grep", "shell", "run_tests", "git", "compute",
         "skill", "todo", "task", "web_search", "web_fetch", "push_branch", "open_pr", "offer_repository",
-        "review",
+        "review", "generate_image", "run_workflow",
     }
 )  # fmt: skip
 ALWAYS_ASK = frozenset({"push_branch", "open_pr", "build_image"})
@@ -516,6 +516,10 @@ class BoxesSpec(Strict):
     backend: Literal["tart", "local", "docker"] = Field(
         default="tart", description="tart (VM), local (host), or docker (Portainer)"
     )
+    allow_local: bool = Field(
+        default=False,
+        description="allow unisolated repository chats on this machine; off unless the operator sets it",
+    )
     image: str = Field(
         default="ghcr.io/cirruslabs/ubuntu:latest", description="the image a box is cloned from"
     )
@@ -559,6 +563,17 @@ class BoxesSpec(Strict):
     def base_image(self) -> str:
         """The image a recipe with no base starts from: Docker's image, else Tart's."""
         return self.docker_image if self.backend == "docker" else self.image
+
+    def allowed_backends(self) -> frozenset[str]:
+        """Locations a person may choose. The server default is always one of them. Docker is offered
+        when Portainer is configured. `local` runs unisolated on this machine and is offered only when
+        the operator enabled it, or made it the default."""
+        allowed = {self.backend}
+        if self.portainer is not None:
+            allowed.add("docker")
+        if self.allow_local or self.backend == "local":
+            allowed.add("local")
+        return frozenset(allowed)
 
     @model_validator(mode="after")
     def _docker_needs_portainer(self) -> BoxesSpec:
@@ -711,6 +726,20 @@ class TelegramSpec(Strict):
     miniapp: TelegramMiniAppSpec = Field(default_factory=TelegramMiniAppSpec)
 
 
+class CompanionSpec(Strict):
+    """The companion's store: one Postgres database, per-owner rows, no interface named in it.
+
+    Telegram is one front end for the companion; this section belongs to none of them. An adapter
+    resolves its own external id (a Telegram user id, a web session, ...) to an airlie owner through
+    the `identities` table and reads/writes that owner's memory — which is why the store, not the
+    adapter, owns the mapping. Off by default: nothing here connects anywhere until enabled and a DSN
+    is supplied (environment wins over the SecretStr, as with the bot token)."""
+
+    enabled: bool = False
+    dsn: SecretStr | None = None
+    dsn_env: str = "AIRLIE_COMPANION_DSN"
+
+
 class BridgeSpec(Strict):
     """Job Bus worker (`task bridge`): outbound HTTPS to the hub, loopback to `task serve`."""
 
@@ -750,7 +779,25 @@ class BridgeSpec(Strict):
     )
 
 
+class ImageGenSpec(Strict):
+    """The `generate_image` tool's endpoint: an OpenAI-shaped images server (Rapid-MLX on the Studio,
+    docs/integrations/local-gen.md). An empty `base_url` leaves the tool unregistered, so a deployment
+    without a gen server never offers it."""
+
+    base_url: str = Field(
+        default="", description="the server's OpenAI-shaped root, e.g. http://192.168.4.34:8001/v1"
+    )
+    api_key_env: str = Field(
+        default="RAPID_MLX_API_KEY",
+        description="the env holding the server's Bearer key; empty means none",
+    )
+    model: str = Field(default="flux2-klein-4b", description="the checkpoint to render with")
+    size: str = Field(default="1024x1024", description="the WxH sent with every request")
+    timeout_s: float = Field(default=180.0, ge=1, description="a diffusion run is slower than a chat turn")
+
+
 class ToolsSpec(Strict):
+    image_gen: ImageGenSpec = Field(default_factory=ImageGenSpec)
     builtin: list[str] = Field(
         default_factory=lambda: [
             "read_file",
@@ -1631,6 +1678,7 @@ class AirlieConfig(Strict):
     lhr: LhrSpec = Field(default_factory=LhrSpec)
     bridge: BridgeSpec = Field(default_factory=BridgeSpec)
     telegram: TelegramSpec = Field(default_factory=TelegramSpec)
+    companion: CompanionSpec = Field(default_factory=CompanionSpec)
     manager: ManagerSpec = Field(default_factory=ManagerSpec)
     boxes: BoxesSpec = Field(default_factory=BoxesSpec)
     source_path: Path | None = Field(default=None, exclude=True, description="set by load_config")

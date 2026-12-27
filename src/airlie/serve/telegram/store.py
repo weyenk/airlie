@@ -240,6 +240,16 @@ class TelegramStore:
             ),
         )
 
+    def replace_thread(self, row: ChatRow, thread_id: str, kind: str, selection: str) -> ChatRow:
+        """Point this Telegram chat at a thread the server already made."""
+        self.conn.execute(
+            "delete from chats where telegram_user_id = ? and chat_id = ?",
+            (row.telegram_user_id, row.chat_id),
+        )
+        fresh = ChatRow(thread_id, row.telegram_user_id, row.chat_id, kind, selection, row.model)
+        self.save_chat(fresh)
+        return fresh
+
     def set_selection(self, row: ChatRow, selection: str) -> None:
         """What the chat acts on next: '' for plain chat, 'agent:<name>' or 'squad:<name>'."""
         self.save_chat(

@@ -15,6 +15,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from airlie.boxes.images import Images
 from airlie.boxes.mirror import Mirror
@@ -111,6 +112,8 @@ class RepoSessions:
         box_for: Callable[[str, str | None], Box],
         threads: ThreadStore,
         network_check: Callable[[Network], None] = lambda network: None,
+        hub: Any = None,
+        device_owner: Callable[[str], str | None] | None = None,
     ) -> None:
         """`mirror_for` gives each repository its own Mirror with its own Publisher (repo_mirrors), read from
         GitHub for a repository of the person's source and from a local checkout for an extra. `authorize`
@@ -134,6 +137,9 @@ class RepoSessions:
         self._shared: dict[str, VMResource] = {}
         self._box_locks: dict[str, asyncio.Lock] = {}
         self._holding: set[str] = set()
+        self._hub = hub
+        self._device_owner = device_owner
+        self._auth_store: Any = None
 
     # --- the VM's resource --------------------------------------------------------------------------------
 
@@ -206,12 +212,40 @@ class RepoSessions:
 
     # --- a session ------------------------------------------------------------------------------------------
 
+    async def branches(self, user_id: str, repo: str) -> tuple[list[str], str]:
+        """The branches of a repository this person may use, and the one a new chat starts on."""
+        access = await self._authorize(user_id, repo)
+        if access is None:
+            raise NoAccess(f"you have no access to {repo}")
+        mirror = self._mirror_for(repo, access)
+        lock = self._repo_locks.setdefault(repo, asyncio.Lock())
+        async with lock:
+            await mirror.refresh()
+            raw = await mirror.git("for-each-ref", "--format=%(refname:short)", "refs/remotes/origin")
+            try:
+                head = (await mirror.git("symbolic-ref", "-q", "refs/remotes/origin/HEAD")).strip()
+            except Exception:
+                head = ""
+        names = sorted(
+            {
+                line.removeprefix("origin/")
+                for line in raw.splitlines()
+                if line.startswith("origin/") and not line.endswith("/HEAD")
+            }
+        )
+        default = head.removeprefix("refs/remotes/origin/") if head else ""
+        if default not in names:
+            default = "main" if "main" in names else (names[0] if names else "main")
+        return names, default
+
     async def open(self, thread: Thread) -> RepoChat:
         """The session of a repository chat, made ready: its VM registered, the base commit fixed (the first
         time) and the recipe read at it. Raises BoxUnavailable when Tart is missing (nothing has run yet), and
         MirrorError or RecipeError (EngineErrors naming the problem) for a repository that cannot be read, and
         NoAccess when the person may not use the repository (asked first, also of an open session)."""
         assert thread.kind == "repository" and thread.repo is not None
+        if (thread.backend or "").startswith("dev-"):
+            return await self._open_device(thread)
         repo, owner = thread.repo, thread.owner
         access = await self._authorize(owner, repo)
         if access is None:
@@ -261,6 +295,105 @@ class RepoSessions:
         self._chats[thread.id] = chat
         return chat
 
+    async def _open_device(self, thread: Thread) -> RepoChat:
+        """A chat on a paired Mac: no mirror and no copy. The Mac opens the worktree or the live checkout."""
+        from airlie.boxes.recipe import Recipe
+        from airlie.devices.box import DeviceBox
+
+        assert thread.repo is not None and thread.backend is not None
+        found = self._chats.get(thread.id)
+        if found is not None:
+            return found
+        owner = None if self._device_owner is None else self._device_owner(thread.backend)
+        if owner != thread.owner:
+            raise NoAccess("that Mac is not yours")
+        if self._hub is None or not self._hub.online(thread.backend):
+            raise BoxUnavailable("This device is not connected")
+        if not thread.repo.startswith("local/"):
+            access = await self._authorize(thread.owner, thread.repo)
+            if access is None:
+                raise NoAccess(f"you have no access to {thread.repo}")
+        elif not any(row.get("name") == thread.repo for row in self._hub.repos.get(thread.backend, [])):
+            raise NoAccess(f"{thread.repo} is not on that Mac")
+        mode = thread.working_mode or "worktree"
+        prepared = await self._hub.call(
+            thread.backend,
+            {
+                "op": "prepare",
+                "chat": thread.id,
+                "repo": thread.repo,
+                "mode": mode,
+                "base_ref": thread.base_ref or "HEAD",
+            },
+        )
+        if not prepared.get("ok"):
+            raise BoxUnavailable(str(prepared.get("error") or "the Mac could not open the repository"))
+        box = DeviceBox(thread.backend, self._hub)
+        box.said_yes = self._confirmations.person_said_yes
+        owner = thread.owner
+        device = thread.backend
+
+        def open_push(detail: dict[str, Any]) -> str:
+            return self._open_push(owner, device, detail)
+
+        chat = RepoChat(
+            session_id=thread.id,
+            slug=slug_of(thread.id),
+            repo=thread.repo,
+            branch=str(prepared.get("branch") or thread.base_ref or ""),
+            base_ref=thread.base_ref or "",
+            base_sha=thread.base_sha or "",
+            recipe=Recipe(workdir=str(prepared.get("output") or ".")),
+            box=box,
+            mirror=None,
+            max_bytes=self._cfg.boxes.bundle_max_mb * 1024 * 1024,
+            device_id=thread.backend,
+            working_mode=mode,
+            owner=owner,
+            open_push=open_push,
+        )
+        self._confirmations.for_device(thread.id)
+        self._chats[thread.id] = chat
+        return chat
+
+    def _open_push(self, owner: str, device_id: str, detail: dict[str, Any]) -> str:
+        import json
+        import uuid
+
+        from airlie.devices.push import challenge_of
+
+        if self._auth_store is None:
+            raise NoAccess("this push cannot be recorded")
+        push_id = f"push-{uuid.uuid4().hex}"
+        self._auth_store.save_device_push(
+            push_id,
+            owner,
+            device_id,
+            str(detail.get("repo") or ""),
+            str(detail.get("branch") or ""),
+            json.dumps(detail, sort_keys=True, separators=(",", ":")),
+            challenge_of(detail),
+        )
+        return push_id
+
+    async def probe_device(self, thread_id: str, tool: str, args: dict[str, Any]) -> str | None:
+        """Whether this Mac would run the command: allow, ask, deny, or None when the chat is not on a Mac."""
+        chat = self._chats.get(thread_id)
+        if chat is None or not chat.device_id or self._hub is None:
+            return None
+        if tool == "git":
+            command: Any = ["git", *[str(a) for a in (args.get("args") or [])]]
+        elif tool == "run_tests":
+            command = " ".join(chat.recipe.test) or ""
+        else:
+            command = str(args.get("cmd") or "")
+        result = await self._hub.call(
+            chat.device_id,
+            {"op": "probe", "chat": chat.session_id, "repo": chat.repo, "command": command},
+        )
+        verdict = str(result.get("verdict") or "")
+        return verdict if verdict in {"allow", "ask", "deny"} else "ask"
+
     async def branch_state(self, thread: Thread) -> tuple[int | None, bool | None]:
         """How far the session branch is from its base and whether the remote has it, read from the host's
         mirror (never the VM): (commits ahead of the base commit, the remote's branch is at the same commit).
@@ -291,7 +424,9 @@ class RepoSessions:
         work for a person who lost the repository."""
         assert thread.repo is not None
         chat = self._chats.get(thread.id)
-        return chat.mirror if chat is not None else self._mirror_for(thread.repo, "extra")
+        if chat is not None and chat.mirror is not None:
+            return chat.mirror
+        return self._mirror_for(thread.repo, "extra")
 
     def tool_context(self, chat: RepoChat) -> ToolContext:
         tools = self._cfg.tools
@@ -309,6 +444,9 @@ class RepoSessions:
     async def turn(self, chat: RepoChat, owner: str) -> AsyncIterator[ToolContext]:
         """Hold the VM for one turn (the manager starts it, and makes room or waits, naming the holders); the
         first turn puts the code in. `owner` is the holder's name; the hold ends with the turn."""
+        if chat.device_id:
+            yield self.tool_context(chat)
+            return
         try:
             async with self._manager.hold(chat.vm_name, owner):
                 if chat.shared:
@@ -320,6 +458,7 @@ class RepoSessions:
                                 await self._sweep_worktrees(chat)
                             except Exception:
                                 log.warning("could not sweep the worktrees of %s", chat.repo, exc_info=True)
+                            assert chat.mirror is not None
                             await seed_worktree(
                                 chat.box,
                                 chat.mirror,
@@ -334,6 +473,7 @@ class RepoSessions:
                     finally:
                         self._holding.discard(chat.session_id)
                     return
+                assert chat.mirror is not None
                 await seed(
                     chat.box,
                     chat.mirror,
@@ -351,7 +491,7 @@ class RepoSessions:
     async def _merged(self, chat: RepoChat, thread: Thread, tip: str) -> bool:
         """Whether `tip` has landed on the base the chat began on: an ancestor of the base, or the tip of a
         merged pull request."""
-        if thread.base_sha is None or tip == thread.base_sha:
+        if thread.base_sha is None or tip == thread.base_sha or chat.mirror is None:
             return False
         base = qualified(thread.base_ref)
         try:
@@ -383,6 +523,7 @@ class RepoSessions:
             branch = session_branch(thread.id)
             saved: str | None
             try:
+                assert current.mirror is not None
                 saved = (
                     await current.mirror.git("rev-parse", "--verify", "-q", f"refs/heads/{branch}")
                 ).strip()
@@ -415,6 +556,12 @@ class RepoSessions:
         mirror. A VM held by a turn is not deleted (EngineError "in use": the route refuses a busy thread
         first)."""
         if thread.kind != "repository":
+            return
+        if (thread.backend or "").startswith("dev-"):
+            self._chats.pop(thread.id, None)
+            if self._hub is not None and self._hub.online(thread.backend or ""):
+                await self._hub.call(thread.backend or "", {"op": "release", "chat": thread.id})
+            self._confirmations.forget(thread.id)
             return
         name = self.resource_name(thread) if thread.repo is not None else f"vm:{thread.id}"
         shared = thread.repo is not None and self._backend(thread) == "docker"
@@ -510,7 +657,7 @@ class RepoSessions:
         manager mark the running ones ready."""
         for thread in self._threads.repository_threads():
             try:
-                if thread.repo is None:
+                if thread.repo is None or (thread.backend or "").startswith("dev-"):
                     continue
                 shared = self._box_for(self.box_name(thread), thread.backend)
                 if not await shared.exists():
@@ -555,7 +702,8 @@ def repo_mirrors(
         found = made.get((repo, access))
         if found is None:
             pub = publisher()
-            if access == "extra":
+            # A missing App key cannot fetch GitHub. A local checkout is then the only place to read.
+            if access == "extra" or (pub.app is not None and not pub.app.key_file.is_file()):
                 pub.app = None
             checkout = local_checkout(repo) if pub.app is None else None
             found = made[(repo, access)] = Mirror(root, repo, pub, run=run, local_checkout=checkout)

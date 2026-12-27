@@ -95,7 +95,7 @@ function creationOptions(json: Json): PublicKeyCredentialCreationOptions {
   return (P?.parseCreationOptionsFromJSON ? P.parseCreationOptionsFromJSON(json) : withBuffers(json, "create")) as PublicKeyCredentialCreationOptions;
 }
 
-function requestOptions(json: Json): PublicKeyCredentialRequestOptions {
+export function requestOptions(json: Json): PublicKeyCredentialRequestOptions {
   const P = (globalThis as Json).PublicKeyCredential;
   return (P?.parseRequestOptionsFromJSON ? P.parseRequestOptionsFromJSON(json) : withBuffers(json, "get")) as PublicKeyCredentialRequestOptions;
 }

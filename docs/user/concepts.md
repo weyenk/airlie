@@ -35,7 +35,7 @@ architect:
 
 ### Addressing a role in chat
 
-Type `@role-name` in a chat message to ask that role a question. The role is added to the prompt as a roster, and the `task` tool becomes reachable, so the model routes the question to that agent.
+Type `@role-name` in a chat message to ask that role a question. The role is added to the prompt as a roster, so the model routes the question to that agent through the `task` tool — reachable in every chat, and able to name the model it answers on.
 
 Example:
 
