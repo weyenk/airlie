@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useElementBounding } from "@vueuse/core";
 import { ArrowUp, Check, ChevronDown } from "lucide-vue-next";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -35,6 +36,8 @@ const locations = ref<LocationRow[]>([]);
 const mode = ref("worktree");
 const model = ref("");
 const repoOpen = ref(false);
+const repoButton = ref<HTMLButtonElement | null>(null);
+const { top: repoTop, update: measureRepoButton } = useElementBounding(repoButton, { windowScroll: false });
 const failed = ref<Error | undefined>();
 const sending = ref(false);
 const skills = ref<Skill[]>([]);
@@ -171,6 +174,12 @@ function onPick(ev: Event): void {
   input.value = "";
 }
 
+function toggleRepos(): void {
+  // an attachment or an error above the message moves the button without resizing it, so measure on every open
+  measureRepoButton();
+  repoOpen.value = !repoOpen.value;
+}
+
 function chooseRepo(name: string): void {
   repo.value = name;
   repoOpen.value = false;
@@ -218,7 +227,7 @@ async function submit(): Promise<void> {
         <ErrorBanner v-if="failed" :error="failed" />
         <div :class="underText">
           <div class="relative">
-            <button type="button" aria-label="Repository" aria-haspopup="listbox" :aria-expanded="repoOpen" :class="[rowChip, 'inline-flex items-center gap-1 text-left']" @click="repoOpen = !repoOpen">
+            <button ref="repoButton" type="button" aria-label="Repository" aria-haspopup="listbox" :aria-expanded="repoOpen" :class="[rowChip, 'inline-flex items-center gap-1 text-left']" @click="toggleRepos">
               <span class="min-w-0 truncate">{{ repo || "No repo" }}</span>
               <ChevronDown aria-hidden="true" class="size-3 flex-none" />
             </button>
@@ -226,7 +235,8 @@ async function submit(): Promise<void> {
               v-if="repoOpen"
               role="listbox"
               aria-label="Repositories"
-              class="absolute bottom-full left-0 z-20 mb-2 w-80 rounded-xl border border-border bg-card p-3 shadow-card"
+              class="absolute bottom-full left-0 z-20 mb-2 flex w-80 flex-col rounded-xl border border-border bg-card p-3 shadow-card"
+              :style="{ maxHeight: `min(28rem, calc(${repoTop}px - var(--header-h) - 1rem))` }"
             >
               <p class="m-0 mb-2 text-[11px] font-semibold tracking-[0.14em] text-muted-foreground">REPOSITORY</p>
               <input
@@ -234,30 +244,32 @@ async function submit(): Promise<void> {
                 type="search"
                 aria-label="Search repositories"
                 placeholder="Search repositories"
-                class="mb-2 w-full rounded-md border-0 bg-background px-2 py-1 text-xs text-foreground"
+                class="mb-2 w-full flex-none rounded-md border-0 bg-background px-2 py-1 text-xs text-foreground"
               />
-              <button
-                type="button"
-                role="option"
-                :aria-selected="repo === ''"
-                :class="['mb-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm', repo === '' ? 'bg-muted font-semibold' : 'hover:bg-muted']"
-                @click="chooseRepo('')"
-              >
-                <span class="min-w-0 grow truncate">No repo</span>
-                <Check v-if="repo === ''" class="size-4 flex-none" />
-              </button>
-              <button
-                v-for="name in repos"
-                :key="name"
-                type="button"
-                role="option"
-                :aria-selected="repo === name"
-                :class="['mb-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm', repo === name ? 'bg-muted font-semibold' : 'hover:bg-muted']"
-                @click="chooseRepo(name)"
-              >
-                <span class="min-w-0 grow truncate">{{ name }}</span>
-                <Check v-if="repo === name" class="size-4 flex-none" />
-              </button>
+              <div class="min-h-0 overflow-y-auto overscroll-contain">
+                <button
+                  type="button"
+                  role="option"
+                  :aria-selected="repo === ''"
+                  :class="['mb-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm', repo === '' ? 'bg-muted font-semibold' : 'hover:bg-muted']"
+                  @click="chooseRepo('')"
+                >
+                  <span class="min-w-0 grow truncate">No repo</span>
+                  <Check v-if="repo === ''" class="size-4 flex-none" />
+                </button>
+                <button
+                  v-for="name in repos"
+                  :key="name"
+                  type="button"
+                  role="option"
+                  :aria-selected="repo === name"
+                  :class="['mb-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm', repo === name ? 'bg-muted font-semibold' : 'hover:bg-muted']"
+                  @click="chooseRepo(name)"
+                >
+                  <span class="min-w-0 grow truncate">{{ name }}</span>
+                  <Check v-if="repo === name" class="size-4 flex-none" />
+                </button>
+              </div>
             </div>
           </div>
           <GitModeMenu
