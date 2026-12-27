@@ -1,0 +1,34 @@
+# airlie-poller: polls GitHub, builds airlie-handbuild-<sha8> locally, deploys
+# to airlie-preview, and waits for an approval click before prod (stack 16).
+# Start with:  docker compose up -d --build
+# Secrets live in poller.env beside this file (0600, NAS-only; see
+# poller.env.example — never commit a real one).
+name: airlie-poller
+
+services:
+  poller:
+    build: .
+    container_name: airlie-poller
+    restart: unless-stopped
+    # Host networking: loopback health checks and the approval port behave
+    # exactly as host access, with no gateway gymnastics.
+    network_mode: host
+    env_file:
+      - poller.env
+    environment:
+      STATE_DIR: /state
+      WORK_DIR: /work
+      PREVIEW_DIR: /volume1/Docker/airlie-preview
+      PROD_COMPOSE: /volume1/Docker/PortainerCE/data/compose/16/docker-compose.yml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Preview: the poller rewrites its image line and runs compose here.
+      - /volume1/Docker/airlie-preview:/volume1/Docker/airlie-preview
+      # Prod: read-only. Deploys go through the Portainer API, never this file.
+      - /volume1/Docker/PortainerCE/data/compose/16:/volume1/Docker/PortainerCE/data/compose/16:ro
+      - poller-state:/state
+      - poller-work:/work
+
+volumes:
+  poller-state:
+  poller-work:

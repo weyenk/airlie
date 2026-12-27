@@ -12,6 +12,7 @@ runs/
 airlie.local.yaml
 .DS_Store
 .env
+deploy/nas-poller/poller.env
 scripts/studio-gen/gen.env.local
 mutants/
 test-results/
