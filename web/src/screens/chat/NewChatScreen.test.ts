@@ -94,6 +94,7 @@ async function open(opts: { refuseCreate?: boolean } = {}) {
 afterEach(() => {
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(document, "startViewTransition");
 });
 
 test("opening the new-chat screen creates nothing", async () => {
@@ -172,6 +173,24 @@ test("Enter sends, and Shift+Enter leaves the message in the box", async () => {
   await box.trigger("keydown", { key: "Enter" });
   await flushPromises();
   expect(server.calls).toContainEqual({ method: "POST", url: "/v1/airlie/chat/threads", body: { kind: "plain" } });
+});
+
+test("the first message opens the chat through a view transition when the browser has one", async () => {
+  const { w, router } = await open();
+  const transitions: (() => Promise<void>)[] = [];
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: vi.fn((cb: () => Promise<void>) => {
+      transitions.push(cb);
+      void cb();
+      return { finished: Promise.resolve() };
+    }),
+  });
+  await w.get('[aria-label="Message"]').setValue("hello");
+  await w.get("form").trigger("submit");
+  await flushPromises();
+  expect(transitions).toHaveLength(1); // the navigation ran inside a view transition
+  expect(router.currentRoute.value.fullPath).toBe("/chat/new-1");
 });
 
 test("a failed create keeps the message", async () => {

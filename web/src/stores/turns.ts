@@ -120,7 +120,14 @@ export const useTurns = defineStore("turns", () => {
     if (s.requests === mark) s.running = detail.running;
     // `keepPartial`: the server still runs the turn this client lost, so the saved thread has not got its reply yet
     if (s.requests !== mark || busy(chat) || (keepPartial && detail.running)) return detail;
-    chat.messages = detail.messages.map(toUIMessage);
+    const saved = detail.messages.map(toUIMessage);
+    // The saved thread can be behind the person's newest message: the server saves it before its first
+    // chunk, but a cut can land in between, or the turn may never have been accepted. Overwriting with a
+    // thread that lacks it would erase the prompt; keep it — the turn's end reads again, and a Retry has
+    // something to resend.
+    const last = chat.messages.at(-1);
+    if (last?.role === "user" && !saved.some((m) => m.id === last.id)) saved.push(last);
+    chat.messages = saved;
     s.todos = detail.todos;
     return detail;
   }
