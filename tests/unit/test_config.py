@@ -1410,9 +1410,13 @@ def test_a_glob_that_matches_nothing_is_an_error(tmp_path: Path) -> None:
         load_config(write(tmp_path, {**MINIMAL, "includes": ["parts/*.yaml"]}))
 
 
-def test_production_ships_no_workflows() -> None:
-    # story/layer are not ported; builder/e2e use tests/fixtures/workflows.
-    assert load_config(ROOT / "airlie.yaml", NO_LOCAL).workflows == {}
+def test_production_ships_the_image_workflows() -> None:
+    # Production ships the two image workflows (text-to-image, image-to-image) over the config/workflows
+    # glob; the legacy story/layer are not ported, and builder/e2e still use tests/fixtures/workflows.
+    shipped = load_config(ROOT / "airlie.yaml", NO_LOCAL).workflows
+    assert set(shipped) == {"text-to-image", "image-to-image"}
+    assert shipped["text-to-image"].inputs == ["prompt"]
+    assert shipped["image-to-image"].inputs == ["prompt", "reference"]
 
 
 def test_passthru_name_falls_back_to_the_model_key_itself() -> None:

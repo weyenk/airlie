@@ -31,6 +31,34 @@ def test_work_runs_shell_command():
     assert validate_workflow(raw) == []
 
 
+def test_work_calls_a_tool_with_rendered_args():
+    raw = {
+        "title": "gen",
+        "inputs": ["prompt"],
+        "nodes": {
+            "a": {
+                "kind": "WORK",
+                "tool": "generate_image",
+                "args": {"prompt": "{prompt}"},
+                "outputs": {"image": {"format": "text"}},
+            }
+        },
+        "edges": {"a": []},
+    }
+    assert validate_workflow(raw) == []
+
+
+def test_work_needs_exactly_one_source():
+    # A node with both a prompt and a tool has two sources: the validator rejects it.
+    raw = {
+        "title": "t",
+        "inputs": [],
+        "nodes": {"a": {"kind": "WORK", "prompt": "x", "tool": "generate_image"}},
+        "edges": {"a": []},
+    }
+    assert any("prompt/prompt_id/run/tool" in e for e in validate_workflow(raw))
+
+
 def test_round_robin_three_amigos():
     raw = {
         "title": "amigos",

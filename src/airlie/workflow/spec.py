@@ -85,13 +85,18 @@ WireValue = Annotated[WireSpec, BeforeValidator(_wire)]
 
 
 class WorkNode(Strict):
-    """One agent task, or one shell command."""
+    """One agent task, one tool call, or one shell command."""
 
     kind: Literal["WORK"]
-    role: str | None = None  # the seat a prompt/prompt_id WORK node calls; a run node ignores it
+    role: str | None = None  # the seat a prompt/prompt_id WORK node calls; a run or tool node ignores it
     prompt: str | None = None
     prompt_id: str | None = None
     run: str | None = None
+    tool: str | None = None
+    """The chat tool this node calls instead of a prompt or a shell command; its answer becomes the
+    node's output. For work a tool already does end to end — `generate_image` renders a picture."""
+    args: dict[str, Any] = Field(default_factory=dict)
+    """The tool's arguments; a string value is `{name}`-rendered from the run's inputs and state."""
     inputs: list[str] = []
     outputs: dict[str, FormatValue] = {}
     steps: int | str | None = None
@@ -101,9 +106,9 @@ class WorkNode(Strict):
 
     @model_validator(mode="after")
     def _check_sources(self) -> WorkNode:
-        n = sum(bool(v) for v in (self.prompt, self.prompt_id, self.run))
+        n = sum(bool(v) for v in (self.prompt, self.prompt_id, self.run, self.tool))
         if n != 1:
-            raise ValueError("WORK node needs exactly one of prompt/prompt_id/run")
+            raise ValueError("WORK node needs exactly one of prompt/prompt_id/run/tool")
         return self
 
 

@@ -1,0 +1,17 @@
+# One tool WORK node over an attached picture: `reference` is the upload id of a picture the person
+# already has (from chat or an upload), `generate_image` edits it, and the answer becomes `image`.
+# The reference must belong to the person running the workflow — the tool checks ownership.
+workflows:
+  image-to-image:
+    title: Image to image
+    inputs: [prompt, reference]
+    outputs: [image]
+    nodes:
+      edit:
+        kind: WORK
+        tool: generate_image
+        args:
+          prompt: "{prompt}"
+          image: "{reference}"
+        outputs:
+          image: text

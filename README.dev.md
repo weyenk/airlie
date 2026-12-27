@@ -471,6 +471,12 @@ command; it needs macOS 26 or later; there is no `softnet install`).
   `image` — the id of a picture attached to the conversation, listed in the tool's description — the render
   is an edit on that picture (the server's `/images/edits`), which is the chat's image-to-image. A config
   without `base_url` never sees the tool, and a chat offers it only when `chat.kinds.<kind>.tools` lists it.
+- **`run_workflow` tool.** Runs a named workflow from `config/workflows/` with its declared inputs and returns
+  its outputs — how a chat calls a workflow (the model names one, e.g. `text-to-image`, and gives its inputs).
+  The workflow's `generate_image` tool nodes run with the person's own uploads and ownership, so a rendered
+  picture is stored as theirs. A deployment with no workflows never sees the tool; a chat offers it only when
+  its kind's tools list names it. The same workflows run from the board (a card's `workflow:<name>` label),
+  `task run`, and `POST /v1/workflows/<name>/run` (the run route, which returns the outputs).
 - **A paired Mac.** A person pairs a Mac with a one-time code (`airlie device pair`). The Mac dials out.
   Repository chats on that Mac skip the server mirror. A push or a pull request is signed with the passkey
   saved at pairing, on `/approve-push/<id>`, and the Mac checks that signature itself. Without a passkey, or

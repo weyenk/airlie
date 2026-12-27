@@ -1,0 +1,16 @@
+# One tool WORK node: the prompt is rendered from the input, `generate_image` renders it on the
+# deployment's gen server, and the tool's answer — which names the stored upload — becomes `image`.
+# Runs from the workflow screen's run route, from chat via the `run_workflow` tool, or `task run`.
+workflows:
+  text-to-image:
+    title: Text to image
+    inputs: [prompt]
+    outputs: [image]
+    nodes:
+      render:
+        kind: WORK
+        tool: generate_image
+        args:
+          prompt: "{prompt}"
+        outputs:
+          image: text

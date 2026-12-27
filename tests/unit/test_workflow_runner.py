@@ -234,3 +234,68 @@ async def test_stall_when_input_never_produced(tmp_path: Path) -> None:
     )
     with pytest.raises(Stalled):
         await _run(spec, Fake(["x"]), tmp_path)
+
+
+# --- tool nodes --------------------------------------------------------------------------------------------
+
+
+class FakeTool:
+    """A Tool double: records the args it was called with and answers with a fixed text."""
+
+    name = "fake_tool"
+    description = "a stand-in"
+    parameters: dict = {"type": "object", "properties": {}}
+
+    def __init__(self, output: str) -> None:
+        self.output = output
+        self.args_seen: dict | None = None
+
+    async def run(self, args: dict, ctx: object):
+        from airlie.tools.protocol import ToolResult
+
+        self.args_seen = args
+        return ToolResult(True, self.output)
+
+
+def _gen_spec() -> WorkflowSpec:
+    return WorkflowSpec(
+        title="gen",
+        inputs=["prompt"],
+        nodes={
+            "render": {
+                "kind": "WORK",
+                "tool": "fake_tool",
+                "args": {"prompt": "{prompt}"},
+                "outputs": {"image": "text"},
+            }
+        },
+        outputs=["image"],
+    )
+
+
+async def test_a_tool_node_runs_the_tool_with_rendered_args_and_its_answer_is_the_output(
+    tmp_path: Path,
+) -> None:
+    from airlie.tools.protocol import ToolContext
+    from airlie.tools.registry import ToolRegistry
+
+    tool = FakeTool("image rendered and stored: upload abc at /v1/airlie/uploads/abc")
+    registry = ToolRegistry([tool], ToolContext(worktree=tmp_path))
+    result = await run_workflow(
+        _gen_spec(),
+        cfg=FakeCfg(),
+        engine=Fake([]),
+        workdir=tmp_path,
+        inputs={"prompt": "a cat"},
+        tools=registry,
+        owner="u-1",
+    )
+    assert tool.args_seen == {"prompt": "a cat"}  # {prompt} rendered from the run's inputs
+    assert result.outputs["image"] == "image rendered and stored: upload abc at /v1/airlie/uploads/abc"
+
+
+async def test_a_tool_node_without_a_registry_blocks_the_run(tmp_path: Path) -> None:
+    # A tool-only workflow run without a tool registry: the node fails (tool unavailable), and the default
+    # on_fail=block stops the run rather than emitting a silent empty output.
+    with pytest.raises(StoryBlocked):
+        await run_workflow(_gen_spec(), cfg=FakeCfg(), engine=Fake([]), workdir=tmp_path, inputs={})

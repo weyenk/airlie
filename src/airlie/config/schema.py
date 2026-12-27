@@ -280,7 +280,7 @@ CHAT_TOOLS = frozenset(
     {
         "read_file", "write_file", "edit_file", "list_dir", "grep", "shell", "run_tests", "git", "compute",
         "skill", "todo", "task", "web_search", "web_fetch", "push_branch", "open_pr", "offer_repository",
-        "review", "generate_image",
+        "review", "generate_image", "run_workflow",
     }
 )  # fmt: skip
 ALWAYS_ASK = frozenset({"push_branch", "open_pr", "build_image"})

@@ -777,6 +777,20 @@ def chat_router(
         engine = _http_engine(cfg, engine_name, model, transport=transport)
         engines.append(engine)
         await engine.start()
+        if uploads is not None and cfg.workflows:
+            # The workflow tool rides the kind's tool list too: a chat offers it only when listed and the
+            # deployment has workflows to run. It runs a named workflow with the person's own uploads.
+            listed_wf = (
+                cfg.chat.kinds.plain.tools if thread.kind == "plain" else cfg.chat.kinds.repository.tools
+            )
+            if "run_workflow" in listed_wf:
+                from airlie.chat.workflow_tool import RunWorkflow
+
+                wf = RunWorkflow(
+                    cfg, uploads, str(principal.user_id), engine, cfg.observability.state_dir.expanduser()
+                )
+                if wf.usable:
+                    registry.add(wf)
         answers = {a.id: a.approved for a in answered}
         calls = answered_calls(thread, answers) if body.resumes else {}
         skill = (chat_skills or {}).get(body.skill) if body.skill else None
