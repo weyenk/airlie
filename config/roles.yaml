@@ -288,3 +288,18 @@ roles:
       top_k: 20
       min_p: 0.0
       presence_penalty: 0.0
+  # ---- image-workflow roles (config/workflows/text-to-image.yaml): the router picks the model class, the
+  # prompters write the image description on that class's model, and generate_image renders it ----
+  image_router:
+    prompt: prompts/roles/image_router.md
+    model: Qwen3-4B-Instruct-2507-4bit
+    thinking: false
+  image_prompter:                   # default: ordinary creative imagery, on the creative model
+    prompt: prompts/roles/image_prompter.md
+    model: Qwen3.8-Flash-Next-oQ3h-mtp
+  image_prompter_uncensored:        # low-refusal content, on the abliterated model
+    prompt: prompts/roles/image_prompter.md
+    model: Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp
+  image_prompter_coding:            # technical / schematic imagery, on the coder model
+    prompt: prompts/roles/image_prompter.md
+    model: Qwen4-35B-A3B-oQ4e-mtp

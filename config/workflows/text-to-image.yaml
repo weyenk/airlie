@@ -1,16 +1,57 @@
-# One tool WORK node: the prompt is rendered from the input, `generate_image` renders it on the
-# deployment's gen server, and the tool's answer — which names the stored upload — becomes `image`.
-# Runs from the workflow screen's run route, from chat via the `run_workflow` tool, or `task run`.
+# A multi-step image flow, not a single tool call: the request is routed to a model class, the image
+# prompt is written on that class's model, and generate_image renders it. `route` classifies the request;
+# the when-edges fan out to one prompter per model class (uncensored / coding / default — the default edge
+# is a catch-all so a branch always fires even if the router misbehaves); the prompters converge on the
+# single generate_image node, whose answer — the stored upload — becomes `image`. Clarifying questions are
+# deliberately absent: the workflow runs asynchronously, so intent is captured up front (in chat, before a
+# workflow is started) rather than as a mid-run pause. Runs from the run route, the chat `run_workflow`
+# tool, a board card's workflow:<name> label, or `task run`.
 workflows:
   text-to-image:
     title: Text to image
     inputs: [prompt]
     outputs: [image]
     nodes:
+      route:
+        kind: WORK
+        role: image_router
+        prompt: "Route this image request. {prompt}"
+        outputs:
+          route: text
+      write_uncensored:
+        kind: WORK
+        role: image_prompter_uncensored
+        prompt: "{prompt}"
+        outputs:
+          image_prompt: text
+      write_coding:
+        kind: WORK
+        role: image_prompter_coding
+        prompt: "{prompt}"
+        outputs:
+          image_prompt: text
+      write_default:
+        kind: WORK
+        role: image_prompter
+        prompt: "{prompt}"
+        outputs:
+          image_prompt: text
       render:
         kind: WORK
         tool: generate_image
+        inputs: [image_prompt]
         args:
-          prompt: "{prompt}"
+          prompt: "{image_prompt}"
         outputs:
           image: text
+    edges:
+      route:
+        - {target: write_uncensored, when: "route == uncensored"}
+        - {target: write_coding, when: "route == coding"}
+        - {target: write_default, when: "not (route == uncensored or route == coding)"}
+      write_uncensored:
+        - render
+      write_coding:
+        - render
+      write_default:
+        - render
