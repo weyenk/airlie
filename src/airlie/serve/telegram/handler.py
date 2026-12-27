@@ -758,7 +758,7 @@ class Handler:
                 try:
                     base = await self._open_repo_chat(update, account, base)
                 except AirlieHTTP as e:
-                    await self._repo_refused(update, base, e)
+                    await self._refused_pick(update, base, e, pick="repository", repick="/repo <owner/name>")
                     return
         row = await self._row_for(update, base)
         selection = base.selection
@@ -769,9 +769,7 @@ class Handler:
                     "POST", f"/v1/squads/{name}/run", account.airlie_token, body={"brief": text}
                 )
             except AirlieHTTP as e:
-                # A squad that was deleted or refused between the pick and the run: the reason belongs
-                # to the person, not the daemon log.
-                await self._send(update, f"airlie said {e.status}: {e.body[:300]}")
+                await self._refused_pick(update, base, e, pick="squad", repick="/squad <name>")
                 return
             assert isinstance(report, dict)
             await self._final_send(update, str(report.get("text", ""))[:MAX_MESSAGE])
@@ -790,17 +788,20 @@ class Handler:
         assert isinstance(made, dict)
         return self.store.replace_thread(row, str(made["id"]), "repository", row.selection)
 
-    async def _repo_refused(self, update: Update, row: ChatRow, e: AirlieHTTP) -> None:
-        """Serve refused the repository this chat's selection names. A 4xx is the selection's own fault —
-        a name serve cannot open — so it is cleared and said, rather than every future message meeting
-        the same refusal in silence; a 5xx is serve's to retry, so the pick stays."""
+    async def _refused_pick(
+        self, update: Update, row: ChatRow, e: AirlieHTTP, *, pick: str, repick: str
+    ) -> None:
+        """Serve refused the pick this chat's selection names. A 4xx is the selection's own fault — a
+        repository serve cannot open, a squad that no longer exists — so it is cleared and said,
+        rather than every future message meeting the same refusal; a 5xx is serve's to retry, so
+        the pick stays."""
         if 400 <= e.status < 500:
             self.store.set_selection(row, "")
             await self._send(
                 update,
                 f"airlie said {e.status}: {e.body[:300]}\n"
-                "The repository pick is cleared — send the task again and it runs as plain chat, "
-                "or choose one again with /repo <owner/name>.",
+                f"The {pick} pick is cleared — send the task again and it runs as plain chat, "
+                f"or choose one again with {repick}.",
             )
             return
         await self._send(update, f"airlie said {e.status}: {e.body[:300]}")

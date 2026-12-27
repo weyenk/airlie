@@ -166,8 +166,9 @@ opened, the push waits at the Mac.
 
 A repository task reports that it started, paused, needs approval, or finished. Telegram does not
 receive the command output or the file contents. The same chat is the one the web app lists. A
-repository pick serve refuses when the chat opens is said to the person and cleared: the chat goes
-back to plain chat rather than meeting the same refusal on every message.
+pick serve refuses with a 4xx (a repository it cannot open, a squad that no longer exists) is said
+to the person and cleared: the chat goes back to plain chat rather than meeting the same refusal on
+every message. A 5xx keeps the pick, since that refusal is serve's to retry.
 
 A person links, chooses a repository and answers approvals only in a private chat with the bot. In a
 group those commands and buttons are refused, and a tool that needs approval there says so without
