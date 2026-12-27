@@ -50,8 +50,10 @@ const repos = computed(() => {
   return q ? all.filter((name) => name.toLowerCase().includes(q)) : all;
 });
 const selectable = (row: LocationRow) => row.status === "available" || row.status === "online";
+// iOS draws the focus outline 3px outside the box: the margin puts it on the message box's edge, and the smaller left
+// padding keeps the model's name under the repository's
 const chip =
-  "w-[14rem] max-w-[14rem] truncate overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-background px-1.5 py-0.5 text-xs text-foreground";
+  "ml-[3px] w-[14rem] max-w-[14rem] truncate overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-background py-0.5 pr-1.5 pl-[3px] text-xs text-foreground";
 const rowChip =
   "max-w-[14rem] truncate overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-background px-1.5 py-0.5 text-xs text-foreground";
 const underText = "flex flex-nowrap items-center gap-1.5 pl-[46px]";
