@@ -51,7 +51,11 @@ steps:
     image: airlie-test
     network_mode: none
     environment:
-      AIRLIE_TEST_BUDGET_MS: "1000"
+      # 6000 ms, not the 1000 the old GitHub runner used: this NAS has 4 cores, and under xdist its
+      # contention plus disk-sync latency put ~75 app-wiring tests at 1-4.1 s (measured 2026-12-28 on
+      # the NAS). The two commit-heavy SQLite tests that hit 19-20 s there are quarantined in
+      # tests/unit/quarantine.toml. The budget still gates genuinely slow tests on this hardware.
+      AIRLIE_TEST_BUDGET_MS: "6000"
     commands:
       - python scripts/run_layer.py unit
 
