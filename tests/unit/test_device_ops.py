@@ -51,6 +51,7 @@ def test_a_false_approval_cannot_add_a_rule(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.mac  # the run op executes the command in the macOS sandbox (confine), which exists only on a Mac
 async def test_the_same_operation_id_runs_once(mac: tuple[Path, dict], tmp_path: Path) -> None:
     repo, data = mac
     prepared = await handle(
