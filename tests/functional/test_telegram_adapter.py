@@ -1523,7 +1523,9 @@ class TestDispatchedByKind:
         async def stream(self, path, token, body):
             yield {"type": "text-delta", "delta": "hi"}
 
-    def _handler(self, tmp_path: Path, bot: TestDispatchedByKind._Bot, **cfg_over: Any):
+    def _handler(
+        self, tmp_path: Path, bot: TestDispatchedByKind._Bot, *, airlie: Any = None, **cfg_over: Any
+    ):
         from airlie.config.schema import TelegramSpec
         from airlie.serve.telegram.handler import Handler
         from airlie.serve.telegram.store import TelegramStore
@@ -1532,18 +1534,20 @@ class TestDispatchedByKind:
         state.save_account("111", "u-1", "raw")
         handler = Handler(
             bot=bot,
-            airlie=TestDispatchedByKind._Airlie(),
+            airlie=airlie or TestDispatchedByKind._Airlie(),
             store=state,
             telegram_cfg=TelegramSpec(**{"rich": PLAIN.rich, **cfg_over}),
         )
         return handler, state
 
-    def _run(self, tmp_path: Path, bot: TestDispatchedByKind._Bot, update, **cfg_over: Any) -> None:
+    def _run(
+        self, tmp_path: Path, bot: TestDispatchedByKind._Bot, update, *, airlie: Any = None, **cfg_over: Any
+    ) -> None:
         import asyncio
 
         from airlie.serve.telegram.app import parse_update
 
-        handler, state = self._handler(tmp_path, bot, **cfg_over)
+        handler, state = self._handler(tmp_path, bot, airlie=airlie, **cfg_over)
         parsed = parse_update(update)
         assert parsed is not None
         try:
@@ -1613,7 +1617,9 @@ class TestDispatchedByKind:
         assert bot.sent[0][2]["message_thread_id"] == 9
 
     @pytest.mark.parametrize("chat_type", ["group", "supergroup"])
-    def test_a_group_still_chats_but_never_sees_an_approval(self, tmp_path: Path, chat_type: str) -> None:
+    def test_an_addressed_group_chats_but_never_sees_an_approval(
+        self, tmp_path: Path, chat_type: str
+    ) -> None:
         import asyncio
 
         from airlie.serve.telegram.handler import Handler, Update
@@ -1636,7 +1642,9 @@ class TestDispatchedByKind:
         handler = Handler(telegram_cfg=PLAIN, bot=bot, airlie=ApprovalAirlie(), store=state)
         try:
             asyncio.run(
-                handler.handle(Update(telegram_user_id="111", chat_id="-5", chat_type=chat_type, text="go"))
+                handler.handle(
+                    Update(telegram_user_id="111", chat_id="-5", chat_type=chat_type, text="@airlie_bot go")
+                )
             )
             assert state.approval("ap1") is None
         finally:
@@ -1644,6 +1652,102 @@ class TestDispatchedByKind:
         texts = [text for _, text, _ in bot.sent]
         assert "looking" in texts
         assert all(command not in text for text in texts)
+
+    def test_a_group_message_that_addresses_nobody_is_left_alone(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {"message": {"from": {"id": 111}, "chat": {"id": -5, "type": "group"}, "text": "dinner?"}},
+        )
+        # Nothing at all, not even a refusal: a reply would itself be a reply into the conversation.
+        assert bot.sent == []
+
+    def test_an_address_in_a_group_is_answered_without_the_name_it_was_aimed_at(self, tmp_path: Path) -> None:
+        asked: list[str] = []
+
+        class RecordingAirlie(TestDispatchedByKind._Airlie):
+            async def stream(self, path, token, body):
+                asked.append(body["messages"][0]["parts"][0]["text"])
+                yield {"type": "text-delta", "delta": "hi"}
+
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": -5, "type": "group"},
+                    "text": "@airlie_bot what's for dinner",
+                }
+            },
+            airlie=RecordingAirlie(),
+        )
+        assert asked == ["what's for dinner"]
+        assert [text for _, text, _ in bot.sent] == ["hi"]
+
+    @pytest.mark.parametrize("sender,answered", [("airlie_bot", True), ("ashley", False), ("", False)])
+    def test_a_group_reply_is_answered_only_when_it_replies_to_the_bot(
+        self, tmp_path: Path, sender: str, answered: bool
+    ) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": -5, "type": "supergroup"},
+                    "text": "and?",
+                    "reply_to_message": {"message_id": 7, "from": {"id": 9, "username": sender}},
+                }
+            },
+        )
+        assert bool(bot.sent) is answered
+
+    def test_a_photo_reply_to_the_bot_is_answered_without_words(self, tmp_path: Path) -> None:
+        asked: list[list[str]] = []
+
+        class UploadAirlie(TestDispatchedByKind._Airlie):
+            async def request(self, method, path, token, body=None):
+                return {"id": "up1"} if path.startswith("/v1/airlie/uploads?") else {}
+
+            async def stream(self, path, token, body):
+                asked.append([part["type"] for part in body["messages"][0]["parts"]])
+                yield {"type": "text-delta", "delta": "hi"}
+
+        class PhotoBot(TestDispatchedByKind._Bot):
+            async def get_file(self, file_id):
+                return {"file_path": f"photos/{file_id}.jpg"}
+
+            async def download_file(self, file_path):
+                return b"jpeg-bytes"
+
+        bot = PhotoBot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": -5, "type": "group"},
+                    "photo": [{"file_id": "p1"}],
+                    "reply_to_message": {"message_id": 7, "from": {"id": 9, "username": "airlie_bot"}},
+                }
+            },
+            airlie=UploadAirlie(),
+        )
+        assert asked == [["file"]]  # the photo rides; no words were needed to answer it
+
+    def test_a_command_in_a_group_needs_no_address(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {"message": {"from": {"id": 111}, "chat": {"id": -5, "type": "group"}, "text": "/help"}},
+        )
+        assert bot.sent[0][1].startswith("airlie over telegram")
 
     def test_a_repository_task_has_no_preview(self, tmp_path: Path) -> None:
         import asyncio
@@ -1949,6 +2053,9 @@ class TestBot2BotAndManagedDispatch:
         async def send_message_draft(self, chat_id, *, draft_id, text, can_stop=False, **kw):
             return None
 
+        async def get_me(self):
+            return {"username": "airlie_bot"}
+
     class _Airlie:
         async def request(self, method, path, token, body=None):
             return {}
@@ -2030,7 +2137,8 @@ class TestBot2BotAndManagedDispatch:
             state.close()
         assert ("222", "pong") in bot.sent
 
-    def test_a_human_message_resets_the_depth_chain(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("chat_type", ["", "group"])
+    def test_a_human_message_resets_the_depth_chain(self, tmp_path: Path, chat_type: str) -> None:
         import asyncio
 
         from airlie.serve.telegram.app import parse_update
@@ -2039,11 +2147,20 @@ class TestBot2BotAndManagedDispatch:
         handler, state = self._handler(tmp_path, bot)
         state.bump_depth("222")
         update = parse_update(
-            {"message": {"message_id": 2, "from": {"id": 111}, "chat": {"id": 222}, "text": "hi"}}
+            {
+                "message": {
+                    "message_id": 2,
+                    "from": {"id": 111},
+                    "chat": {"id": 222, "type": chat_type},
+                    "text": "hi",
+                }
+            }
         )
         assert update is not None
         try:
             asyncio.run(handler.handle(update))
+            # In a group "hi" addresses nobody, so the bot answers nothing at all — and the chain
+            # still breaks, because a human talking to each other ends it.
             assert state.depth_of("222") == 0
         finally:
             state.close()

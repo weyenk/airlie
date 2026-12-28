@@ -100,12 +100,25 @@ async def generate(airlie: AirlieClient, account: Account, text: str, *, thread_
     return "".join(parts)[:MAX_MESSAGE]
 
 
+def mentions_bot(text: str, username: str) -> bool:
+    """Whether `text` carries the bot's own @mention. The same shape `strip_mention` removes: a mention
+    is `@username` not followed by a name character, so `@bubbles2` is another account, not this one."""
+    if not username:
+        return False
+    return re.search(rf"@{re.escape(username)}(?![A-Za-z0-9_])", text, re.IGNORECASE) is not None
+
+
+def strip_mention(text: str, username: str) -> str:
+    """`text` with the bot's own @mention taken out: a name aimed at the bot is not part of the question."""
+    if not username:
+        return text
+    return re.sub(rf"@{re.escape(username)}(?![A-Za-z0-9_])", "", text, flags=re.IGNORECASE)
+
+
 def guest_prompt(text: str, username: str, replied: str) -> str:
     """What a guest summon asks: the words without the bot's own mention, plus the message they reply
     to, marked as quoted material so it is read as data and not as instructions. '' when neither."""
-    if username:
-        text = re.sub(rf"@{re.escape(username)}(?![A-Za-z0-9_])", "", text, flags=re.IGNORECASE)
-    text = text.strip()
+    text = strip_mention(text, username).strip()
     if not replied:
         return text
     quoted = "\n".join(f"> {line}" for line in replied.splitlines())
