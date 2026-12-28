@@ -1,5 +1,6 @@
 ---
 summary: Rendered UI pixel or snapshot diffs
+version: 1.1.0
 ---
 # Visual Regression Testing Guidelines
 
@@ -9,6 +10,7 @@ summary: Rendered UI pixel or snapshot diffs
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is Visual Regression Testing?](#1-what-is-visual-regression-testing)
 - [2. The Intellectual Foundation](#2-the-intellectual-foundation)
 - [3. Where Visual Regression Sits in the Pipeline](#3-where-visual-regression-sits-in-the-pipeline)
@@ -24,6 +26,23 @@ summary: Rendered UI pixel or snapshot diffs
 - [13. Legacy and Incremental Adoption](#13-legacy-and-incremental-adoption)
 - [14. Quick Reference Checklist](#14-quick-reference-checklist)
 - [Further Reading](#further-reading)
+
+## Keyed rules
+
+Cite these when planning, writing or reviewing visual regression tests. Keys are stable: never reused, never renumbered. The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `visual-regression-01` | Stabilise before snapshotting: disable animations, freeze time, seed IDs, await async, block third parties. | §5 |
+| `visual-regression-02` | Never auto-approve diffs; every diff is a human review decision. | §4, §8 |
+| `visual-regression-03` | Snapshot each significant state separately (default, hover, active, disabled, loading, error, empty, focused), named explicitly. | §6, §12 |
+| `visual-regression-04` | Cover the viewport matrix — at minimum 375px, 768px and 1280px. | §6, §9 |
+| `visual-regression-05` | Prefer component-level snapshots; reserve page-level for critical composed flows. | §7 |
+| `visual-regression-06` | Unresolved diffs block merge. | §8 |
+| `visual-regression-07` | Baselines update only by explicit human approval on the default branch. | §4 |
+| `visual-regression-08` | Configure viewports and stabilisation centrally, not per snapshot. | §9 |
+| `visual-regression-09` | Theme and dark mode are separate named snapshot concerns where the product supports themes. | §10 |
+| `visual-regression-10` | Do not add snapshots to unstable components; start with design-system components. | §13 |
 
 ## 1. What Is Visual Regression Testing?
 
@@ -250,6 +269,11 @@ If the product supports multiple themes (light/dark, brand variations), each the
 * [ ] PR author has reviewed and either approved (intentional) or investigated (unintentional) all diffs before requesting review
 * [ ] No diffs have been auto-approved or approved without being viewed
 * [ ] New components have snapshots for all states and viewports before shipping
+
+## Changelog
+
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.
 
 ## Further Reading
 

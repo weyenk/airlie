@@ -1,5 +1,6 @@
 ---
 summary: Pure functions or single units in isolation, fast, no I/O
+version: 1.1.0
 ---
 # Unit Testing Guidelines
 
@@ -9,6 +10,7 @@ summary: Pure functions or single units in isolation, fast, no I/O
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is a Unit Test?](#1-what-is-a-unit-test)
 - [2. Philosophy](#2-philosophy)
 - [3. FIRST Principles](#3-first-principles)
@@ -23,6 +25,26 @@ summary: Pure functions or single units in isolation, fast, no I/O
 - [12. Test-Driven Development (TDD)](#12-test-driven-development-tdd)
 - [13. Quick Reference Checklist](#13-quick-reference-checklist)
 - [Further Reading](#further-reading)
+
+## Keyed rules
+
+Cite these when planning, writing or reviewing unit tests. Keys are stable: never reused, never renumbered.
+The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `unit-01` | Test behaviour, not implementation — call the code the way its users do and assert what they observe. | §3, §6 |
+| `unit-02` | Every test asserts: a result, or that the expected error or warning is raised. A test that only runs code proves nothing. | §11, §13 |
+| `unit-03` | One behaviour per test, named for the scenario and expected outcome — never `test1` or `works correctly`. | §4, §5 |
+| `unit-04` | Tests are Fast, Independent, Repeatable, Self-validating and Timely (FIRST). | §3 |
+| `unit-05` | Arrange–Act–Assert with visually distinct phases; no loops or conditionals in the assert. | §4 |
+| `unit-06` | Mock at architectural seams; do not mock what you own; prefer fakes; assert behaviour, not interactions. | §7 |
+| `unit-07` | Cover the happy path, every branch, edge cases (empty, null, zero, boundary, max) and error conditions. | §6 |
+| `unit-08` | Coverage: 80% line+branch for net-new code, near-100% branch for critical logic, never decrease on modified files. | §8 |
+| `unit-09` | No weak or catch-all matchers (`toBeTruthy`, `toBeDefined`); use precise matchers. | §9 |
+| `unit-10` | No committed skipped tests without a tracking ticket; flaky tests are P1 bugs, quarantined immediately. | §9 |
+| `unit-11` | AI-generated tests meet the same standard and must fail before the implementation is correct. | §11, §12 |
+| `unit-12` | Legacy: never delete a passing test; characterize before modifying; leave the file better than you found it. | §10 |
 
 ## 1. What Is a Unit Test?
 
@@ -209,6 +231,11 @@ Use this when writing or reviewing tests for a new feature or bug fix:
 * [ ] Coverage does not decrease vs the base branch for modified files
 * [ ] New tests were verified to fail before the implementation was correct
 * [ ] AI-generated tests reviewed for meaningful, non-trivial assertions
+
+## Changelog
+
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.
 
 ## Further Reading
 

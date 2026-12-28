@@ -1,5 +1,6 @@
 ---
 summary: Full user journeys across the deployed system
+version: 1.1.0
 ---
 # E2E Testing Guidelines
 
@@ -9,6 +10,7 @@ summary: Full user journeys across the deployed system
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is an E2E Test?](#1-what-is-an-e2e-test)
 - [2. The Intellectual Foundation](#2-the-intellectual-foundation)
 - [3. What Belongs at the E2E Layer](#3-what-belongs-at-the-e2e-layer)
@@ -21,6 +23,23 @@ summary: Full user journeys across the deployed system
 - [10. When E2E Tests Are Not Enough](#10-when-e2e-tests-are-not-enough)
 - [11. Quick Reference Checklist](#11-quick-reference-checklist)
 - [Further Reading](#further-reading)
+
+## Keyed rules
+
+Cite these when planning, writing or reviewing E2E tests. Keys are stable: never reused, never renumbered. The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `e2e-01` | Write E2E only for critical journeys that cannot be verified reliably at a lower layer. | §3 |
+| `e2e-02` | No mocking of in-stack services; third-party and regulated APIs are sandboxed. | §4 |
+| `e2e-03` | Tests are idempotent: state is explicitly set up and cleaned up; no inter-test dependencies. | §6 |
+| `e2e-04` | No fixed waits — wait on observable conditions; assert business outcomes, not UI micro-states. | §6 |
+| `e2e-05` | A flaky E2E test is quarantined immediately, has a 5-business-day SLA, and is deleted after three flakes without a root-cause fix. | §7 |
+| `e2e-06` | A smoke subset (5–15 tests, under 5 minutes) gates every deploy; the full suite runs nightly or pre-release. | §5, §9 |
+| `e2e-07` | Video and screenshot recording is mandatory; failures without recordings cannot be diagnosed. | §8 |
+| `e2e-08` | The suite has an explicit timeout; a run that exceeds it is treated as a failure. | §9 |
+| `e2e-09` | A new E2E test runs green five consecutive times before merging. | §11 |
+| `e2e-10` | If E2E is catching bugs lower layers should catch, fix the lower layers instead of adding E2E. | §10 |
 
 ## 1. What Is an E2E Test?
 
@@ -127,6 +146,11 @@ E2E tests find bugs; they rarely prevent them efficiently. Their value is in the
 * [ ] Video/screenshot recording is enabled and artifacts are retained
 * [ ] Flakiness has been evaluated — test ran green 5 consecutive times before merging
 * [ ] CI step is correctly placed: after deploy, not on every PR
+
+## Changelog
+
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.
 
 ## Further Reading
 

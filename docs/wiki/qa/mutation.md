@@ -1,5 +1,6 @@
 ---
 summary: Mutation testing: would the tests catch real bugs? Assertion strength, surviving mutants
+version: 1.1.0
 ---
 # Mutation Testing Guidelines
 
@@ -9,6 +10,7 @@ summary: Mutation testing: would the tests catch real bugs? Assertion strength, 
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is Mutation Testing?](#1-what-is-mutation-testing)
 - [2. When to run mutation testing](#2-when-to-run-mutation-testing)
 - [3. Approved tooling](#3-approved-tooling)
@@ -20,6 +22,23 @@ summary: Mutation testing: would the tests catch real bugs? Assertion strength, 
 - [9. Post-run actions (standard playbook)](#9-post-run-actions-standard-playbook)
 - [10. Manual ad-hoc runs](#10-manual-ad-hoc-runs)
 - [11. CI and ownership](#11-ci-and-ownership)
+
+## Keyed rules
+
+Cite these when planning mutation runs or triaging survivors. Keys are stable: never reused, never renumbered. The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `mutation-01` | Mutation testing is a unit-test quality signal; the unit suite must be green before a run. | §1, §2 |
+| `mutation-02` | Scope must be explicit (paths, modules, packages, file list); default to changed files on a feature branch via `git diff`. | §4 |
+| `mutation-03` | Use the repo's already-configured mutation tool; do not introduce a second framework without team agreement. | §3 |
+| `mutation-04` | Critical modules (auth, pricing, payments) require ≥ 70% mutation score; PR scope is report-only in v1. | §5 |
+| `mutation-05` | Exclude generated code, DTOs, logging, boilerplate, vendored code and config — each exclusion with a one-line rationale. | §6 |
+| `mutation-06` | Triage every survivor Critical/High/Medium/Low; Critical and High must be addressed before merge. | §7 |
+| `mutation-07` | Never ignore a survivor without documentation; never ignore Critical or High without explicit exception approval. | §8 |
+| `mutation-08` | Strengthen tests first; product-code changes to kill mutants require explicit approval. | §9 |
+| `mutation-09` | Re-run after test changes to confirm the score improved and survivors were killed. | §9 |
+| `mutation-10` | Prioritise Critical → High → Medium; skip Low unless explicitly requested. | §7 |
 
 ## 1. What Is Mutation Testing?
 
@@ -189,3 +208,8 @@ Do not modify product code without approval. Do not run mutation when the unit s
 | **PR** | Optional mutation step on changed paths; publish HTML or JSON report as a CI artifact |
 | **Nightly** | Full module runs for designated services; track score trend |
 | **Ownership** | Project maintainers define standards (this page); each service owner maintains config and remediation |
+
+## Changelog
+
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.

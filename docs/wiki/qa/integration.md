@@ -1,5 +1,6 @@
 ---
 summary: Modules with real collaborators (db, http, queues)
+version: 1.1.0
 ---
 # Integration Testing Guidelines
 
@@ -9,6 +10,7 @@ summary: Modules with real collaborators (db, http, queues)
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is an Integration Test?](#1-what-is-an-integration-test)
 - [2. Do You Actually Need Integration Tests?](#2-do-you-actually-need-integration-tests)
 - [3. The Decision: Do You Need Integration Tests?](#3-the-decision-do-you-need-integration-tests)
@@ -22,6 +24,23 @@ summary: Modules with real collaborators (db, http, queues)
 - [11. Coverage Expectations](#11-coverage-expectations)
 - [12. Quick Reference Checklist](#12-quick-reference-checklist)
 - [Further Reading](#further-reading)
+
+## Keyed rules
+
+Cite these when planning, writing or reviewing integration tests. Keys are stable: never reused, never renumbered. The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `integration-01` | Before writing integration tests, confirm functional + contract coverage cannot already provide the confidence. | §2, §3 |
+| `integration-02` | At least one real collaborator runs (not a whole-service stub); its own downstream dependencies are controlled. | §5 |
+| `integration-03` | Control the collaborator's dependencies via WireMock/testcontainers at the environment level, not from the test file. | §5 |
+| `integration-04` | Calibrate breadth to risk: start narrow, broaden only for cascading financial or regulated flows. | §4 |
+| `integration-05` | Cover collaborator error paths explicitly — 404, 5xx, timeout, malformed schema, auth error. | §8 |
+| `integration-06` | Reset WireMock state between tests; start services once per run (`beforeAll`), not per test. | §9 |
+| `integration-07` | No real third-party calls — external APIs are always stubbed via WireMock. | §5, §12 |
+| `integration-08` | Broad integration tests run nightly or on merge, never on every PR. | §6, §9 |
+| `integration-09` | Recorded WireMock mappings are committed, re-recorded rather than hand-edited, and Pact-backed for org-owned providers. | §7 |
+| `integration-10` | Separate naming (`*.integration.test.*`), a dedicated script, and a CI step after functional. | §10 |
 
 ## 1. What Is an Integration Test?
 
@@ -259,6 +278,11 @@ The main reason to choose integration tests over contract tests is to verify err
 * [ ] Broad integration tests are in the nightly pipeline, not blocking every PR
 * [ ] Files use `*.integration.test.ts` naming and a dedicated `test:integration` script
 * [ ] If WireMock recordings are used as a fallback, stub mappings are backed by Pact contracts for organization-owned providers
+
+## Changelog
+
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.
 
 ## Further Reading
 
