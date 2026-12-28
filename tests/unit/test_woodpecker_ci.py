@@ -54,8 +54,8 @@ def test_test_layers_run_inside_the_test_image_offline() -> None:
         assert steps[layer]["image"] == "airlie-test"
         assert steps[layer]["network_mode"] == "none"
         assert steps[layer]["commands"] == [f"python scripts/run_layer.py {layer}"]
-    # 6000 ms for the 4-core NAS, not the GitHub runner's 1000: see the comment in ci.yml.
-    assert steps["unit"]["environment"] == {"AIRLIE_TEST_BUDGET_MS": "6000"}
+    # 15000 ms for the 4-core NAS, not the GitHub runner's 1000: see the comment in ci.yml.
+    assert steps["unit"]["environment"] == {"AIRLIE_TEST_BUDGET_MS": "15000"}
 
 
 def test_static_and_web_hub_use_the_expected_gates() -> None:
