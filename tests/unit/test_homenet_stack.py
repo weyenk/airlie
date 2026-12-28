@@ -106,11 +106,14 @@ def test_the_stack_gives_the_adapter_its_own_bot_token_and_the_engine_vars_it_lo
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Both containers load the same config, and an unexpanded `${VAR}` in an engine's base_url is a
-    load error — so the adapter needs the engine entries even though it never calls the engine."""
+    load error — so the adapter needs the engine entries even though it never calls the engine. It also
+    opens the companion store at startup, so it needs the DSN as well: with companion.enabled true a
+    missing one is a startup error, and the container crash-loops rather than answering anyone."""
     adapter = compose()["services"]["telegram"]["environment"]
 
     assert "AIRLIE_TELEGRAM_BOT_TOKEN" in adapter
     assert "AIRLIE_WORKFLOW_BASE_URL" in adapter
+    assert "AIRLIE_COMPANION_DSN" in adapter
 
 
 def test_the_config_shipped_to_the_only_prod_environment_loads(

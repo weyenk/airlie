@@ -29,7 +29,10 @@ reads `image.pull_digest` from it and deploys that digest.
    services bind-mount `./prompts`, and config load refuses a role whose prompt file is missing.
 2. **Register the stack in Portainer** as a standalone stack pointing at that directory, or load it
    with `docker compose up -d` from a host shell.
-3. **Set the stack Env entries** in Portainer (Portainer does not read `env_file`):
+3. **Set the stack Env entries** in Portainer. Portainer CE writes them to `stack.env` beside the
+   stack's compose file but does **not** inject them into the container, so the compose body reads
+   them with `env_file: [stack.env]` — measured on this box 2026-12-21, a stack without that line
+   came up holding only the variables declared under `environment:`:
    - `AIRLIE_WORKFLOW_BASE_URL` — the engine's OpenAI-compatible `/v1` URL. The container sits on a
      plain Docker bridge and is **not** Tailscale-aware, so this must be a **LAN address**
      (e.g. `http://192.168.4.34:8000/v1`), not a MagicDNS or tailnet name.
@@ -60,10 +63,11 @@ reads `image.pull_digest` from it and deploys that digest.
      misparse the host; an alphanumeric password pastes as-is. Unset or empty with
      `companion.enabled: true` is a startup error for whatever opens the store.
 
-   **Put the same entries in a `.env` beside `docker-compose.yml`** (`chmod 600`).
-   `scripts/deploy_prod.py` runs `docker compose` over SSH, and that reads `.env` and the shell, never
-   Portainer's own Env entries: a variable set only in Portainer is blank in every container the
-   script recreates.
+   **Keep a `.env` beside the compose file with the same entries** (`chmod 600`).
+   `scripts/deploy_prod.py` runs `docker compose` over SSH in the stack's directory, and compose
+   interpolates `${VAR}` from `.env` and the shell — never from Portainer's `stack.env`: a variable
+   set only in Portainer is blank in every container the script recreates. Portainer's own copy is
+   `stack.env`, which the compose body reads through `env_file`.
 
    The two `AIRLIE_WORKFLOW_*` entries are needed by the adapter container too, even though it never
    calls the engine: both containers load the same `airlie.yaml`, and an unexpanded `${VAR}` in an
