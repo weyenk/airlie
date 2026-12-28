@@ -13,7 +13,6 @@ when:
 steps:
   - name: build
     image: docker:cli
-    entrypoint: ["/bin/sh", "-c"]
     commands:
       - apk add --no-cache curl >/dev/null
       - curl -fsSL https://astral.sh/uv/install.sh | sh
@@ -27,7 +26,6 @@ steps:
 
   - name: deploy-prod
     image: docker:cli
-    entrypoint: ["/bin/sh", "-c"]
     depends_on: [build]
     environment:
       PORTAINER_API_KEY:

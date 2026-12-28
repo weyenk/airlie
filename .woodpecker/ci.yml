@@ -20,7 +20,6 @@ concurrency: 1
 steps:
   - name: build-test-image
     image: docker:cli
-    entrypoint: ["/bin/sh", "-c"]
     commands:
       - docker buildx build --load -t airlie-test -f ops/test/Containerfile .
     volumes:
@@ -72,7 +71,6 @@ steps:
 
   - name: e2e
     image: docker:cli
-    entrypoint: ["/bin/sh", "-c"]
     commands:
       - docker buildx build --load -t airlie-e2e -f ops/e2e/Containerfile .
       - docker run --rm airlie-e2e

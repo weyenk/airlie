@@ -88,6 +88,22 @@ def test_deploy_workflows_gate_on_branch_not_a_variable() -> None:
         assert "DEPLOY_TARGET" not in (ROOT / ".woodpecker" / name).read_text()
 
 
+def test_no_step_overrides_the_generated_entrypoint() -> None:
+    # Woodpecker builds the entrypoint itself ("/bin/sh", "-c", the CI_SCRIPT
+    # decoder) and carries the commands in CI_SCRIPT. Setting `entrypoint`
+    # replaces it, so the commands never run: "/bin/sh: -c requires an argument".
+    for name in ("ci.yml", "preview.yml", "prod.yml"):
+        for step in _steps(name):
+            assert "entrypoint" not in step, f"{name} step {step['name']} sets entrypoint"
+
+
+def test_ci_does_not_override_the_workspace_base() -> None:
+    # Woodpecker bind-mounts the per-workflow volume at `workspace.base`, so
+    # `base: /` makes every non-clone step fail to start ("destination can't
+    # be '/'"). The defaults are what the clone step already uses.
+    assert "workspace" not in _load("ci.yml")
+
+
 def test_ci_has_no_github_actions_remnants() -> None:
     text = (ROOT / ".woodpecker" / "ci.yml").read_text()
     assert "uses:" not in text
