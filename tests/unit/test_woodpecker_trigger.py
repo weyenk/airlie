@@ -71,6 +71,46 @@ def test_new_pr_head_retiggers_preview() -> None:
     assert trig.decide_triggers(state, MAIN_SHA, [head(7, "feat/x", PR_SHA_2)])[0]["sha"] == PR_SHA_2
 
 
+def test_repo_lookup_uses_the_woodpecker_internal_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert trig.parse_repo_lookup({"id": 42, "full_name": "weyenk/airlie"}) == 42
+    assert trig.parse_repo_lookup({"id": "42"}) is None
+    assert trig.parse_repo_lookup({"full_name": "weyenk/airlie"}) is None
+
+    monkeypatch.setattr(trig, "WOODPECKER_TOKEN", "tok")
+    monkeypatch.setattr(trig, "WOODPECKER_REPO_ID", 0)
+    monkeypatch.setattr(trig, "_repo_id_cache", None)
+    calls: list[str] = []
+
+    def fake_http(method: str, url: str, headers=None, body=None, timeout=30):
+        calls.append(url)
+        return 200, '{"id": 42, "full_name": "weyenk/airlie"}'
+
+    monkeypatch.setattr(trig, "http_request", fake_http)
+    assert trig.lookup_repo_id() == 42
+    assert trig.lookup_repo_id() == 42  # cached, no second lookup
+    assert calls == [f"{trig.WOODPECKER_URL}/api/repos/lookup/weyenk/airlie"]
+
+
+def test_woodpecker_trigger_resolves_repo_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(trig, "WOODPECKER_TOKEN", "tok")
+    monkeypatch.setattr(trig, "WOODPECKER_REPO_ID", 0)
+    monkeypatch.setattr(trig, "_repo_id_cache", None)
+    seen: list[str] = []
+
+    def fake_http(method: str, url: str, headers=None, body=None, timeout=30):
+        seen.append(url)
+        if "lookup" in url:
+            return 200, '{"id": 42, "full_name": "weyenk/airlie"}'
+        return 200, "{}"
+
+    monkeypatch.setattr(trig, "http_request", fake_http)
+    assert trig.woodpecker_trigger("main", {"DEPLOY_TARGET": "prod"})
+    assert seen == [
+        f"{trig.WOODPECKER_URL}/api/repos/lookup/weyenk/airlie",
+        f"{trig.WOODPECKER_URL}/api/repos/42/pipelines",
+    ]
+
+
 def test_poll_once_triggers_and_records_only_on_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -33,8 +33,11 @@ merge to main       -> trigger polls GitHub -> manual pipeline (DEPLOY_TARGET=pr
    `woodpecker.env`; start `docker compose up -d`; add the Caddy route and
    AdGuard rewrite for `woodpecker.home.arpa` -> `host.docker.internal:18093`.
 3. Log in to Woodpecker once (admin: `weyenk`) to sync `weyenk/airlie`.
-   Then: Account -> personal access token -> put it in `WOODPECKER_TOKEN`,
-   and the numeric repo id from the repo URL into `WOODPECKER_REPO_ID`.
+   Then: Account -> personal access token -> put it in `WOODPECKER_TOKEN`
+   in `woodpecker.env`. No repo id to copy: the trigger resolves
+   Woodpecker's internal id for `weyenk/airlie` by name
+   (`GET /api/repos/lookup/weyenk/airlie`). GitHub's numeric id
+   (`1415896749`) is not the Woodpecker id.
 4. Create repo secret `portainer_api_key` in Woodpecker (UI or
    `woodpecker-cli repo secret add --repository weyenk/airlie --name
    portainer_api_key --value <key> --event manual`). It is only used by the

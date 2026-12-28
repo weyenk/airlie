@@ -10,8 +10,10 @@ asks Woodpecker to run a manual pipeline for new work:
 
 The Woodpecker server still needs a GitHub OAuth app (user-created) and the
 repo synced once via the UI; the trigger only needs a Woodpecker personal
-access token and the numeric repo id. State (which SHAs were triggered) is
-a JSON file in STATE_DIR; a SHA is recorded only after a 2xx response.
+access token. It resolves Woodpecker's internal repo id from the GitHub
+owner/name (``weyenk/airlie``) via ``/api/repos/lookup/...`` — the GitHub
+numeric repository id is not used. State (which SHAs were triggered) is a
+JSON file in STATE_DIR; a SHA is recorded only after a 2xx response.
 
 Run as the woodpecker-trigger container (see docker-compose.yml).
 """
@@ -30,7 +32,10 @@ GITHUB_REPO = os.environ.get("GITHUB_REPO", "weyenk/airlie")
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 WOODPECKER_URL = os.environ.get("WOODPECKER_URL", "http://woodpecker-server:8000").rstrip("/")
 WOODPECKER_TOKEN = os.environ.get("WOODPECKER_TOKEN", "")
+# Optional override only: Woodpecker's internal repo id. Left at 0, the
+# trigger resolves it by GitHub owner/name instead.
 WOODPECKER_REPO_ID = int(os.environ.get("WOODPECKER_REPO_ID", "0"))
+_repo_id_cache: int | None = None
 POLL_INTERVAL_S = int(os.environ.get("POLL_INTERVAL_S", "60"))
 STATE_DIR = Path(os.environ.get("STATE_DIR", "/state"))
 STATE_FILE = "trigger-state.json"
@@ -137,14 +142,58 @@ def github_get(path: str) -> Any:
     return json.loads(body)
 
 
+def parse_repo_lookup(payload: Any) -> int | None:
+    """Woodpecker's internal repo id from a lookup response, or None."""
+    if isinstance(payload, dict) and isinstance(payload.get("id"), int) and payload["id"] > 0:
+        return payload["id"]
+    return None
+
+
+def lookup_repo_id() -> int | None:
+    """Resolve Woodpecker's internal repo id from the GitHub owner/name.
+
+    WOODPECKER_REPO_ID is an optional override; otherwise the trigger asks
+    Woodpecker for the repo by ``weyenk/airlie`` and caches the answer.
+    """
+    global _repo_id_cache
+    if WOODPECKER_REPO_ID:
+        return WOODPECKER_REPO_ID
+    if _repo_id_cache is not None:
+        return _repo_id_cache
+    if not WOODPECKER_TOKEN:
+        return None
+    status, body = http_request(
+        "GET",
+        f"{WOODPECKER_URL}/api/repos/lookup/{GITHUB_REPO}",
+        {"Authorization": f"Bearer {WOODPECKER_TOKEN}"},
+        timeout=30,
+    )
+    if status != 200:
+        log(
+            f"Woodpecker repo lookup for {GITHUB_REPO} returned {status}; "
+            "sync the repo in the Woodpecker UI first"
+        )
+        return None
+    try:
+        resolved = parse_repo_lookup(json.loads(body))
+    except ValueError:
+        resolved = None
+    if resolved is not None:
+        _repo_id_cache = resolved
+    return resolved
+
+
 def woodpecker_trigger(branch: str, variables: dict[str, str]) -> bool:
-    if not WOODPECKER_TOKEN or not WOODPECKER_REPO_ID:
-        log("WOODPECKER_TOKEN/WOODPECKER_REPO_ID not set; cannot trigger")
+    if not WOODPECKER_TOKEN:
+        log("WOODPECKER_TOKEN not set; cannot trigger")
+        return False
+    repo_id = lookup_repo_id()
+    if not repo_id:
         return False
     payload = {"branch": branch, "variables": variables}
     status, body = http_request(
         "POST",
-        f"{WOODPECKER_URL}/api/repos/{WOODPECKER_REPO_ID}/pipelines",
+        f"{WOODPECKER_URL}/api/repos/{repo_id}/pipelines",
         {"Authorization": f"Bearer {WOODPECKER_TOKEN}", "Content-Type": "application/json"},
         json.dumps(payload).encode(),
         timeout=60,
