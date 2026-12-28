@@ -38,8 +38,6 @@ PROD_STACK_ID = int(os.environ.get("PROD_STACK_ID", "16"))
 PORTAINER_ENDPOINT_ID = int(os.environ.get("PORTAINER_ENDPOINT_ID", "3"))
 PORTAINER_URL = os.environ.get("PORTAINER_URL", "http://127.0.0.1:19900").rstrip("/")
 PORTAINER_API_KEY = os.environ.get("PORTAINER_API_KEY", "")
-PREVIEW_HEALTH_URL = os.environ.get("PREVIEW_HEALTH_URL", "http://127.0.0.1:18091/health")
-PROD_HEALTH_URL = os.environ.get("PROD_HEALTH_URL", "http://127.0.0.1:18090/health")
 
 HANDBUILD_RE = re.compile(r"^(\s*image:\s*)airlie-handbuild-\S+(\s*)$", re.MULTILINE)
 
@@ -96,13 +94,24 @@ def http_request(
         return error.code, error.read().decode("utf-8", "replace")
 
 
-def wait_healthy(url: str, timeout_s: int = 180, interval_s: int = 3) -> bool:
+def wait_healthy(container: str, port: int, timeout_s: int = 180, interval_s: int = 3) -> bool:
+    """Wait until the named container answers /health on its own port.
+
+    The probe runs inside the target container, over the mounted socket, not from
+    this step: a Woodpecker step sits on the Woodpecker bridge, where the host's
+    loopback does not exist — and published ports on the bridge gateway time out
+    on this NAS — so 127.0.0.1 here would never be the service's address.
+    """
+    probe = (
+        "import urllib.request, sys; "
+        f"r = urllib.request.urlopen('http://127.0.0.1:{port}/health', timeout=5); "
+        "sys.exit(0 if r.status == 200 else 1)"
+    )
     deadline = time.monotonic() + timeout_s
     while True:
         try:
-            status, _ = http_request("GET", url, timeout=5)
-            if status == 200:
-                return True
+            run_cmd(["docker", "exec", container, "python", "-c", probe], timeout=30)
+            return True
         except Exception:
             pass
         if time.monotonic() >= deadline:
@@ -146,7 +155,7 @@ def deploy_preview(tag: str) -> bool:
     try:
         run_cmd(["docker", "compose", "-f", str(compose), "up", "-d", "airlie"], timeout=300)
         if wait_for_images(["airlie-preview"], tag, timeout_s=180) and wait_healthy(
-            PREVIEW_HEALTH_URL, timeout_s=120
+            "airlie-preview", 8090, timeout_s=120
         ):
             return True
     except Exception as error:
@@ -154,7 +163,7 @@ def deploy_preview(tag: str) -> bool:
     compose.write_text(original, encoding="utf-8")
     try:
         run_cmd(["docker", "compose", "-f", str(compose), "up", "-d", "airlie"], timeout=300)
-        wait_healthy(PREVIEW_HEALTH_URL, timeout_s=120)
+        wait_healthy("airlie-preview", 8090, timeout_s=120)
     except Exception:
         pass
     return False
@@ -190,13 +199,13 @@ def deploy_prod(tag: str) -> bool:
     name, env = portainer_get_stack(PROD_STACK_ID)
     portainer_put_stack(PROD_STACK_ID, name, new_text, env)
     if wait_for_images(["airlie", "airlie-telegram"], tag, timeout_s=300) and wait_healthy(
-        PROD_HEALTH_URL, timeout_s=240
+        "airlie", 8090, timeout_s=240
     ):
         return True
     log("prod deploy did not reach the new image healthy; rolling back")
     portainer_put_stack(PROD_STACK_ID, name, original, env)
     wait_for_images(["airlie", "airlie-telegram"], previous_tag(original), timeout_s=300)
-    wait_healthy(PROD_HEALTH_URL, timeout_s=240)
+    wait_healthy("airlie", 8090, timeout_s=240)
     return False
 
 

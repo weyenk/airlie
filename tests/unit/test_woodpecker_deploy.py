@@ -73,7 +73,7 @@ def test_deploy_preview_swaps_backs_up_and_health_gates(
     commands: list[list[str]] = []
     monkeypatch.setattr(dep, "run_cmd", lambda argv, cwd=None, timeout=600: commands.append(argv) or "")
     monkeypatch.setattr(dep, "wait_for_images", lambda names, tag, timeout_s=300, interval_s=3: True)
-    monkeypatch.setattr(dep, "wait_healthy", lambda url, timeout_s=180, interval_s=3: True)
+    monkeypatch.setattr(dep, "wait_healthy", lambda container, port, timeout_s=180, interval_s=3: True)
 
     assert dep.deploy_preview(TAG)
     assert TAG in compose.read_text()
@@ -91,7 +91,7 @@ def test_deploy_preview_restores_the_backup_when_the_new_image_never_lands(
     monkeypatch.setattr(dep, "PREVIEW_DIR", preview_dir)
     monkeypatch.setattr(dep, "run_cmd", lambda argv, cwd=None, timeout=600: "")
     monkeypatch.setattr(dep, "wait_for_images", lambda names, tag, timeout_s=300, interval_s=3: False)
-    monkeypatch.setattr(dep, "wait_healthy", lambda url, timeout_s=180, interval_s=3: False)
+    monkeypatch.setattr(dep, "wait_healthy", lambda container, port, timeout_s=180, interval_s=3: False)
 
     assert not dep.deploy_preview(TAG)
     assert compose.read_text() == PREVIEW_COMPOSE
@@ -109,7 +109,7 @@ def test_deploy_prod_rolls_back_when_the_new_image_does_not_land(
     )
     monkeypatch.setattr(dep, "portainer_put_stack", lambda stack_id, name, text, env: puts.append(text))
     monkeypatch.setattr(dep, "wait_for_images", lambda names, tag, timeout_s=300, interval_s=3: False)
-    monkeypatch.setattr(dep, "wait_healthy", lambda url, timeout_s=180, interval_s=3: False)
+    monkeypatch.setattr(dep, "wait_healthy", lambda container, port, timeout_s=180, interval_s=3: False)
 
     assert not dep.deploy_prod(TAG)
     assert len(puts) == 2
@@ -132,7 +132,7 @@ def test_deploy_prod_succeeds_when_both_containers_report_the_new_image(
         return True
 
     monkeypatch.setattr(dep, "wait_for_images", fake_images)
-    monkeypatch.setattr(dep, "wait_healthy", lambda url, timeout_s=180, interval_s=3: True)
+    monkeypatch.setattr(dep, "wait_healthy", lambda container, port, timeout_s=180, interval_s=3: True)
 
     assert dep.deploy_prod(TAG)
     assert len(puts) == 1
@@ -156,6 +156,24 @@ def test_wait_for_images_requires_every_container_on_the_tag(monkeypatch: pytest
         ),
     )
     assert dep.wait_for_images(["airlie", "airlie-telegram"], TAG, timeout_s=0, interval_s=0)
+
+
+def test_wait_healthy_probes_inside_the_container_over_the_socket(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A step container sits on the Woodpecker bridge: the host's loopback is not
+    # there (and the bridge gateway's published ports time out on this NAS), so
+    # the probe runs in the target container itself, via the mounted socket.
+    seen: list[list[str]] = []
+
+    def fake_run(argv: list[str], cwd: str | None = None, timeout: int = 600) -> str:
+        seen.append(argv)
+        if len(seen) < 3:
+            raise dep.DeployError("container not answering yet")
+        return ""
+
+    monkeypatch.setattr(dep, "run_cmd", fake_run)
+    assert dep.wait_healthy("airlie-preview", 8090, timeout_s=10, interval_s=0)
+    assert seen[0][:3] == ["docker", "exec", "airlie-preview"]
+    assert "127.0.0.1:8090/health" in seen[0][-1]
 
 
 def test_main_rejects_bad_args() -> None:
