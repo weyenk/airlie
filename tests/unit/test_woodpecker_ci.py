@@ -78,6 +78,16 @@ def test_preview_and_prod_wait_for_ci() -> None:
         assert _load(name)["concurrency"] == 1
 
 
+def test_deploy_workflows_gate_on_branch_not_a_variable() -> None:
+    # Gating on a variable made UI selection fail ("does not match its
+    # conditions") unless DEPLOY_TARGET was typed in, and let that variable
+    # spoof prod from a PR branch. The branch is authoritative instead.
+    assert _load("preview.yml")["when"] == [{"event": "manual", "evaluate": 'CI_COMMIT_BRANCH != "main"'}]
+    assert _load("prod.yml")["when"] == [{"event": "manual", "evaluate": 'CI_COMMIT_BRANCH == "main"'}]
+    for name in ("preview.yml", "prod.yml"):
+        assert "DEPLOY_TARGET" not in (ROOT / ".woodpecker" / name).read_text()
+
+
 def test_ci_has_no_github_actions_remnants() -> None:
     text = (ROOT / ".woodpecker" / "ci.yml").read_text()
     assert "uses:" not in text

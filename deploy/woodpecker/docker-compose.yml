@@ -2,8 +2,8 @@
 #
 # Start with:  docker compose up -d
 # Secrets live in woodpecker.env beside this file (0600, NAS-only;
-# see woodpecker.env.example). Prod deploys happen only from main pushes
-# (the trigger sets DEPLOY_TARGET=prod only for main).
+# see woodpecker.env.example). Prod deploys happen only from main: prod.yml
+# matches CI_COMMIT_BRANCH == "main", preview.yml only non-main branches.
 name: woodpecker
 
 services:

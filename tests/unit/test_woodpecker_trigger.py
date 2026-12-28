@@ -43,14 +43,10 @@ def test_parse_helpers_extract_only_well_formed_work() -> None:
 
 def test_new_main_triggers_prod_and_new_pr_triggers_preview() -> None:
     triggers = trig.decide_triggers(trig.default_state(), MAIN_SHA, [head(7, "feat/x", PR_SHA)])
+    # No variables: the branch alone selects preview vs prod in Woodpecker.
     assert triggers == [
-        {"kind": "main", "branch": "main", "sha": MAIN_SHA, "variables": {"DEPLOY_TARGET": "prod"}},
-        {
-            "kind": "pr",
-            "branch": "feat/x",
-            "sha": PR_SHA,
-            "variables": {"DEPLOY_TARGET": "preview", "PR_NUMBER": "7"},
-        },
+        {"kind": "main", "branch": "main", "sha": MAIN_SHA},
+        {"kind": "pr", "branch": "feat/x", "sha": PR_SHA, "number": "7"},
     ]
 
 
@@ -104,7 +100,7 @@ def test_woodpecker_trigger_resolves_repo_by_name(monkeypatch: pytest.MonkeyPatc
         return 200, "{}"
 
     monkeypatch.setattr(trig, "http_request", fake_http)
-    assert trig.woodpecker_trigger("main", {"DEPLOY_TARGET": "prod"})
+    assert trig.woodpecker_trigger("main")
     assert seen == [
         f"{trig.WOODPECKER_URL}/api/repos/lookup/weyenk/airlie",
         f"{trig.WOODPECKER_URL}/api/repos/42/pipelines",
@@ -120,8 +116,8 @@ def test_poll_once_triggers_and_records_only_on_success(
     )
     calls: list[tuple[str, dict]] = []
 
-    def fake_trigger(branch: str, variables: dict) -> bool:
-        calls.append((branch, variables))
+    def fake_trigger(branch: str) -> bool:
+        calls.append(branch)
         return branch == "main"  # PR trigger fails; it must not be recorded.
 
     monkeypatch.setattr(trig, "woodpecker_trigger", fake_trigger)
@@ -129,16 +125,11 @@ def test_poll_once_triggers_and_records_only_on_success(
     state = json.loads(state_path.read_text())
     assert state["main_sha"] == MAIN_SHA
     assert state["prs"] == {}
-    assert calls == [
-        ("main", {"DEPLOY_TARGET": "prod"}),
-        ("feat/x", {"DEPLOY_TARGET": "preview", "PR_NUMBER": "7"}),
-    ]
+    assert calls == ["main", "feat/x"]
 
     # Next poll: main is recorded, the failed PR trigger retries.
     calls.clear()
-    monkeypatch.setattr(
-        trig, "woodpecker_trigger", lambda branch, variables: calls.append((branch, variables)) or True
-    )
+    monkeypatch.setattr(trig, "woodpecker_trigger", lambda branch: calls.append(branch) or True)
     trig.poll_once(state_path)
-    assert calls == [("feat/x", {"DEPLOY_TARGET": "preview", "PR_NUMBER": "7"})]
+    assert calls == ["feat/x"]
     assert json.loads(state_path.read_text())["prs"] == {"7": PR_SHA}

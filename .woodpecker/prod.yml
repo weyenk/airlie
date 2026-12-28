@@ -1,10 +1,14 @@
 # Prod pipeline: triggered by deploy/woodpecker/trigger.py as a manual
-# pipeline for main (DEPLOY_TARGET=prod). The merge to main is the gate —
-# this never runs for PRs. Builds the release image locally and deploys it
-# to prod (Portainer stack 16) via deploy/woodpecker/deploy.py.
+# pipeline for main. The merge to main is the gate — this never runs for
+# PRs. Builds the release image locally and deploys it to prod (Portainer
+# stack 16) via deploy/woodpecker/deploy.py.
+#
+# The branch is the gate, not a variable: only a manual run on main matches,
+# so selecting this workflow from the UI on a PR branch is rejected instead
+# of deploying prod.
 when:
   - event: manual
-    evaluate: 'DEPLOY_TARGET == "prod"'
+    evaluate: 'CI_COMMIT_BRANCH == "main"'
 
 steps:
   - name: build

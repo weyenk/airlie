@@ -5,8 +5,12 @@ Woodpecker is webhook-driven, and this NAS has no public inbound endpoint
 worth exposing. So a small trigger polls GitHub's API (outbound only) and
 asks Woodpecker to run a manual pipeline for new work:
 
-- new HEAD on main              -> DEPLOY_TARGET=prod    (merge is the gate)
-- new head on an open PR branch -> DEPLOY_TARGET=preview (preview only)
+- new HEAD on main              -> manual pipeline on main (prod only)
+- new head on an open PR branch -> manual pipeline on the branch (preview only)
+
+The branch alone picks the deploy workflow: ``.woodpecker/prod.yml`` matches
+only ``CI_COMMIT_BRANCH == "main"`` and ``preview.yml`` only non-main branches,
+so no variable needs to be sent (and none can spoof a prod deploy).
 
 The Woodpecker server still needs a GitHub OAuth app (user-created) and the
 repo synced once via the UI; the trigger only needs a Woodpecker personal
@@ -94,15 +98,12 @@ def decide_triggers(state: dict[str, Any], main_sha: str, prs: list[dict[str, An
     """New work to trigger: main first, then open PRs in API order."""
     triggers = []
     if main_sha and main_sha != state.get("main_sha") and main_sha != state.get("main_pending"):
-        triggers.append(
-            {"kind": "main", "branch": "main", "sha": main_sha, "variables": {"DEPLOY_TARGET": "prod"}}
-        )
+        triggers.append({"kind": "main", "branch": "main", "sha": main_sha})
     seen = state.get("prs", {})
     for pr in prs:
         key = str(pr["number"])
         if pr["sha"] != seen.get(key) and pr["sha"] != state.get(f"pr_pending_{key}"):
-            variables = {"DEPLOY_TARGET": "preview", "PR_NUMBER": str(pr["number"])}
-            triggers.append({"kind": "pr", "branch": pr["branch"], "sha": pr["sha"], "variables": variables})
+            triggers.append({"kind": "pr", "branch": pr["branch"], "sha": pr["sha"], "number": key})
     return triggers
 
 
@@ -112,7 +113,7 @@ def record_triggered(state: dict[str, Any], trigger: dict[str, Any]) -> dict[str
     if trigger["kind"] == "main":
         new["main_sha"] = trigger["sha"]
     else:
-        prs[str(trigger["variables"]["PR_NUMBER"])] = trigger["sha"]
+        prs[str(trigger["number"])] = trigger["sha"]
         new["prs"] = prs
     return new
 
@@ -183,14 +184,16 @@ def lookup_repo_id() -> int | None:
     return resolved
 
 
-def woodpecker_trigger(branch: str, variables: dict[str, str]) -> bool:
+def woodpecker_trigger(branch: str) -> bool:
     if not WOODPECKER_TOKEN:
         log("WOODPECKER_TOKEN not set; cannot trigger")
         return False
     repo_id = lookup_repo_id()
     if not repo_id:
         return False
-    payload = {"branch": branch, "variables": variables}
+    # No `workflow` selection and no variables: the branch decides which of
+    # preview/prod matches, and both depend on ci.
+    payload = {"branch": branch}
     status, body = http_request(
         "POST",
         f"{WOODPECKER_URL}/api/repos/{repo_id}/pipelines",
@@ -209,7 +212,7 @@ def poll_once(state_path: Path) -> None:
     main_sha = parse_main_sha(github_get("/commits/main"))
     prs = parse_pr_heads(github_get("/pulls?state=open&per_page=30"))
     for trigger in decide_triggers(state, main_sha, prs):
-        if woodpecker_trigger(trigger["branch"], trigger["variables"]):
+        if woodpecker_trigger(trigger["branch"]):
             state = record_triggered(state, trigger)
             save_state(state_path, state)
             log(f"triggered {trigger['kind']} pipeline for {trigger['branch']} ({trigger['sha'][:8]})")

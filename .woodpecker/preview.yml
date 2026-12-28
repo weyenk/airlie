@@ -1,9 +1,13 @@
 # Preview pipeline: triggered by deploy/woodpecker/trigger.py as a manual
-# pipeline for an open PR's head branch (DEPLOY_TARGET=preview). Builds the
-# release image locally and deploys it to airlie-preview only. Never prod.
+# pipeline for an open PR's head branch. Builds the release image locally and
+# deploys it to airlie-preview only. Never prod.
+#
+# The branch is the gate, not a variable: the UI lists this workflow for any
+# manual run, but it only matches on non-main branches, so selecting it from
+# the UI on a PR branch works without entering any variables.
 when:
   - event: manual
-    evaluate: 'DEPLOY_TARGET == "preview"'
+    evaluate: 'CI_COMMIT_BRANCH != "main"'
 
 steps:
   - name: build

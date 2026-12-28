@@ -5,11 +5,18 @@ the merge to `main` is the only prod gate. No inbound webhook is used:
 a small outbound trigger starts Woodpecker manual pipelines.
 
 ```
-push to a PR branch -> trigger polls GitHub -> manual pipeline (DEPLOY_TARGET=preview)
+push to a PR branch -> trigger polls GitHub -> manual pipeline on the branch
+  -> preview.yml matches (CI_COMMIT_BRANCH != "main")
   -> build airlie-handbuild-<sha8> -> deploy to airlie-preview (:18091)
-merge to main       -> trigger polls GitHub -> manual pipeline (DEPLOY_TARGET=prod)
+merge to main       -> trigger polls GitHub -> manual pipeline on main
+  -> prod.yml matches (CI_COMMIT_BRANCH == "main")
   -> build airlie-handbuild-<sha8> -> Portainer stack 16 (:18090)
 ```
+
+The branch is the gate, not a variable: the same manual pipeline can be
+started by hand from the Woodpecker UI (pick the branch, pick the workflow,
+no variables needed), and a `DEPLOY_TARGET` variable can no longer spoof a
+prod deploy from a PR branch.
 
 ## Files
 
@@ -21,7 +28,7 @@ merge to main       -> trigger polls GitHub -> manual pipeline (DEPLOY_TARGET=pr
 | `trigger.Dockerfile` | Python image for the trigger. |
 | `deploy.py` | Preview/prod deploy steps used by `.woodpecker/*.yml` (Portainer API for prod, compose swap for preview). |
 | `.woodpecker/ci.yml` | The test gate, migrated from `.github/workflows/pipeline.yml`: static checks, web/hub gates, test-image layers, and e2e. |
-| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + `DEPLOY_TARGET`, and `depends_on: [ci]` so a deploy starts only after the gate is green. |
+| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + branch (`!= "main"` / `== "main"` via `CI_COMMIT_BRANCH`), and `depends_on: [ci]` so a deploy starts only after the gate is green. |
 
 ## One-time setup (operator)
 
