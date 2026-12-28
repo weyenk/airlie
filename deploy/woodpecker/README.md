@@ -23,7 +23,7 @@ prod deploy from a PR branch.
 | File | What it is |
 | --- | --- |
 | `portainer.yml` | The Woodpecker stack body in Portainer (endpoint 3): server + Docker agent + trigger. Secrets enter as stack `Env`; each service loads them via `env_file: stack.env`. |
-| `woodpecker.env.example` | Secrets template — copy to `woodpecker.env` on the NAS, `chmod 600`. |
+| `woodpecker.env.example` | Secrets template for the stack `Env`; keep a `chmod 600` reference copy on the NAS as `woodpecker.env`. |
 | `trigger.py` | Outbound poller: new main HEAD -> prod pipeline; new open-PR head -> preview pipeline. |
 | `trigger.Dockerfile` | Python image for the trigger. |
 | `deploy.py` | Preview/prod deploy steps used by `.woodpecker/*.yml` (Portainer API for prod, compose swap for preview). |
@@ -34,7 +34,7 @@ prod deploy from a PR branch.
 
 1. Create a GitHub **OAuth app** (Settings -> Developer Settings -> OAuth Apps
    -> New). Homepage and callback: `http://woodpecker.home.arpa/authorize`.
-   Put the client id/secret in `woodpecker.env`. (Do not use a GitHub App —
+   Put the client id/secret in the stack `Env`. (Do not use a GitHub App —
    Woodpecker needs the OAuth2 app because it refreshes user tokens itself.)
 2. Generate `WOODPECKER_AGENT_SECRET` (`openssl rand -hex 32`) and
    `WOODPECKER_GRPC_SECRET` into the stack `Env`; build the trigger image
@@ -52,8 +52,9 @@ prod deploy from a PR branch.
    then mark it trusted for **Volumes** (repo Settings -> Trusted ->
    Volumes). Steps that mount `/var/run/docker.sock` are rejected with
    "Insufficient trust level to use `volumes`" until this is on.
-   Then: Account -> personal access token -> put it in `WOODPECKER_TOKEN`
-   in `woodpecker.env`. No repo id to copy: the trigger resolves
+   Then: Account -> personal access token -> add it to the stack `Env` as
+   `WOODPECKER_TOKEN` (the trigger cannot start a pipeline without it).
+   No repo id to copy: the trigger resolves
    Woodpecker's internal id for `weyenk/airlie` by name
    (`GET /api/repos/lookup/weyenk/airlie`). GitHub's numeric id
    (`1415896749`) is not the Woodpecker id.

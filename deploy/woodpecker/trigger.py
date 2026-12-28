@@ -19,7 +19,7 @@ owner/name (``weyenk/airlie``) via ``/api/repos/lookup/...`` — the GitHub
 numeric repository id is not used. State (which SHAs were triggered) is a
 JSON file in STATE_DIR; a SHA is recorded only after a 2xx response.
 
-Run as the woodpecker-trigger container (see docker-compose.yml).
+Run as the woodpecker-trigger container (see portainer.yml).
 """
 
 from __future__ import annotations
