@@ -45,7 +45,18 @@ def test_ci_covers_the_test_pyramid_in_order() -> None:
         "journey",
         "performance",
         "security",
+        "quarantine",
     ]
+
+
+def test_quarantine_step_runs_the_tier_without_gating() -> None:
+    # The tier is red at baseline (2026-12-28: 20 failed / 18 passed) until its
+    # two pending decisions land, so it runs visibly but never gates the pipeline.
+    step = _by_name("ci.yml")["quarantine"]
+    assert step["image"] == "airlie-test"
+    assert step["network_mode"] == "none"
+    assert step["failure"] == "ignore"
+    assert step["commands"] == ["python scripts/run_layer.py unit --quarantined only"]
 
 
 def test_test_layers_run_inside_the_test_image_offline() -> None:

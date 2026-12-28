@@ -8,7 +8,9 @@
 # performance/security run inside it with the outside network off, the same
 # constraint the GitHub pipeline applied. The e2e image is built and run as
 # its own Docker build, without a host bind mount (the image carries its
-# own checkout).
+# own checkout). The quarantine tier runs last, visibly but non-blocking:
+# it is red at baseline (2026-12-28: 20 failed / 18 passed) until its two
+# pending decisions land, so it must not gate the pipeline yet.
 when:
   - event: manual
 # No `workspace:` override on purpose: Woodpecker bind-mounts the per-workflow
@@ -104,3 +106,13 @@ steps:
     network_mode: none
     commands:
       - python scripts/run_layer.py security
+
+  - name: quarantine
+    image: airlie-test
+    network_mode: none
+    # Runs the tests/unit/quarantine.toml tier so its state stays visible in
+    # every pipeline, but never gates: see the header note. Drop this
+    # `failure: ignore` once the tier is green and fold it into `unit`.
+    failure: ignore
+    commands:
+      - python scripts/run_layer.py unit --quarantined only
