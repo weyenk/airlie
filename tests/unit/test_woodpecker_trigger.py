@@ -107,6 +107,30 @@ def test_woodpecker_trigger_resolves_repo_by_name(monkeypatch: pytest.MonkeyPatc
     ]
 
 
+def test_woodpecker_trigger_separates_queued_from_nothing_queued(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Woodpecker answers 204 when no workflow in the branch matches the manual
+    # event — its own UI warns "no workflow to run" for the same response.
+    # That is not a started run, and must not be logged as one.
+    monkeypatch.setattr(trig, "WOODPECKER_TOKEN", "tok")
+    monkeypatch.setattr(trig, "WOODPECKER_REPO_ID", 42)
+    logged: list[str] = []
+    monkeypatch.setattr(trig, "log", logged.append)
+
+    monkeypatch.setattr(
+        trig, "http_request", lambda method, url, headers=None, body=None, timeout=30: (204, "")
+    )
+    assert trig.woodpecker_trigger("main") is True
+    assert any("nothing queued" in line for line in logged)
+
+    logged.clear()
+    monkeypatch.setattr(
+        trig, "http_request", lambda method, url, headers=None, body=None, timeout=30: (500, "boom")
+    )
+    assert trig.woodpecker_trigger("main") is False
+
+
 def test_poll_once_triggers_and_records_only_on_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

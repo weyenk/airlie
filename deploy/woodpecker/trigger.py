@@ -204,6 +204,12 @@ def woodpecker_trigger(branch: str) -> bool:
     if status not in (200, 201, 204):
         log(f"Woodpecker trigger for {branch} returned {status}: {body[:200]}")
         return False
+    if status == 204:
+        # Woodpecker answers 204 when no workflow in this branch matches the
+        # manual event — its own UI warns "no workflow to run" for the same
+        # response. Nothing was queued, so do not claim a pipeline started.
+        # The SHA is still recorded: re-polling it would answer 204 again.
+        log(f"Woodpecker has no manual workflow for {branch}; nothing queued")
     return True
 
 

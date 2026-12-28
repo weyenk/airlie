@@ -4,8 +4,9 @@
 # stack 16) via deploy/woodpecker/deploy.py.
 #
 # The branch is the gate, not a variable: only a manual run on main matches,
-# so selecting this workflow from the UI on a PR branch is rejected instead
-# of deploying prod.
+# so selecting this workflow on a PR branch is rejected instead of deploying
+# prod. Start it from the UI with the workflow left on "All" — picking this
+# one alone drops the ci dependency at the bottom and is rejected.
 when:
   - event: manual
     evaluate: 'CI_COMMIT_BRANCH == "main"'

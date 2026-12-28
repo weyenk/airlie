@@ -3,8 +3,9 @@
 # deploys it to airlie-preview only. Never prod.
 #
 # The branch is the gate, not a variable: the UI lists this workflow for any
-# manual run, but it only matches on non-main branches, so selecting it from
-# the UI on a PR branch works without entering any variables.
+# manual run, but it only matches on non-main branches. Start it from the UI
+# with the workflow left on "All" — picking this one alone drops the ci
+# dependency at the bottom and is rejected.
 when:
   - event: manual
     evaluate: 'CI_COMMIT_BRANCH != "main"'

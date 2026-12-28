@@ -14,9 +14,11 @@ merge to main       -> trigger polls GitHub -> manual pipeline on main
 ```
 
 The branch is the gate, not a variable: the same manual pipeline can be
-started by hand from the Woodpecker UI (pick the branch, pick the workflow,
-no variables needed), and a `DEPLOY_TARGET` variable can no longer spoof a
-prod deploy from a PR branch.
+started by hand from the Woodpecker UI (pick the branch, leave the workflow
+on **All**, no variables needed), and a `DEPLOY_TARGET` variable can no
+longer spoof a prod deploy from a PR branch. Selecting `preview` or `prod`
+on its own is rejected: their `depends_on: [ci]` is dropped when `ci` is
+not in the pipeline, which would skip the gate entirely.
 
 ## Files
 
