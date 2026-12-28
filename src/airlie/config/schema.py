@@ -726,6 +726,30 @@ class TelegramSpec(Strict):
     miniapp: TelegramMiniAppSpec = Field(default_factory=TelegramMiniAppSpec)
 
 
+class CompanionEmbeddingsSpec(Strict):
+    """The embedding endpoint the companion's memory is vectorised against: an OpenAI-shaped embeddings
+    server — oMLX on the Mac Studio answers `POST /v1/embeddings` (docs/integrations/local-gen.md). An
+    empty `base_url` leaves vectors unmade, so a deployment without one still gets lexical search."""
+
+    base_url: str = Field(
+        default="",
+        description="the server's OpenAI-shaped root, e.g. http://mac-studio:8000/v1",
+    )
+    api_key_env: str = Field(
+        default="",
+        description="name of the env holding the server's Bearer key; empty means the endpoint needs none",
+    )
+    model: str = Field(default="embeddinggemma-2", description="the embedding model the server loads")
+    dims: int = Field(
+        default=768,
+        ge=1,
+        description="the vector width the model emits; a reply of any other width is refused, not stored",
+    )
+    timeout_s: float = Field(
+        default=60.0, ge=1, description="one embedding call; slower means a stalled engine"
+    )
+
+
 class CompanionSpec(Strict):
     """The companion's store: one Postgres database, per-owner rows, no interface named in it.
 
@@ -738,6 +762,7 @@ class CompanionSpec(Strict):
     enabled: bool = False
     dsn: SecretStr | None = None
     dsn_env: str = "AIRLIE_COMPANION_DSN"
+    embeddings: CompanionEmbeddingsSpec = Field(default_factory=CompanionEmbeddingsSpec)
 
 
 class BridgeSpec(Strict):
