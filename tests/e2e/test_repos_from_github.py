@@ -154,9 +154,7 @@ def test_a_person_connects_github_sees_their_repositories_and_opens_a_repository
         panel.get_by_role("link", name="Open https://github.com/login/device"), "the verification link"
     ).to_be_visible()
     fake.approve(user_code, "weyenk")
-    evidence.expect(panel.get_by_text("GitHub: @weyenk"), "GitHub is connected").to_be_visible(
-        timeout=30_000
-    )
+    evidence.expect(panel.get_by_text("GitHub: @weyenk"), "GitHub is connected").to_be_visible(timeout=30_000)
     # The repository chat starts in the composer: the granted repository is offered there, and its first
     # message opens the chat and starts its VM.
     app_page.get_by_role("button", name="New chat", exact=True).click()
