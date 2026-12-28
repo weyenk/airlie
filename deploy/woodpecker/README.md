@@ -32,7 +32,10 @@ merge to main       -> trigger polls GitHub -> manual pipeline (DEPLOY_TARGET=pr
 2. Generate `WOODPECKER_AGENT_SECRET` (`openssl rand -hex 32`) into
    `woodpecker.env`; start `docker compose up -d`; add the Caddy route and
    AdGuard rewrite for `woodpecker.home.arpa` -> `host.docker.internal:18093`.
-3. Log in to Woodpecker once (admin: `weyenk`) to sync `weyenk/airlie`.
+3. Log in to Woodpecker once (admin: `weyenk`) to sync `weyenk/airlie`,
+   then mark it trusted for **Volumes** (repo Settings -> Trusted ->
+   Volumes). Steps that mount `/var/run/docker.sock` are rejected with
+   "Insufficient trust level to use `volumes`" until this is on.
    Then: Account -> personal access token -> put it in `WOODPECKER_TOKEN`
    in `woodpecker.env`. No repo id to copy: the trigger resolves
    Woodpecker's internal id for `weyenk/airlie` by name
