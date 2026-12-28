@@ -13,7 +13,7 @@ from collections.abc import Iterator
 import pytest
 from playwright.sync_api import Page, Route
 
-from tests.e2e.conftest import STORY_KEY, Evidence, Server, _serve
+from tests.e2e.conftest import KEY, STORY_KEY, Evidence, Server, _serve
 from tests.support.serve_chat import ScriptedUpstream, Slow
 
 pytestmark = pytest.mark.e2e
@@ -28,19 +28,22 @@ PLAN = json.dumps(
 
 
 def open_chat(page: Page, server: Server) -> None:
-    """A fresh, empty chat (the server is shared: the chat `/` opens may hold an earlier test's messages)."""
-    page.goto(f"{server.url}/")
-    page.get_by_label("Message", exact=True).wait_for()
-    size = page.viewport_size
-    if size is not None and size["width"] <= 640:  # a phone: the panel is a slide-over
-        page.get_by_role("button", name="Show chats").click()
-    here = page.url
-    page.get_by_role("button", name="New chat", exact=True).click()
-    page.wait_for_function("(was) => location.href !== was", arg=here)  # the new chat is open
+    """A fresh, empty chat, opened the way the panel and /clear open one.
+
+    The sidebar's "New chat" opens the /new composer, whose first send carries that message — a chat that
+    opens on its greeting is a session with no messages, and the shared server holds earlier tests' chats.
+    So one is created through the app's own API (the same POST the composer and /clear make) and opened at
+    its /chat/<id>, on a phone with the slide-over shut."""
+    created = page.request.post(
+        f"{server.url}/v1/airlie/chat/threads",
+        data={"kind": "plain"},
+        headers={"Authorization": f"Bearer {KEY}"},
+    )
+    if not created.ok:
+        raise RuntimeError(f"the chat could not be opened: {created.status} {created.text()}")
+    page.goto(f"{server.url}/chat/{created.json()['id']}")
     page.locator("[data-welcome]").wait_for()
-    page.locator("[data-test=panel-slide-over]").wait_for(
-        state="detached"
-    )  # and a phone's slide-over is shut
+    page.locator("[data-test=panel-slide-over]").wait_for(state="detached")  # a phone's slide-over is shut
 
 
 def say(page: Page, text: str) -> None:
