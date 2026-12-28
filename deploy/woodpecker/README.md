@@ -22,7 +22,7 @@ prod deploy from a PR branch.
 
 | File | What it is |
 | --- | --- |
-| `docker-compose.yml` | Woodpecker server + Docker agent + trigger. |
+| `portainer.yml` | The Woodpecker stack body in Portainer (endpoint 3): server + Docker agent + trigger. Secrets enter as stack `Env`; each service loads them via `env_file: stack.env`. |
 | `woodpecker.env.example` | Secrets template — copy to `woodpecker.env` on the NAS, `chmod 600`. |
 | `trigger.py` | Outbound poller: new main HEAD -> prod pipeline; new open-PR head -> preview pipeline. |
 | `trigger.Dockerfile` | Python image for the trigger. |
@@ -36,9 +36,18 @@ prod deploy from a PR branch.
    -> New). Homepage and callback: `http://woodpecker.home.arpa/authorize`.
    Put the client id/secret in `woodpecker.env`. (Do not use a GitHub App —
    Woodpecker needs the OAuth2 app because it refreshes user tokens itself.)
-2. Generate `WOODPECKER_AGENT_SECRET` (`openssl rand -hex 32`) into
-   `woodpecker.env`; start `docker compose up -d`; add the Caddy route and
-   AdGuard rewrite for `woodpecker.home.arpa` -> `host.docker.internal:18093`.
+2. Generate `WOODPECKER_AGENT_SECRET` (`openssl rand -hex 32`) and
+   `WOODPECKER_GRPC_SECRET` into the stack `Env`; build the trigger image
+   on the NAS (`docker build -t woodpecker-trigger:latest -f
+   trigger.Dockerfile .` in `deploy/woodpecker/`), then create the
+   Portainer stack from `portainer.yml`. Add the Caddy route and AdGuard
+   rewrite for `woodpecker.home.arpa` -> `host.docker.internal:18093`.
+   Env entries alone are not injected into containers — the stack body
+   loads them with `env_file: stack.env`. The previous plain
+   `docker compose up -d` setup was retired by this migration; its state
+   now lives in bind mounts under `/volume1/Docker/woodpecker/`
+   (`data/`, `agent-conf/`, `trigger-state/`), copied from the old named
+   volumes before the cutover.
 3. Log in to Woodpecker once (admin: `weyenk`) to sync `weyenk/airlie`,
    then mark it trusted for **Volumes** (repo Settings -> Trusted ->
    Volumes). Steps that mount `/var/run/docker.sock` are rejected with
