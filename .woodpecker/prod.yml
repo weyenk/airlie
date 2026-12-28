@@ -20,7 +20,9 @@ steps:
       - export PATH="$HOME/.local/bin:$PATH"
       - uv build
       - export TAG="airlie-handbuild-$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-8):latest"
-      - echo "$TAG" > /tmp/tag.txt
+      # Each step is a fresh container; only the per-workflow volume persists, so
+      # the tag crosses to deploy-prod in a file in the checkout, not /tmp.
+      - echo "$TAG" > .prod-tag
       - docker buildx build --load -f ops/release/Containerfile --build-arg "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" --build-arg "REVISION=$CI_COMMIT_SHA" -t "$TAG" .
     volumes:
       - &docker-sock /var/run/docker.sock:/var/run/docker.sock
@@ -33,7 +35,7 @@ steps:
         from_secret: portainer_api_key
     commands:
       - apk add --no-cache python3 >/dev/null
-      - python3 deploy/woodpecker/deploy.py prod "$(cat /tmp/tag.txt)"
+      - python3 deploy/woodpecker/deploy.py prod "$(cat .prod-tag)"
     volumes:
       - *docker-sock
       # Read-only: deploys go through the Portainer API, never this file.

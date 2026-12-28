@@ -112,6 +112,16 @@ def test_ci_has_no_github_actions_remnants() -> None:
     assert "GITHUB_" not in text
 
 
+def test_preview_and_prod_hand_the_tag_through_the_workspace() -> None:
+    # Each step is a fresh container; only the per-workflow volume persists, so
+    # the /tmp/tag.txt the build step wrote was gone by the deploy step and the
+    # tag arrived empty. The tag crosses in a file in the checkout itself.
+    for name, tagfile in (("preview.yml", ".preview-tag"), ("prod.yml", ".prod-tag")):
+        text = (ROOT / ".woodpecker" / name).read_text()
+        assert "/tmp/tag.txt" not in text
+        assert tagfile in text
+
+
 def test_commands_do_not_use_brace_form_variables() -> None:
     # Woodpecker envsubst's the whole YAML at compile time and replaces unknown
     # brace-form variables with the empty string before the shell sees them — the
