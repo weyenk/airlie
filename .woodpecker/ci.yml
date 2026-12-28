@@ -11,9 +11,10 @@
 # own checkout).
 when:
   - event: manual
-workspace:
-  base: /
-  path: src
+# No `workspace:` override on purpose: Woodpecker bind-mounts the per-workflow
+# volume at `workspace.base`, so `base: /` makes every non-clone step fail to
+# start ("destination can't be '/'"). The defaults put the checkout at
+# /woodpecker/src, where the clone step already leaves it.
 concurrency: 1
 
 steps:
