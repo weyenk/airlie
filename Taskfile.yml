@@ -276,6 +276,8 @@ tasks:
       - test "$(cat {{.ROOT_DIR}}/.task/web-build.pass 2>/dev/null)" = "{{.CHECKSUM}}"
     cmds:
       - npm run build
+      # .task/ is gitignored, so a fresh checkout has no stamp directory to write into
+      - mkdir -p {{.ROOT_DIR}}/.task
       - echo {{.CHECKSUM}} > {{.ROOT_DIR}}/.task/web-build.pass
 
   web:gate:
@@ -293,6 +295,7 @@ tasks:
     cmds:
       - task: web:check
       - task: web:build
+      - mkdir -p .task
       - echo {{.CHECKSUM}} > .task/web-gate.pass
 
   web:dev:
