@@ -37,8 +37,12 @@ steps:
     image: node:26-slim
     commands:
       - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+      # Bare $TASK_ARCH below, never the brace form: Woodpecker envsubst's the whole
+      # YAML at compile time and replaces unknown brace-form variables with the empty
+      # string (the go-task URL once compiled to task_linux_.tar.gz and 404'd). Bare
+      # $NAME and $(...) pass through to the shell untouched.
       - arch=$(uname -m); case "$arch" in x86_64) TASK_ARCH=amd64;; aarch64) TASK_ARCH=arm64;; *) exit 1;; esac
-      - curl -fsSL "https://github.com/go-task/task/releases/download/v3.54.0/task_linux_${TASK_ARCH}.tar.gz" -o /tmp/task.tgz
+      - curl -fsSL "https://github.com/go-task/task/releases/download/v3.54.0/task_linux_$TASK_ARCH.tar.gz" -o /tmp/task.tgz
       - tar -xzf /tmp/task.tgz -C /usr/local/bin task
       - task web:gate
       - task hub:gate

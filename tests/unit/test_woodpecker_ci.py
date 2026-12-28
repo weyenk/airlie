@@ -7,6 +7,7 @@ deploy/woodpecker/README.md).
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -109,3 +110,15 @@ def test_ci_has_no_github_actions_remnants() -> None:
     assert "uses:" not in text
     assert "${{" not in text
     assert "GITHUB_" not in text
+
+
+def test_commands_do_not_use_brace_form_variables() -> None:
+    # Woodpecker envsubst's the whole YAML at compile time and replaces unknown
+    # brace-form variables with the empty string before the shell sees them — the
+    # web-hub go-task URL once compiled to task_linux_.tar.gz and 404'd. Bare $NAME
+    # and $(...) pass through to the shell untouched, which is what the steps use.
+    brace = re.compile(r"\$\{")
+    for name in ("ci.yml", "preview.yml", "prod.yml"):
+        for step in _steps(name):
+            for cmd in step["commands"]:
+                assert not brace.search(cmd), f"{name} step {step['name']}: ${{...}} is envsubst'd away"
