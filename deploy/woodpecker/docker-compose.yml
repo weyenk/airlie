@@ -11,6 +11,9 @@ services:
     image: woodpeckerci/woodpecker-server:v3
     container_name: woodpecker-server
     restart: unless-stopped
+    # Host networking: bridge containers on this NAS cannot egress to
+    # github.com:443, so the OAuth token exchange times out.
+    network_mode: host
     env_file:
       - woodpecker.env
     environment:
@@ -19,9 +22,8 @@ services:
       WOODPECKER_ADMIN: weyenk
       WOODPECKER_OPEN: "false"
       WOODPECKER_REPO_OWNERS: weyenk
-    ports:
-      - "18093:8000" # web UI + API, LAN only
-      - "19000:9000" # agent gRPC (bind on loopback only via host config; see README)
+      WOODPECKER_SERVER_ADDR: "0.0.0.0:18093" # web UI + API, via Caddy
+      WOODPECKER_GRPC_ADDR: "0.0.0.0:9000" # agent gRPC
     volumes:
       - woodpecker-data:/var/lib/woodpecker
 
@@ -32,9 +34,11 @@ services:
     env_file:
       - woodpecker.env
     environment:
-      WOODPECKER_SERVER: woodpecker-server:9000
+      WOODPECKER_SERVER: host.docker.internal:9000
       WOODPECKER_MAX_WORKFLOWS: "1"
       WOODPECKER_BACKEND: docker
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - server
     volumes:
@@ -53,8 +57,7 @@ services:
     env_file:
       - woodpecker.env
     environment:
-      WOODPECKER_URL: http://127.0.0.1:8000
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      WOODPECKER_URL: http://127.0.0.1:18093
     depends_on:
       - server
     volumes:
