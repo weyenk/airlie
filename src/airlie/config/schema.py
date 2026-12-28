@@ -739,7 +739,10 @@ class CompanionEmbeddingsSpec(Strict):
         default="",
         description="name of the env holding the server's Bearer key; empty means the endpoint needs none",
     )
-    model: str = Field(default="embeddinggemma-2", description="the embedding model the server loads")
+    model: str = Field(
+        default="Embedded",
+        description="the embedding model the server loads; oMLX names its embedder `Embedded`",
+    )
     dims: int = Field(
         default=768,
         ge=1,

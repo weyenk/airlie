@@ -58,6 +58,12 @@ authorized** (see §4).
 | 9 | **Portainer stays.** Kubernetes rejected: one NAS, three containers, one operator. Revisit only at multi-node/multi-tenant | user question; both agents agreed |
 | 10 | Deploy source of truth: **the repo leads, the box follows** | user |
 
+**Verified 2026-12-28 by probe (authorized):** oMLX answers `POST /v1/embeddings`. The embedder it serves is
+named **`Embedded`** — `embeddinggemma-2` 404s with a list of what it does serve — and it returns **768-dim
+finite** vectors, confirming the `dims` default. The engine's existing `AIRLIE_WORKFLOW_API_KEY` is the same
+Bearer oMLX wants, so the Studio endpoint needs **no new secret**. What remains unproven is recall quality on
+real notes (§6's workload test), not the endpoint's existence or width.
+
 ---
 
 ## 3. Work already on the branches
