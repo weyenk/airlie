@@ -31,3 +31,8 @@ steps:
       - *docker-sock
       # The step edits this compose file and recreates only the airlie service.
       - /volume1/Docker/airlie-preview:/volume1/Docker/airlie-preview
+
+depends_on:
+  - ci
+
+concurrency: 1

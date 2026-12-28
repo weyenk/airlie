@@ -20,7 +20,8 @@ merge to main       -> trigger polls GitHub -> manual pipeline (DEPLOY_TARGET=pr
 | `trigger.py` | Outbound poller: new main HEAD -> prod pipeline; new open-PR head -> preview pipeline. |
 | `trigger.Dockerfile` | Python image for the trigger. |
 | `deploy.py` | Preview/prod deploy steps used by `.woodpecker/*.yml` (Portainer API for prod, compose swap for preview). |
-| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + `DEPLOY_TARGET`. |
+| `.woodpecker/ci.yml` | The test gate, migrated from `.github/workflows/pipeline.yml`: static checks, web/hub gates, test-image layers, and e2e. |
+| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + `DEPLOY_TARGET`, and `depends_on: [ci]` so a deploy starts only after the gate is green. |
 
 ## One-time setup (operator)
 
@@ -50,3 +51,5 @@ merge to main       -> trigger polls GitHub -> manual pipeline (DEPLOY_TARGET=pr
   triggers retry on the next poll. It never deploys anything itself.
 - The old `deploy/nas-poller/` flow is retired once Woodpecker passes a
   preview smoke test; until then prod stays on the last known-good image.
+- The GitHub release-publishing job in `.github/workflows/pipeline.yml` is
+  not migrated: prod uses handbuild images via Portainer. The test gate is.

@@ -1,0 +1,97 @@
+# CI gate: the test pyramid, migrated from .github/workflows/pipeline.yml.
+# Triggered by deploy/woodpecker/trigger.py as a manual pipeline (any
+# DEPLOY_TARGET). preview.yml and prod.yml depend on this workflow, so a
+# deploy never starts until the gate is green.
+#
+# Steps run serially in this order. The test image (ops/test/Containerfile)
+# is built once, then unit/functional/contract/integration/journey/
+# performance/security run inside it with the outside network off, the same
+# constraint the GitHub pipeline applied. The e2e image is built and run as
+# its own Docker build, without a host bind mount (the image carries its
+# own checkout).
+when:
+  - event: manual
+workspace:
+  base: /
+  path: src
+concurrency: 1
+
+steps:
+  - name: build-test-image
+    image: docker:cli
+    entrypoint: ["/bin/sh", "-c"]
+    commands:
+      - docker buildx build --load -t airlie-test -f ops/test/Containerfile .
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  - name: static
+    image: airlie-test
+    network_mode: none
+    commands:
+      - ruff check .
+      - ruff format --check .
+      - mypy
+
+  - name: web-hub
+    image: node:26-slim
+    commands:
+      - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+      - arch=$(uname -m); case "$arch" in x86_64) TASK_ARCH=amd64;; aarch64) TASK_ARCH=arm64;; *) exit 1;; esac
+      - curl -fsSL "https://github.com/go-task/task/releases/download/v3.54.0/task_linux_${TASK_ARCH}.tar.gz" -o /tmp/task.tgz
+      - tar -xzf /tmp/task.tgz -C /usr/local/bin task
+      - task web:gate
+      - task hub:gate
+
+  - name: unit
+    image: airlie-test
+    network_mode: none
+    environment:
+      AIRLIE_TEST_BUDGET_MS: "1000"
+    commands:
+      - python scripts/run_layer.py unit
+
+  - name: functional
+    image: airlie-test
+    network_mode: none
+    commands:
+      - python scripts/run_layer.py functional
+
+  - name: contract
+    image: airlie-test
+    network_mode: none
+    commands:
+      - python scripts/run_layer.py contract
+
+  - name: integration
+    image: airlie-test
+    network_mode: none
+    commands:
+      - python scripts/run_layer.py integration
+
+  - name: e2e
+    image: docker:cli
+    entrypoint: ["/bin/sh", "-c"]
+    commands:
+      - docker buildx build --load -t airlie-e2e -f ops/e2e/Containerfile .
+      - docker run --rm airlie-e2e
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  - name: journey
+    image: airlie-test
+    network_mode: none
+    commands:
+      - python scripts/run_layer.py journey
+
+  - name: performance
+    image: airlie-test
+    network_mode: none
+    commands:
+      - python scripts/run_layer.py performance
+
+  - name: security
+    image: airlie-test
+    network_mode: none
+    commands:
+      - python scripts/run_layer.py security

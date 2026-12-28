@@ -35,3 +35,8 @@ steps:
       - *docker-sock
       # Read-only: deploys go through the Portainer API, never this file.
       - /volume1/Docker/PortainerCE/data/compose/16:/volume1/Docker/PortainerCE/data/compose/16:ro
+
+depends_on:
+  - ci
+
+concurrency: 1
