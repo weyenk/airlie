@@ -35,10 +35,26 @@ has not changed, update them rather than starting over.
 3. **Apply the QA guidelines.** Load the tier guidelines (`docs/wiki/qa/*.md`, or the `qa-*` skills). For each
    of the twelve tiers — unit, functional, integration, contract, e2e, component, visual-regression, mutation,
    accessibility, performance, security, ai-skill — decide whether it applies and, if so, what it must cover.
-   Cite the keyed rules behind each requirement so the plan is auditable.
-4. **Place the tests.** Discover the repo's existing test layout and each tier's naming convention (e.g.
-   `tests/<layer>/`, `*.functional.test.*`, `*.component.test.*`). Map every planned case to a concrete file
-   path. "Everything in the correct location" is part of the deliverable.
+   Cite the keyed rules behind each requirement (e.g. `functional-04`, `security-02`) so the plan is auditable.
+   Read the linked guideline file only when you need detail beyond the template's table; never fetch
+   guidelines from an external wiki or tracker — the airlie tiers live in `docs/wiki/qa/`. There is no
+   separate backend-acceptance or mobile/detox tier in this repo: a service behaviour is functional (through
+   the real entry point), a UI behaviour is component or e2e.
+4. **Place the tests.** Map every planned case to the airlie layout below; discover the neighbouring files
+   first and match their naming. "Everything in the correct location" is part of the deliverable.
+
+   | Tier | Location | Runner |
+   |------|----------|--------|
+   | unit | `tests/unit/test_*.py` | `task test:unit` (CI budget: `AIRLIE_TEST_BUDGET_MS=1000`) |
+   | functional | `tests/functional/test_*.py` | `task test:functional` |
+   | contract | `tests/contract/test_*.py` | `task test:contract` |
+   | integration | `tests/integration/test_*.py` | `task test:integration` — justify per `integration-01` |
+   | e2e | `tests/e2e/test_*.py` (pytest-playwright, Chromium) | `task test:e2e` — critical journeys only, per `e2e-01` |
+   | component | `web/src/**/*.test.ts` (vitest, colocated with the component) | `task web:gate` |
+   | visual-regression | no dedicated runner — e2e evidence/screenshots only; do not invent one | `task test:e2e` |
+   | mutation | enrolment via `task mutate:changed` / `task mutate:local` | `task mutate:changed` |
+   | ai-skill | `evals/**` | the eval harness the story names |
+   | accessibility, performance, security | the layer they verify (component/e2e, unit/functional) | as above |
 5. **Find the gaps.** Note what existing tests already cover and what is missing, so the plan adds rather than
    duplicates.
 6. **Write the notes.** Default location is `qa/kickoff-notes/<story-slug>.md` (create the directory if
@@ -46,36 +62,111 @@ has not changed, update them rather than starting over.
 
 ## Kickoff notes template
 
+Write the notes in this shape, filling every section. Delete guideline/skill rows and per-tier subsections
+for tiers not recommended for this story; never leave a placeholder, a `[…]` bracket, or a tier you have
+not decided on. Gherkin is a planning aid only — this repo has no `.feature` runner, so each scenario
+becomes a pytest or vitest case at the mapped location.
+
 ```markdown
 # QA kickoff notes — <story slug>
 
-_Date: <date> · Base: <base ref> · Branch: <branch> · Story source: <where the AC came from>_
+_Date: <date> · Base: <base ref> · Branch: <branch> · Story source: <where the AC came from, verbatim source>_
 
-## Story & acceptance criteria
-<the criteria, quoted verbatim, each with its source>
+## Linked materials
+- **Project context**: <specs/requirements; standards are cited in the table below, not fetched>
+- **Acceptance criteria**: <quoted verbatim, each with its source — never paraphrased or invented>
+- **Designs**: <links and design context — screens/states to cover in automation; "none" if backend-only>
+- **Repo / existing tests**: <repo path; files found and what they already cover>
 
-## Delta summary
-<base ref, files changed, behaviours introduced or changed — from the git delta>
+## Testing context
+- **Done criteria**: the AGENTS.md gate, in order from the repo root — `uv sync --frozen` ·
+  `uv run ruff check .` · `uv run ruff format --check .` · `uv run mypy` ·
+  `AIRLIE_TEST_BUDGET_MS=1000 uv run pytest -q -n auto --maxprocesses 8` · `task web:gate`;
+  plus `task test:quarantine` if any test is quarantined. Name the layer stages the story needs
+  (`task test:unit|functional|contract|integration|e2e`) — the default pytest run excludes `live`/`e2e`.
+- **Layers**: <recommended tiers from the table below, mapped to `tests/<layer>/` / `web/src/**/*.test.ts`>
+- **Mocking**: <dependency strategy — functional: real entry point, external deps doubled; unit: fakes at
+  architectural seams; e2e: no in-stack mocking, per `e2e-02`>
 
-## Mental model & risk areas
-<what the change actually does; surfaces touched; risk areas and why they matter>
+## Guidelines & skills (by test type)
+
+| Test type | airlie guideline | Skill (this repo) |
+|-----------|------------------|-------------------|
+| Unit | `docs/wiki/qa/unit.md` | **create-unit-tests** |
+| Functional | `docs/wiki/qa/functional.md` | **create-functional-tests** |
+| Contract | `docs/wiki/qa/contract.md` | **create-contract-tests** |
+| Integration | `docs/wiki/qa/integration.md` | **create-integration-tests** |
+| E2E | `docs/wiki/qa/e2e.md` | **create-e2e-tests** |
+| Component | `docs/wiki/qa/component.md` | **create-component-tests** |
+| Visual regression | `docs/wiki/qa/visual-regression.md` | **create-visual-regression-tests** |
+| Mutation | `docs/wiki/qa/mutation.md` | **create-mutation-tests** |
+| AI skill / prompt | `docs/wiki/qa/ai-skill.md` | **create-ai-skill-tests** |
+| Accessibility | `docs/wiki/qa/accessibility.md` | **create-accessibility-tests** |
+| Performance | `docs/wiki/qa/performance.md` | **create-performance-tests** |
+| Security | `docs/wiki/qa/security.md` | **create-security-tests** |
+| Pre-push alignment | `docs/wiki/qa/basic-kickoff-check.md` | **basic-kickoff-check** |
+
+Cite a keyed rule (e.g. `functional-04`, `security-02`) wherever a specific rule drives a recommendation.
+
+## Test cases (Gherkin)
+
+    Feature: <feature>
+      @AC-1
+      Scenario: <behaviour>
+        Given <state>
+        When <action>
+        Then <observable outcome>
+
+- **Maps to test layers**: <one line per layer — which scenarios become which test files>
 
 ## Test plan
-<one subsection per tier that applies; omit tiers that do not, with a one-line reason>
 
-### <tier> — applies / not
+### <tier> — applies
+- Guideline / skill: <`docs/wiki/qa/<tier>.md` / **create-<tier>-tests**>
 - Required cases: <happy path, edge, error, auth, …>
 - File locations: <concrete test file paths>
 - Existing coverage: <what is already tested>
 - Gaps: <what is missing and must be added>
 - Rules: <keyed rule citations, e.g. functional-04, security-02>
 
-## Explicitly not tested
-<what is out of scope for this story and why — e.g. covered at a lower tier, no behaviour change>
+<one subsection per applicable tier, in the order above>
 
-## Coverage checklist
-<the per-tier quick-reference items that apply to this story>
+## Test coverage matrix
+
+| AC # | Existing coverage | Needed (new or update) | Test type & location |
+|------|-------------------|------------------------|----------------------|
+| 1 | <file — what it covers, or "None"> | <scenario `@AC-1`> | <tier> — <concrete path> |
+
+- **CI done when**: <matrix rows green in the gate above; manual exceptions executed once before merge, if any>
+
+## Automated testing
+- **Test types**: <one line, with guideline + skill per type>
+- **New / updated files**: <specific paths — not generic patterns>
+- **Pipeline**: <gate and layer stages to run, e.g. `AIRLIE_TEST_BUDGET_MS=1000 uv run pytest …`, `task test:e2e`, `task web:gate`>
+- **Unit budget**: new unit tests under the 1000 ms CI budget, or quarantined in `tests/unit/quarantine.toml`
+  with a `slow:` / `clock:` reason — never silently slow.
+- **Out of scope**: <e.g. "Integration — not high enough risk for this story">
+
+## Manual tests (exceptions only)
+
+<Omit this section if everything is automated.>
+
+### <Test name> (AC #N)
+- **Preconditions**: …
+- **Steps**: 1. … 2. …
+- **Expected result**: …
+
+## Pitfalls / risks
+- <2–5 story-specific bullets>
 ```
+
+## Delta summary & mental model
+
+Before writing the notes, record in your working notes (not necessarily in the file): the base ref, files
+changed, and behaviours introduced or changed from the git delta, and the mental model — surfaces touched
+(HTTP routes, UI components, CLI, data/store, prompts/skills, integrations) and risk areas (auth, PII,
+migrations, third-party calls, concurrency). Fold the risk areas into **Testing context** and **Pitfalls /
+risks**; fold the delta into **Repo / existing tests**.
 
 ## Report
 
@@ -86,5 +177,8 @@ the tiers that apply, the largest gap, and anything the developer must decide be
 
 - Never invent acceptance criteria. If the story is ambiguous, ask — do not plan against a guess.
 - Never assume a tracker, wiki or any specific tool. Take inputs from what the developer provides.
+- Airlie only: cite `docs/wiki/qa/` guidelines and the `create-*-tests` skills above — never ProdEng,
+  Confluence, Detox, or a separate acceptance tier (backend acceptance is functional, UI is component/e2e),
+  and never a `.feature` runner this repo does not have.
 - Cite keyed rules for every requirement; an uncited requirement is an opinion, not a plan.
 - The plan is a starting point, not a contract: it is refined as the code and the story become clear.
