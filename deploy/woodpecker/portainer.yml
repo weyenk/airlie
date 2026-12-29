@@ -1,0 +1,65 @@
+# Woodpecker CI as a Portainer stack (endpoint 3), replacing the old
+# `docker compose up -d` setup. Create it from this file's content with the
+# secrets as stack Env (see README): Portainer writes them to stack.env next
+# to the compose file, and each service loads them via env_file: stack.env
+# (Env entries alone are not injected into containers). The trigger image
+# must be pre-built on the NAS: `docker build -t woodpecker-trigger:latest
+# -f deploy/woodpecker/trigger.Dockerfile deploy/woodpecker/`.
+services:
+  server:
+    image: woodpeckerci/woodpecker-server:v3
+    container_name: woodpecker-server
+    restart: unless-stopped
+    # Host networking: bridge containers on this NAS cannot egress to
+    # github.com:443, so the OAuth token exchange times out.
+    network_mode: host
+    env_file:
+      - stack.env
+    environment:
+      WOODPECKER_HOST: http://woodpecker.home.arpa
+      WOODPECKER_GITHUB: "true"
+      WOODPECKER_ADMIN: weyenk
+      WOODPECKER_OPEN: "false"
+      WOODPECKER_REPO_OWNERS: weyenk
+      WOODPECKER_SERVER_ADDR: "0.0.0.0:18093" # web UI + API, via Caddy
+      WOODPECKER_GRPC_ADDR: "0.0.0.0:9000" # agent gRPC
+    volumes:
+      # Bind mount (was the woodpecker_woodpecker-data named volume; contents
+      # were copied here before the cutover so the SQLite DB survives).
+      - /volume1/Docker/woodpecker/data:/var/lib/woodpecker
+
+  agent:
+    image: woodpeckerci/woodpecker-agent:v3
+    container_name: woodpecker-agent
+    restart: unless-stopped
+    env_file:
+      - stack.env
+    environment:
+      WOODPECKER_SERVER: host.docker.internal:9000
+      WOODPECKER_MAX_WORKFLOWS: "1"
+      WOODPECKER_BACKEND: docker
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - server
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Bind mount (was the woodpecker_woodpecker-agent-conf named volume).
+      - /volume1/Docker/woodpecker/agent-conf:/etc/woodpecker
+
+  trigger:
+    image: woodpecker-trigger:latest
+    container_name: woodpecker-trigger
+    restart: unless-stopped
+    # Host networking: bridge containers on this NAS cannot reach the
+    # internet (GitHub API times out); host networking can.
+    network_mode: host
+    env_file:
+      - stack.env
+    environment:
+      WOODPECKER_URL: http://127.0.0.1:18093
+    depends_on:
+      - server
+    volumes:
+      # Bind mount (was the woodpecker_woodpecker-trigger-state named volume).
+      - /volume1/Docker/woodpecker/trigger-state:/state

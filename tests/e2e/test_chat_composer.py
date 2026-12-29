@@ -227,7 +227,7 @@ def test_typing_a_slash_shows_the_menu_and_a_story_command_sends_its_skill(
     evidence.expect(
         app_page.get_by_text("No command matches"), "a prefix nothing matches says so"
     ).to_be_visible()
-    box.fill("/st")
+    box.fill("/sto")  # /st matches story, studio-help and studio-mode; /sto is story alone
     evidence.expect(menu.get_by_role("option"), "the menu narrows as you type").to_have_count(1)
     menu.get_by_role("option", name="/story").click()
     evidence.expect(box, "choosing it fills the box").to_have_value("/story ")

@@ -8,6 +8,7 @@ failure, so the pipeline can carry every stage before every stage has tests."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +35,20 @@ def mac_only() -> list[str]:
     return [str(ROOT / "tests" / "unit" / t) for t in (*MAC_ONLY, *MAC_ONLY_TESTS)]
 
 
+def pytest_env() -> dict[str, str]:
+    """The checkout's own src/ on PYTHONPATH, so a layer imports airlie wherever the checkout lives.
+
+    The test image's venv records the editable airlie install at the path it was built at (/src/src — the
+    local mount point); a checkout anywhere else (Woodpecker mounts it at /woodpecker/src) would import
+    nothing. PYTHONPATH entries precede site-packages, so the checkout's src wins in every place a layer runs.
+    """
+    env = os.environ.copy()
+    src = str(ROOT / "src")
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = src if not existing else f"{src}{os.pathsep}{existing}"
+    return env
+
+
 def main(argv: list[str]) -> int:
     if not argv or argv[0] not in LAYERS:
         print(f"usage: run_layer.py {{{'|'.join(LAYERS)}}} [--mac-only] [pytest args]", file=sys.stderr)
@@ -48,7 +63,7 @@ def main(argv: list[str]) -> int:
         rest = [a for a in rest if a != "--mac-only"]
         targets = mac_only()
     cmd = [sys.executable, "-m", "pytest", *targets, *LAYER_ARGS.get(layer, []), *rest]
-    return subprocess.run(cmd, cwd=ROOT, check=False).returncode
+    return subprocess.run(cmd, cwd=ROOT, check=False, env=pytest_env()).returncode
 
 
 if __name__ == "__main__":

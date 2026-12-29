@@ -1,0 +1,49 @@
+# Prod pipeline: triggered by deploy/woodpecker/trigger.py as a manual
+# pipeline for main. The merge to main is the gate — this never runs for
+# PRs. Builds the release image locally and deploys it to prod (Portainer
+# stack 16) via deploy/woodpecker/deploy.py.
+#
+# The branch is the gate, not a variable: only a manual run on main matches,
+# so selecting this workflow on a PR branch is rejected instead of deploying
+# prod. Start it from the UI with the workflow left on "All" — picking this
+# one alone drops the ci dependency at the bottom and is rejected.
+when:
+  - event: manual
+    evaluate: 'CI_COMMIT_BRANCH == "main"'
+
+steps:
+  - name: build
+    image: docker:cli
+    commands:
+      # The homenet NAS kernel SIGKILLs apk's trigger scripts; --no-scripts skips them (same fix as the deploy step).
+      - apk add --no-cache --no-scripts curl >/dev/null
+      - curl -fsSL https://astral.sh/uv/install.sh | sh
+      - export PATH="$HOME/.local/bin:$PATH"
+      - uv build
+      - export TAG="airlie-handbuild-$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-8):latest"
+      # Each step is a fresh container; only the per-workflow volume persists, so
+      # the tag crosses to deploy-prod in a file in the checkout, not /tmp.
+      - echo "$TAG" > .prod-tag
+      - docker buildx build --load -f ops/release/Containerfile --build-arg "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" --build-arg "REVISION=$CI_COMMIT_SHA" -t "$TAG" .
+    volumes:
+      - &docker-sock /var/run/docker.sock:/var/run/docker.sock
+
+  - name: deploy-prod
+    image: docker:cli
+    depends_on: [build]
+    environment:
+      PORTAINER_API_KEY:
+        from_secret: portainer_api_key
+    commands:
+      # The homenet NAS kernel SIGKILLs apk's trigger scripts; python3 needs none of them.
+      - apk add --no-cache --no-scripts python3 >/dev/null
+      - python3 deploy/woodpecker/deploy.py prod "$(cat .prod-tag)"
+    volumes:
+      - *docker-sock
+      # Read-only: deploys go through the Portainer API, never this file.
+      - /volume1/Docker/PortainerCE/data/compose/16:/volume1/Docker/PortainerCE/data/compose/16:ro
+
+depends_on:
+  - ci
+
+concurrency: 1

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 
 import pytest
@@ -104,3 +105,23 @@ def test_functional_and_contract_layers_run_serially(tmp_path: Path, monkeypatch
     for layer in ("functional", "contract"):
         cmd = _ran(layer, ["-q"], tmp_path, monkeypatch)
         assert "-n" not in cmd
+
+
+def test_pytest_runs_with_the_checkout_src_on_pythonpath(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # The test image's editable airlie install points at the path the image was built
+    # at (/src/src, the local mount point); a checkout anywhere else — Woodpecker mounts
+    # it at /woodpecker/src — imports nothing unless the layer puts its own src first.
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text("")
+    monkeypatch.setattr(rl, "ROOT", tmp_path)
+    seen: dict[str, object] = {}
+
+    def fake_run(cmd: list[str], **kwargs: object) -> object:
+        seen.update(kwargs)
+        return type("Done", (), {"returncode": 0})()
+
+    monkeypatch.setattr(rl.subprocess, "run", fake_run)
+    assert rl.main(["unit"]) == 0
+    env = seen["env"]
+    assert isinstance(env, dict)
+    assert str(tmp_path / "src") in env["PYTHONPATH"].split(os.pathsep)  # type: ignore[union-attr]
