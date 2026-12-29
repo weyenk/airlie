@@ -1749,6 +1749,38 @@ class TestDispatchedByKind:
         )
         assert bot.sent[0][1].startswith("airlie over telegram")
 
+    def test_a_mention_prefix_does_not_smuggle_a_private_command_into_a_group(self, tmp_path: Path) -> None:
+        # `@airlie_bot /where` is addressed, but once the mention is stripped it is a private-only
+        # command, so the group gets the refusal — not the locations listing.
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": -5, "type": "group"},
+                    "text": "@airlie_bot /where",
+                }
+            },
+        )
+        assert [text for _, text, _ in bot.sent] == ["That only works in a private chat with the bot."]
+
+    def test_a_command_addressed_to_another_bot_is_left_alone(self, tmp_path: Path) -> None:
+        bot = TestDispatchedByKind._Bot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": -5, "type": "group"},
+                    "text": "/help@other_bot",
+                }
+            },
+        )
+        assert bot.sent == []
+
     def test_a_repository_task_has_no_preview(self, tmp_path: Path) -> None:
         import asyncio
 

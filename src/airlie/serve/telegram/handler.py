@@ -201,6 +201,10 @@ def group_address(update: Update, username: str) -> Update | None:
     if update.sender_is_bot or update.callback_data or update.topic_service or update.topic_name:
         return update
     if update.text.startswith("/"):  # the same test `_route` uses to reach a command
+        # A command addressed to another bot is not this bot's: `/help@other_bot` must not run here.
+        suffix = update.text.split(maxsplit=1)[0].partition("@")[2]
+        if suffix and (not username or suffix.lower() != username.lower()):
+            return None
         return update
     if not username:
         return None
@@ -284,6 +288,11 @@ class Handler:
                 # ends it whether or not the bot is addressed.
                 await bot2bot.reset_for_human(self.store, update.chat_id)
             addressed = await self._group_address(update)
+            if addressed is not None and needs_private_chat(addressed):
+                # Stripping a mention can reveal a leading-slash command the raw text hid:
+                # `@airlie_bot /link` passed the check above, so check again on the stripped text.
+                await self._refuse_outside_private(addressed)
+                return
             if addressed is not None:
                 await self._route(addressed)
         finally:
@@ -341,10 +350,17 @@ class Handler:
             # This bot's own inline card, sent into its own chat: the inline path answers it.
             return
         elif update.kind == "message" and update.sender_is_bot:
-            command = update.text.partition(" ")[0].partition("@")[0]
-            if command == "/link" and self._allowed_bot(update):
+            command, _, suffix = update.text.partition(" ")[0].partition("@")
+            if command == "/link" and self._allowed_bot(update) and not suffix:
                 # The one command a peer bot may run: without it no bot could ever be linked. In a
                 # group a bot has to address it, as /link@this_bot.
+                await self._command(update, account)
+            elif (
+                command == "/link"
+                and self._allowed_bot(update)
+                and suffix.lower() == (await self._bot_username()).lower()
+            ):
+                # Addressed to this bot by @suffix; a suffix naming another bot is not a link here.
                 await self._command(update, account)
             else:
                 await bot2bot.handle(

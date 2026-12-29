@@ -384,6 +384,15 @@ def test_a_command_a_tap_a_service_message_and_a_bot_pass_through_untouched() ->
     assert group_address(replace(GROUP, text=" /help"), "airlie_bot") is None
 
 
+def test_a_command_addressed_to_another_bot_is_not_this_bots() -> None:
+    # An @suffix naming another bot is not an address to this one, and an unknown username
+    # cannot settle which bot a suffix names, so both are dropped.
+    assert group_address(replace(GROUP, text="/help@other_bot"), "airlie_bot") is None
+    assert group_address(replace(GROUP, text="/help@airlie_bot"), "airlie_bot") is not None
+    assert group_address(replace(GROUP, text="/help@AIRLIE_BOT"), "airlie_bot") is not None
+    assert group_address(replace(GROUP, text="/help@airlie_bot"), "") is None
+
+
 def test_a_name_with_no_words_is_not_a_question_but_a_photo_still_is() -> None:
     assert group_address(replace(GROUP, text="@airlie_bot"), "airlie_bot") is None
     # addressed, but with nothing to read: a photo on its own is still a question
