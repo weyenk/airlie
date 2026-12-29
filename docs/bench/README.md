@@ -116,6 +116,50 @@ story never blocked and it reached review; `tries.why_not` says what kept it fro
 budgets say `first_try: true` prints those lines as its verdict. `bench:story-compare` shows `first_try` and
 each count side by side, changed or not.
 
+## Skill evals (`task bench:skill-eval`, from 2026-12-28)
+
+Does a SKILL.md-driven skill actually improve its output? The framework implements the
+[agentskills.io](https://agentskills.io/skill-creation/evaluating-skills) eval-driven loop through the
+Engine seam — the methodology is transcribed at `.qwen/skills/create-skill-evals/references/evaluating-skills.md`
+(that doc is authoritative; `src/airlie/bench/skill_eval.py` follows it, and
+`.qwen/skills/create-skill-evals/SKILL.md` is the agent-facing process). For eval *content* rules the QA
+tier governs — `docs/wiki/qa/ai-skill.md`'s keyed rules: typed criteria (ai-skill-03), safety evals for
+write-capable skills (ai-skill-08), pass-rate targets (ai-skill-05), red-first (ai-skill-07). One
+divergence is deliberate: ai-skill-02's evals.json carries description/input/typed criteria, while this
+framework reads the agentskills.io schema (prompt/expected_output/files/assertions) — same file, the
+framework's keys follow the grounding doc.
+
+A skill directory holds `SKILL.md` plus `evals/evals.json` (`skill_name` + `evals[]` of
+`id` / `prompt` / `expected_output` / `files` / `assertions` — assertions are written after the first round
+of outputs, per the methodology). One iteration runs every eval twice — `with_skill` (the whole SKILL.md as
+the system prompt) and `without_skill` (the baseline) — as a single completion each through the role's
+engine, grades the assertions with an LLM judge (the `judge` role, capped at 2048 tokens because the
+judge role's own 256 is for YES/NO admissions), and aggregates `benchmark.json`:
+
+```bash
+task bench:skill-eval -- skills/studio-stack/skills/deslop          # run + grade + aggregate, iteration N
+task bench:skill-eval -- <skill-dir> --no-grade                     # first round: run only, before assertions exist
+# …write assertions into evals/evals.json after seeing the outputs…
+task bench:skill-eval -- <skill-dir> --no-run --iteration N         # grade the existing iteration, aggregate
+```
+
+The workspace lands in `docs/bench/skill-evals/<skill>/iteration-N/` — a deviation from the source doc,
+which puts it beside the skill directory: `skills/studio-stack/` is a ported tree (`scripts/port_studio_stack.py`
+`rmtree`s its target), so anything authored inside it — including `evals/evals.json` — is lost on the next
+re-port. Keep evals for ported skills in a dedicated directory outside the tree, or accept the caveat.
+Within an iteration: `eval-<id>/<arm>/outputs/reply.md`, `request.json` (the transcript, for outlier
+analysis), `timing.json` (`total_tokens`, `duration_ms`), `grading.json` (per-assertion PASS/FAIL with
+evidence; the framework computes the summary and fails a PASS that quotes no evidence), and
+`benchmark.json` at the root (per-config means and the with/without delta — what the skill costs and what
+it buys). A `feedback.json` beside them holds the human's per-eval notes (empty string = looked fine);
+`--force` redoes runs and grading, and arms that already have a reply are skipped, so an iteration
+resumes.
+
+The limit to know before trusting a number: a single completion cannot execute tool-using skills, so those
+are graded on what the model *would do*, not on executed artifacts — fine for comparing skill versions and
+for prose-shaped skills, not a substitute for a harness run. The loop itself (run → assertions → grade →
+aggregate → human review → iterate, stop when feedback is consistently empty) is the skill's to drive.
+
 ## Method (`task bench`)
 
 - Prompt = a random nonce **first**, then repository text, sized to the target token count (the server's reported
