@@ -79,13 +79,15 @@ def test_e2e_builds_its_own_image_and_needs_the_docker_socket() -> None:
     ]
 
 
-def test_deploy_prod_step_runs_on_the_host_network() -> None:
-    # deploy.py's default PORTAINER_URL is the host loopback (127.0.0.1:19900).
-    # On the Woodpecker bridge that loopback is the step container's own, so the
-    # stack GET was refused (pipeline 26). Host networking makes the default
-    # reachable; the docker-socket mount is unaffected.
+def test_deploy_prod_step_gets_the_portainer_url_from_a_secret() -> None:
+    # deploy.py's default PORTAINER_URL is the host loopback (127.0.0.1:19900);
+    # on the Woodpecker bridge that loopback is the step container's own, so the
+    # stack GET was refused (pipeline 26). The NAS address comes from a repo
+    # secret (a real endpoint never goes in git); network_mode: host is gated
+    # behind a trusted repo by the workflow linter, so it is not an option.
     deploy = next(s for s in _steps("prod.yml") if s["name"] == "deploy-prod")
-    assert deploy["network_mode"] == "host"
+    assert deploy["environment"]["PORTAINER_URL"] == {"from_secret": "portainer_url"}
+    assert "network_mode" not in deploy
 
 
 def test_preview_and_prod_wait_for_ci() -> None:
