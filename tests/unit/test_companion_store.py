@@ -15,6 +15,8 @@ import pytest
 from pydantic import SecretStr
 
 from airlie.companion.store import (
+    NO_SEQ,
+    TRUST,
     Actor,
     CompanionError,
     CompanionStore,
@@ -42,12 +44,13 @@ class FakeConnection:
     def __init__(self) -> None:
         self.identities: dict[tuple[str, str], str] = {}
         self.memory: dict[tuple[str, str], bytes] = {}
+        self.knowledge: dict[str, dict[str, object]] = {}
         self.statements: list[str] = []
         self.closed = False
 
     def execute(self, sql: str, params: tuple = ()) -> FakeCursor:
         self.statements.append(sql)
-        if sql.startswith("create table"):
+        if sql.startswith(("create table", "create extension", "create index")):
             return FakeCursor()
         if "from identities where channel" in sql and sql.startswith("select"):
             owner = self.identities.get((params[0], params[1]))
@@ -68,6 +71,68 @@ class FakeConnection:
         if "select key from memory" in sql:
             keys = sorted(k for (owner, k) in self.memory if owner == params[0])
             return FakeCursor([(key,) for key in keys])
+        if sql.startswith("insert into knowledge"):
+            row = dict(
+                zip(
+                    (
+                        "id",
+                        "owner",
+                        "text",
+                        "kind",
+                        "source",
+                        "trust",
+                        "source_thread",
+                        "source_seq",
+                        "origin_chat",
+                        "origin_thread",
+                        "embedding",
+                    ),
+                    params,
+                    strict=True,
+                )
+            )
+            self.knowledge[str(row["id"])] = row
+            return FakeCursor(rowcount=1)
+        if sql.startswith("select id, text, kind, source, trust, coalesce"):
+            # The fused search. The fake ranks by plain text overlap — it proves owner filtering
+            # and the return shape, not Postgres's ranking (the real server proves that).
+            owner, limit, query = params[1], params[-1], str(params[0]).lower()
+            words = query.split()
+            scored = []
+            for row in self.knowledge.values():
+                if row["owner"] != owner:
+                    continue
+                text = str(row["text"]).lower()
+                score = float(query in text) + 0.5 * float(any(w in text for w in words))
+                scored.append((row, score))
+            scored.sort(key=lambda pair: (-pair[1], str(pair[0]["id"])))
+            return FakeCursor(
+                [(r["id"], r["text"], r["kind"], r["source"], r["trust"], s) for r, s in scored[:limit]]
+            )
+        if sql.startswith("select id, text, kind, source, trust from knowledge"):
+            owner = str(params[0])
+            kind = str(params[1]) if len(params) == 3 else ""
+            limit = int(params[-1])
+            rows = [r for r in reversed(list(self.knowledge.values())) if r["owner"] == owner]
+            if kind:
+                rows = [r for r in rows if r["kind"] == kind]
+            return FakeCursor(
+                [(r["id"], r["text"], r["kind"], r["source"], r["trust"]) for r in rows[:limit]]
+            )
+        if sql.startswith("delete from knowledge"):
+            row = self.knowledge.get(str(params[1]))
+            if row is not None and row["owner"] == params[0]:
+                del self.knowledge[str(params[1])]
+                return FakeCursor(rowcount=1)
+            return FakeCursor(rowcount=0)
+        if sql.startswith("select coalesce(max(source_seq)"):
+            no_seq, owner, thread = params
+            seqs = [
+                int(r["source_seq"])
+                for r in self.knowledge.values()
+                if r["owner"] == owner and r["source_thread"] == thread
+            ]
+            return FakeCursor([(max(seqs) if seqs else int(no_seq),)])
         raise AssertionError(f"unexpected SQL: {sql}")
 
     def close(self) -> None:
@@ -79,9 +144,14 @@ def store() -> tuple[CompanionStore, FakeConnection]:
     return CompanionStore(connect=lambda: conn), conn
 
 
-def test_init_creates_both_tables() -> None:
+def test_init_creates_the_tables_and_their_extensions() -> None:
     _, conn = store()
-    assert len([s for s in conn.statements if s.startswith("create table")]) == 2
+    assert len([s for s in conn.statements if s.startswith("create table")]) == 3
+    # The hybrid search's two extensions: pgvector for the vector column, pg_trgm for the trigram
+    # index. Plain postgres:16 refuses the first — the loud failure a store without its schema
+    # must have.
+    assert any(s == "create extension if not exists vector" for s in conn.statements)
+    assert any(s == "create extension if not exists pg_trgm" for s in conn.statements)
 
 
 def test_resolve_is_none_until_bound_and_channels_stay_separate() -> None:
@@ -233,3 +303,78 @@ def test_every_owner_scoped_statement_filters_on_owner() -> None:
             assert "owner" in sql, sql
             if not sql.lstrip().startswith("insert"):
                 assert "owner = %s" in sql, sql
+
+
+def test_knowledge_is_per_owner_and_trust_comes_from_the_source() -> None:
+    """F4: the trust level is derived from the source in the store, never taken from a caller —
+    a digest row cannot arrive wearing a user-stated level, and a vector of the wrong width is
+    refused rather than stored and ranked as noise."""
+    conn = FakeConnection()
+    s = CompanionStore(connect=lambda: conn, dims=3)
+    noah, ashley = Actor("noah"), Actor("ashley")
+    kid = s.add_knowledge(noah, "Noah is vegetarian", "fact", "user-stated", vector=[0.1, 0.2, 0.3])
+    s.add_knowledge(ashley, "Ashley swims mornings", "fact", "user-stated", vector=[0.4, 0.5, 0.6])
+    assert conn.knowledge[kid]["trust"] == TRUST["user-stated"]
+    with pytest.raises(CompanionError):
+        s.add_knowledge(noah, "too wide", "fact", "digest", vector=[0.1, 0.2])
+    with pytest.raises(ValueError):
+        s.add_knowledge(noah, "invented source", "fact", "the-model-decided")
+    hits = s.search(noah, "vegetarian")
+    assert [h.text for h in hits] == ["Noah is vegetarian"]  # Ashley's row never surfaces
+    assert hits[0].source == "user-stated" and hits[0].trust == TRUST["user-stated"]
+
+
+def test_search_with_a_vector_carries_the_cosine_branch_and_the_owner_predicate() -> None:
+    conn = FakeConnection()
+    s = CompanionStore(connect=lambda: conn, dims=3)
+    s.add_knowledge(Actor("noah"), "prefers the morning swim", "preference", "user-stated")
+    hits = s.search(Actor("noah"), "swim", k=3, vector=[0.1, 0.2, 0.3])
+    assert [h.text for h in hits] == ["prefers the morning swim"]
+    sql = conn.statements[-1]
+    assert "embedding <=> " in sql  # the vector branch ran
+    assert "owner = %s" in sql
+    with pytest.raises(CompanionError):
+        s.search(Actor("noah"), "swim", vector=[0.1, 0.2])
+
+
+def test_knowledge_through_is_the_thread_watermark() -> None:
+    """The watermark is max(source_seq) per thread — no extra state table (decision 2). A row
+    that covers no thread (an explicit remember) never lifts it."""
+    s, _ = store()
+    actor = Actor("noah")
+    assert s.knowledge_through(actor, "thread-1") == NO_SEQ
+    s.add_knowledge(actor, "first", "fact", "digest", source_thread="thread-1", source_seq=0)
+    s.add_knowledge(actor, "explicit", "note", "user-stated")
+    assert s.knowledge_through(actor, "thread-1") == 0
+    s.add_knowledge(actor, "second", "fact", "digest", source_thread="thread-1", source_seq=4)
+    assert s.knowledge_through(actor, "thread-1") == 4
+    assert s.knowledge_through(actor, "thread-2") == NO_SEQ
+
+
+def test_list_and_delete_knowledge() -> None:
+    s, _ = store()
+    actor = Actor("noah")
+    a = s.add_knowledge(actor, "first", "fact", "digest")
+    s.add_knowledge(actor, "second", "fact", "digest")
+    s.add_knowledge(actor, "a note", "note", "user-stated")
+    assert [h.text for h in s.list_knowledge(actor)] == ["a note", "second", "first"]
+    assert [h.text for h in s.list_knowledge(actor, kind="fact")] == ["second", "first"]
+    assert s.delete_knowledge(actor, a) is True
+    assert s.delete_knowledge(actor, a) is False
+    assert s.delete_knowledge(Actor("ashley"), a) is False  # another owner cannot delete it
+
+
+def test_the_knowledge_sql_carries_what_real_postgres_needs() -> None:
+    """The fake ranks by text overlap; real Postgres ranks by ts_rank, similarity and cosine
+    fused as reciprocal-rank sums. These are the clauses the fake cannot vouch for."""
+    s, conn = store()
+    actor = Actor("noah")
+    s.add_knowledge(actor, "text", "fact", "digest", source_thread="t", source_seq=1)
+    s.search(actor, "query", k=3)
+    joined = "\n".join(conn.statements)
+    assert "tsv tsvector generated always as (to_tsvector('english', text)) stored" in joined
+    assert "websearch_to_tsquery('english', %s)" in joined
+    assert "similarity(text, %s)" in joined and "text % %s" in joined
+    assert "sum(weight / (rank + 60.0))" in joined
+    assert "gin (text gin_trgm_ops)" in joined
+    assert "hnsw (embedding vector_cosine_ops)" in joined

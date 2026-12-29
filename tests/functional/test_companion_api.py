@@ -41,7 +41,7 @@ class FakeConnection:
         self.closed = False
 
     def execute(self, sql: str, params: tuple = ()) -> FakeCursor:
-        if sql.startswith("create table"):
+        if sql.startswith(("create table", "create extension", "create index")):
             return FakeCursor()
         if "from identities where channel" in sql and sql.startswith("select"):
             owner = self.identities.get((params[0], params[1]))

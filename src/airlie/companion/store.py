@@ -2,11 +2,12 @@
 
 This is the piece that used to live in a separate qwen-telegram stack as one Postgres database per
 person (`health_noah`, `health_ashley`) behind a Node bridge. Airlie owns it now, as rows in one
-database: `identities` maps any interface's external id to an airlie owner, and `memory` keeps
+database: `identities` maps any interface's external id to an airlie owner, `memory` keeps
 each owner's opaque bytea payloads under a key — the same shape the old `memory` table had, minus
-the chat id, which belongs to the interface that wrote it. Health samples and other Apple-shaped
-rows stay out until an airlie ingest path asks for them; the store is a key/value seam, not a
-health database.
+the chat id, which belongs to the interface that wrote it — and `knowledge` holds the durable
+per-owner facts the digest and the `remember` tool write, searched by full text, trigram and
+vector. Health samples and other Apple-shaped rows stay out until an airlie ingest path asks for
+them; the store is a key/value and knowledge seam, not a health database.
 
 The connection is injected behind a two-method protocol (the shape psycopg's `Connection.execute`
 already has), so tests exercise the SQL against a fake without a live Postgres.
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import os
 import threading
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -42,7 +44,58 @@ DDL = (
     "owner text not null, key text not null, payload bytea not null, "
     "updated timestamptz not null default now(), "
     "primary key (owner, key))",
+    # pgvector and pg_trgm: the hybrid search's two indexes. `create extension if not exists`
+    # needs the pgvector image (pgvector/pgvector:pg16) — plain postgres:16 refuses it, which is
+    # the loud, correct failure: a store that cannot build its schema must not run.
+    "create extension if not exists vector",
+    "create extension if not exists pg_trgm",
+    # The knowledge point: one durable fact per owner, the unit digest and remember both write.
+    # `text` is canonical — stored beside every index so a future ranker change never re-derives
+    # it. `source` + `trust` are F4's provenance ladder: trust is derived here from the source,
+    # never taken from a caller, so a digest row can never render as user-stated.
+    # `source_thread` + `source_seq` are the digest watermark (max(source_seq) per thread — no
+    # extra state table); NO_SEQ marks a row that covers no thread (an explicit remember).
+    # `origin_chat` / `origin_thread` are provenance only, never the scoping key (F5): a
+    # knowledge row's owner is always the sender's resolved owner, whatever chat it came from.
+    "create table if not exists knowledge ("
+    "id text not null, owner text not null, text text not null, kind text not null, "
+    "source text not null, trust int not null, "
+    "source_thread text not null, source_seq bigint not null, "
+    "origin_chat text not null, origin_thread text not null, "
+    "created timestamptz not null default now(), "
+    "tsv tsvector generated always as (to_tsvector('english', text)) stored, "
+    "embedding vector(768), "
+    "primary key (id))",
+    "create index if not exists knowledge_tsv_idx on knowledge using gin (tsv)",
+    "create index if not exists knowledge_trgm_idx on knowledge using gin (text gin_trgm_ops)",
+    "create index if not exists knowledge_hnsw_idx on knowledge using hnsw (embedding vector_cosine_ops)",
 )
+
+SOURCES = frozenset({"user-stated", "digest", "ingested", "peer", "tool"})
+"""Where a knowledge point came from (F4). `user-stated` is the person's own words; `digest` is
+compressed chat; `ingested` an outside feed; `peer` another agent; `tool` a tool's output."""
+
+TRUST = {"user-stated": 3, "digest": 2, "ingested": 2, "peer": 1, "tool": 1}
+"""The trust level each source carries: rendering and ranking read this, never the source name.
+A digest point is a summary of the conversation, not the person's exact words, so it never
+carries the level a user-stated point does."""
+
+NO_SEQ = -1
+"""The source_seq of a row that covers no thread (an explicit remember): below every real
+sequence number, so it never raises a thread's watermark."""
+
+
+@dataclass(frozen=True)
+class KnowledgeHit:
+    """One recalled knowledge point — the `Hit` shape (id, score, text) with the provenance a
+    recall render needs (F4): the source it came from and the trust that source carries."""
+
+    id: str
+    score: float
+    text: str
+    kind: str
+    source: str
+    trust: int
 
 
 class CompanionError(RuntimeError):
@@ -103,7 +156,7 @@ def open_companion(spec: CompanionSpec, env: Mapping[str, str] | None = None) ->
 
 
 class CompanionStore:
-    """Identity + memory for every interface, keyed by airlie owner."""
+    """Identity, memory and knowledge for every interface, keyed by airlie owner."""
 
     def __init__(
         self,
@@ -201,3 +254,159 @@ class CompanionStore:
             "select key from memory where owner = %s order by key", (actor.owner,)
         ).fetchall()
         return [str(row[0]) for row in rows]
+
+    # ---- knowledge: durable per-owner facts, searched three ways at once ----
+    def add_knowledge(
+        self,
+        actor: Actor,
+        text: str,
+        kind: str,
+        source: str,
+        *,
+        vector: list[float] | None = None,
+        source_thread: str = "",
+        source_seq: int = NO_SEQ,
+        origin_chat: str = "",
+        origin_thread: str = "",
+    ) -> str:
+        """One knowledge point for the actor; returns its id.
+
+        The source is validated against SOURCES and its trust derived from TRUST here, never
+        taken from the caller (F4): a digest row cannot arrive wearing a user-stated level. A
+        vector of any width other than `companion.embeddings.dims` is refused, not stored — a
+        mismatched vector ranked as memory is worse than no vector (lexical search still works).
+        """
+        self._require(("text", "kind", "source"), text, kind, source)
+        if source not in SOURCES:
+            raise ValueError(f"source must be one of {', '.join(sorted(SOURCES))}, got {source!r}")
+        if vector is not None and self._dims is not None and len(vector) != self._dims:
+            raise CompanionError(
+                f"an embedding of width {len(vector)} does not match companion.embeddings.dims "
+                f"({self._dims}); refusing to store it"
+            )
+        knowledge_id = uuid.uuid4().hex
+        literal = None if vector is None else "[" + ",".join(repr(float(x)) for x in vector) + "]"
+        self._execute(
+            "insert into knowledge (id, owner, text, kind, source, trust, source_thread, "
+            "source_seq, origin_chat, origin_thread, embedding) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector)",
+            (
+                knowledge_id,
+                actor.owner,
+                text,
+                kind,
+                source,
+                TRUST[source],
+                source_thread,
+                source_seq,
+                origin_chat,
+                origin_thread,
+                literal,
+            ),
+        )
+        return knowledge_id
+
+    def search(
+        self,
+        actor: Actor,
+        query: str,
+        k: int = 8,
+        vector: list[float] | None = None,
+    ) -> list[KnowledgeHit]:
+        """Hybrid search over the actor's knowledge: full text, trigram tolerance and — when a
+        `vector` is given — cosine similarity, fused as reciprocal-rank sums (weight 1.0 for FTS
+        and vector, 0.5 for trigram, rank floor 60), so the three scores never fight over scale.
+        Without a vector the two lexical branches still run: a deployment with no embedding
+        endpoint keeps working, just less semantically."""
+        query = query.strip()
+        if not query or k < 1:
+            return []
+        if vector is not None and self._dims is not None and len(vector) != self._dims:
+            raise CompanionError(
+                f"an embedding of width {len(vector)} does not match companion.embeddings.dims "
+                f"({self._dims}); refusing to search with it"
+            )
+        branches = [
+            "select id, 1.0 as weight, row_number() over ("
+            "order by ts_rank(tsv, websearch_to_tsquery('english', %s)) desc, id) as rank "
+            "from knowledge where owner = %s and tsv @@ websearch_to_tsquery('english', %s)",
+            "select id, 0.5 as weight, row_number() over ("
+            "order by similarity(text, %s) desc, id) as rank "
+            "from knowledge where owner = %s and text % %s",
+        ]
+        params: list[Any] = [query, actor.owner, query, query, actor.owner, query]
+        if vector is not None:
+            branches.append(
+                "select id, 1.0 as weight, row_number() over ("
+                "order by embedding <=> %s::vector, id) as rank "
+                "from knowledge where owner = %s and embedding is not null"
+            )
+            literal = "[" + ",".join(repr(float(x)) for x in vector) + "]"
+            params += [literal, actor.owner]
+        params.append(k)
+        sql = (
+            "select id, text, kind, source, trust, "
+            "coalesce(sum(weight / (rank + 60.0)), 0.0) as score from ("
+            + " union all ".join(branches)
+            + ") fused group by id order by score desc, id limit %s"
+        )
+        rows = self._execute(sql, tuple(params)).fetchall()
+        return [
+            KnowledgeHit(
+                id=str(row[0]),
+                score=float(row[5]),
+                text=str(row[1]),
+                kind=str(row[2]),
+                source=str(row[3]),
+                trust=int(row[4]),
+            )
+            for row in rows
+        ]
+
+    def list_knowledge(self, actor: Actor, *, kind: str = "", limit: int = 50) -> list[KnowledgeHit]:
+        """The actor's newest points, kind empty listing every kind. Score is 0.0: listing is
+        not ranking, and the shape stays one so a renderer never branches."""
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        where = "owner = %s"
+        params: list[Any] = [actor.owner]
+        if kind.strip():
+            where += " and kind = %s"
+            params.append(kind.strip())
+        params.append(limit)
+        rows = self._execute(
+            f"select id, text, kind, source, trust from knowledge where {where} "
+            "order by created desc, id limit %s",
+            tuple(params),
+        ).fetchall()
+        return [
+            KnowledgeHit(
+                id=str(row[0]),
+                score=0.0,
+                text=str(row[1]),
+                kind=str(row[2]),
+                source=str(row[3]),
+                trust=int(row[4]),
+            )
+            for row in rows
+        ]
+
+    def delete_knowledge(self, actor: Actor, knowledge_id: str) -> bool:
+        """Drop one of the actor's points by id; True when a row was removed."""
+        self._require(("id",), knowledge_id)
+        return (
+            self._execute(
+                "delete from knowledge where owner = %s and id = %s", (actor.owner, knowledge_id)
+            ).rowcount
+            > 0
+        )
+
+    def knowledge_through(self, actor: Actor, source_thread: str) -> int:
+        """The digest watermark for a thread: the greatest source_seq digested so far, NO_SEQ when
+        nothing has. The watermark is max(source_seq) per thread — no extra state table, and a
+        restart resumes where the last pass ended (decision 2)."""
+        row = self._execute(
+            "select coalesce(max(source_seq), %s) from knowledge where owner = %s and source_thread = %s",
+            (NO_SEQ, actor.owner, source_thread),
+        ).fetchone()
+        return int(row[0]) if row is not None else NO_SEQ
