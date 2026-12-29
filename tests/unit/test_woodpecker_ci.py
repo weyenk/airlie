@@ -71,7 +71,12 @@ def test_e2e_builds_its_own_image_and_needs_the_docker_socket() -> None:
     assert e2e["image"] == "docker:cli"
     assert "/var/run/docker.sock:/var/run/docker.sock" in e2e["volumes"]
     assert any("ops/e2e/Containerfile" in cmd for cmd in e2e["commands"])
-    assert "docker run --rm airlie-e2e" in e2e["commands"]
+    # Woodpecker has no per-step retry, so the step carries its own: one retry, only
+    # after a failure, so a flake costs minutes instead of a pipeline re-run.
+    assert e2e["commands"] == [
+        "docker buildx build --load -t airlie-e2e -f ops/e2e/Containerfile .",
+        "docker run --rm airlie-e2e || docker run --rm airlie-e2e",
+    ]
 
 
 def test_preview_and_prod_wait_for_ci() -> None:
