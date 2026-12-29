@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ from airlie.config.schema import (
 )
 from airlie.serve.telegram.app import parse_update
 from airlie.serve.telegram.clients import AirlieClient, AirlieHTTP, TelegramBot
-from airlie.serve.telegram.handler import Update
+from airlie.serve.telegram.handler import Update, group_address, in_a_group
 from airlie.serve.telegram.store import BusinessConnection, ManagedBot, TelegramStore, TopicChatRow
 
 BOT = "123:abc-token"
@@ -256,6 +257,7 @@ def test_plain_messages_still_parse_the_way_they_always_did() -> None:
     assert update.topic_name == ""
     assert update.sender_is_bot is False
     assert update.reply_to_message_id == 0
+    assert update.reply_to_sender_username == ""
     assert update.business_connection_id == ""
     assert update.business_rights == {}
     assert update.guest_query_id == ""
@@ -320,6 +322,110 @@ def test_a_topic_service_message_carries_the_topic_name() -> None:
     assert plain.topic_name == ""
 
 
+def test_a_reply_carries_the_username_of_whoever_it_replies_to() -> None:
+    update = parse_update(
+        {
+            "message": {
+                "from": {"id": 111},
+                "chat": {"id": -5, "type": "supergroup"},
+                "text": "and?",
+                "reply_to_message": {"message_id": 7, "from": {"id": 9, "username": "airlie_bot"}},
+            }
+        }
+    )
+    assert update is not None
+    assert update.reply_to_message_id == 7
+    assert update.reply_to_sender_username == "airlie_bot"
+
+
+# ---- the group gate: a group is answered only when the message is aimed at the bot ----
+
+GROUP = Update(telegram_user_id="111", chat_id="-5", chat_type="group", text="dinner?")
+
+
+def test_only_a_human_message_in_a_group_is_a_group_message() -> None:
+    assert in_a_group(GROUP) is True
+    assert in_a_group(replace(GROUP, chat_type="supergroup")) is True
+    assert in_a_group(replace(GROUP, chat_type="private")) is False
+    assert in_a_group(replace(GROUP, chat_type="")) is False  # Telegram always names one
+    assert in_a_group(replace(GROUP, kind="business_message")) is False
+    assert in_a_group(replace(GROUP, kind="inline_query")) is False
+
+
+def test_a_group_message_that_addresses_nobody_is_dropped() -> None:
+    assert group_address(GROUP, "airlie_bot") is None
+
+
+def test_an_address_is_answered_with_the_name_taken_out_of_it() -> None:
+    named = replace(GROUP, text="@Airlie_Bot what's for dinner")
+    kept = group_address(named, "airlie_bot")
+    assert kept is not None
+    assert kept.text == "what's for dinner"
+    # a name that merely starts with the bot's is another account, not this one
+    assert group_address(replace(GROUP, text="@airlie_bot2 go"), "airlie_bot") is None
+
+
+def test_a_reply_to_the_bots_own_message_is_an_address() -> None:
+    replied = replace(GROUP, reply_to_sender_username="airlie_bot")
+    assert group_address(replied, "airlie_bot") is replied
+    assert group_address(replace(GROUP, reply_to_sender_username="ashley"), "airlie_bot") is None
+
+
+def test_a_reply_sender_username_match_is_case_insensitive() -> None:
+    replied = replace(GROUP, reply_to_sender_username="Airlie_Bot")
+
+    assert group_address(replied, "airlie_bot") == replied
+
+
+def test_a_command_a_tap_a_service_message_and_a_bot_pass_through_untouched() -> None:
+    command = replace(GROUP, text="/help")
+    tap = replace(GROUP, callback_data="approve:tok")
+    service = replace(GROUP, topic_name="Launch chat")
+    peer = replace(GROUP, sender_is_bot=True)
+    assert group_address(command, "airlie_bot") is command
+    assert group_address(tap, "airlie_bot") is tap
+    assert group_address(service, "airlie_bot") is service
+    assert group_address(peer, "airlie_bot") is peer
+    # a leading space is not a command: `_route` reads " /help" as plain text, so the gate must too
+    assert group_address(replace(GROUP, text=" /help"), "airlie_bot") is None
+
+
+def test_a_command_addressed_to_another_bot_is_not_this_bots() -> None:
+    # An @suffix naming another bot is not an address to this one, and an unknown username
+    # cannot settle which bot a suffix names, so both are dropped.
+    assert group_address(replace(GROUP, text="/help@other_bot"), "airlie_bot") is None
+    assert group_address(replace(GROUP, text="/help@airlie_bot"), "airlie_bot") is not None
+    assert group_address(replace(GROUP, text="/help@AIRLIE_BOT"), "airlie_bot") is not None
+    assert group_address(replace(GROUP, text="/help@airlie_bot"), "") is None
+
+
+def test_a_name_with_no_words_is_not_a_question_but_a_photo_still_is() -> None:
+    assert group_address(replace(GROUP, text="@airlie_bot"), "airlie_bot") is None
+    # addressed, but with nothing to read: a photo on its own is still a question
+    silent = replace(GROUP, text="", reply_to_sender_username="airlie_bot")
+    assert group_address(silent, "airlie_bot") is None
+    assert group_address(replace(silent, photo_file_id="p1"), "airlie_bot") is not None
+
+
+@pytest.mark.parametrize(
+    "attachment",
+    [
+        {"photo_file_id": "p1"},
+        {"voice_file_id": "v1"},
+        {"document_file_id": "d1"},
+    ],
+    ids=["photo", "voice", "document"],
+)
+def test_an_addressed_attachment_without_words_is_a_question(attachment: dict[str, str]) -> None:
+    addressed = replace(GROUP, text="@airlie_bot", **attachment)
+
+    assert group_address(addressed, "airlie_bot") == replace(addressed, text="")
+
+
+def test_an_unknown_username_answers_nothing_in_a_group() -> None:
+    assert group_address(replace(GROUP, text="@airlie_bot go"), "") is None
+
+
 def test_update_construction_without_the_new_fields_keeps_their_defaults() -> None:
     update = Update(telegram_user_id="111", chat_id="222")
     assert update.kind == "message"
@@ -334,6 +440,7 @@ def test_update_construction_without_the_new_fields_keeps_their_defaults() -> No
     assert update.business_rights == {}
     assert update.sender_is_bot is False
     assert update.reply_to_message_id == 0
+    assert update.reply_to_sender_username == ""
 
 
 # ---- TelegramBot: the wire ----

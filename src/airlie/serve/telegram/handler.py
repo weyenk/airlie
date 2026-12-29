@@ -16,7 +16,7 @@ import shlex
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -119,6 +119,9 @@ class Update:
     """A forum_topic_created / forum_topic_edited service message, with or without a new name."""
     reply_to_text: str = ""
     """The text of the message this one replies to: what a guest summon is usually about."""
+    reply_to_sender_username: str = ""
+    """The @username of whoever sent the message being replied to: how a group tells a reply aimed at
+    this bot from a reply aimed at another account in it."""
     inline_message_id: str = ""
     """Names an inline answer so it can be edited: on a chosen result or a tap on its button."""
     chosen_result_id: str = ""
@@ -165,6 +168,52 @@ def needs_private_chat(update: Update) -> bool:
     if not update.text.startswith("/"):
         return False
     return update.text.split(maxsplit=1)[0].partition("@")[0].lower() in PRIVATE_COMMANDS
+
+
+def in_a_group(update: Update) -> bool:
+    """Whether an update is a human's message in a chat the bot shares with other people. An empty chat
+    type is not one: Telegram always names it, so only a hand-built update carries none."""
+    return update.kind == "message" and update.chat_type not in ("", "private")
+
+
+def addresses_bot(update: Update, username: str) -> bool:
+    """Whether a message is aimed at this bot rather than at the people in the chat around it: it
+    @names it, or it replies to one of the bot's own messages. A command is its own address and never
+    reaches here — `group_address` lets one through whatever the chat."""
+    if not username:
+        return False
+    if update.reply_to_sender_username.lower() == username.lower():
+        return True
+    return summon.mentions_bot(update.text, username)
+
+
+def group_address(update: Update, username: str) -> Update | None:
+    """What a group message is allowed to get: the update to answer, with the bot's own @mention taken
+    out of its text, or None when it must be left alone.
+
+    A group is a room where people talk to each other, so only a message aimed at the bot is answered —
+    everything else is dropped **in silence**, because a refusal would itself be a reply into the
+    conversation. A command, a tap, a topic service message, a bot sender and a business message pass
+    through untouched: a route in `_route` already decides for each of them. An empty username is the
+    bot's own name being unknown, and then nothing can be told as addressed to it."""
+    if not in_a_group(update):
+        return update
+    if update.sender_is_bot or update.callback_data or update.topic_service or update.topic_name:
+        return update
+    if update.text.startswith("/"):  # the same test `_route` uses to reach a command
+        # A command addressed to another bot is not this bot's: `/help@other_bot` must not run here.
+        suffix = update.text.split(maxsplit=1)[0].partition("@")[2]
+        if suffix and (not username or suffix.lower() != username.lower()):
+            return None
+        return update
+    if not username:
+        return None
+    if not addresses_bot(update, username):
+        return None
+    text = summon.strip_mention(update.text, username).strip()
+    if not text and not (update.photo_file_id or update.voice_file_id or update.document_file_id):
+        return None  # a name with no words is not a question
+    return replace(update, text=text) if text != update.text else update
 
 
 def _repo_names(listed: Any) -> list[str]:
@@ -232,10 +281,33 @@ class Handler:
         try:
             if needs_private_chat(update):
                 await self._refuse_outside_private(update)
-            else:
-                await self._route(update)
+                return
+            if update.kind == "message" and not update.sender_is_bot:
+                # A human speaking in a chat breaks any bot-to-bot chain running in it. Before the
+                # group gate, not after: the chain is about the room, so a human talking to each other
+                # ends it whether or not the bot is addressed.
+                await bot2bot.reset_for_human(self.store, update.chat_id)
+            addressed = await self._group_address(update)
+            if addressed is not None and needs_private_chat(addressed):
+                # Stripping a mention can reveal a leading-slash command the raw text hid:
+                # `@airlie_bot /link` passed the check above, so check again on the stripped text.
+                await self._refuse_outside_private(addressed)
+                return
+            if addressed is not None:
+                await self._route(addressed)
         finally:
             REPLY_TOPIC.reset(reset)
+
+    async def _group_address(self, update: Update) -> Update | None:
+        """`group_address` with the bot's own username fetched for it. A private chat and a non-message
+        kind never reach `getMe`: there is nothing to gate there, and a name is a call to Telegram."""
+        if not in_a_group(update):
+            return update
+        username = await self._bot_username()
+        if not username:
+            # `_bot_username` caches nothing on failure, so the next update asks again.
+            log.warning("group %s: getMe named no username; the message is not answered", update.chat_id)
+        return group_address(update, username)
 
     async def _refuse_outside_private(self, update: Update) -> None:
         if update.callback_data:
@@ -245,9 +317,6 @@ class Handler:
 
     async def _route(self, update: Update) -> None:
         account = self.store.account(update.telegram_user_id)
-        if update.kind == "message" and not update.sender_is_bot:
-            # A human speaking in a chat breaks any bot-to-bot chain running in it.
-            await bot2bot.reset_for_human(self.store, update.chat_id)
         if update.stopped_draft_id:
             await self._stop_generation(update, account)
         elif update.kind == "message" and (update.topic_service or update.topic_name):
@@ -281,10 +350,17 @@ class Handler:
             # This bot's own inline card, sent into its own chat: the inline path answers it.
             return
         elif update.kind == "message" and update.sender_is_bot:
-            command = update.text.partition(" ")[0].partition("@")[0]
-            if command == "/link" and self._allowed_bot(update):
+            command, _, suffix = update.text.partition(" ")[0].partition("@")
+            if command == "/link" and self._allowed_bot(update) and not suffix:
                 # The one command a peer bot may run: without it no bot could ever be linked. In a
                 # group a bot has to address it, as /link@this_bot.
+                await self._command(update, account)
+            elif (
+                command == "/link"
+                and self._allowed_bot(update)
+                and suffix.lower() == (await self._bot_username()).lower()
+            ):
+                # Addressed to this bot by @suffix; a suffix naming another bot is not a link here.
                 await self._command(update, account)
             else:
                 await bot2bot.handle(
