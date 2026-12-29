@@ -19,7 +19,7 @@ mp = importlib.util.module_from_spec(spec)
 sys.modules["migrate_apple_memory"] = mp  # dataclasses resolve the module through sys.modules
 spec.loader.exec_module(mp)
 
-from airlie.companion.store import CompanionStore  # noqa: E402
+from airlie.companion.store import Actor, CompanionStore  # noqa: E402
 
 
 class FakeCursor:
@@ -57,8 +57,8 @@ class DestConn:
         self.closed = False
 
     def execute(self, sql: str, params: tuple = ()) -> FakeCursor:
-        if sql.startswith("create table"):
-            return FakeCursor()
+        if sql.startswith(("create table", "create extension", "create index")):
+            return FakeCursor()  # the store's DDL, extensions and indexes included
         if "insert into memory" in sql:
             self.memory[(params[0], params[1])] = bytes(params[2])
             return FakeCursor(rowcount=1)
@@ -111,7 +111,7 @@ def test_empty_source_is_a_verified_zero() -> None:
 def test_verify_catches_a_destination_that_lost_a_row() -> None:
     rows = [(1, 111, b"payload")]
     store, conn = dest_store()
-    store.put_memory("u-1", "apple:1", mp.encode_envelope(111, b"tampered"))
+    store.put_memory(Actor("u-1"), "apple:1", mp.encode_envelope(111, b"tampered"))
     assert mp.verify_source(rows, store, "u-1")
     assert mp.verify_source(rows, store, "u-1")[0].startswith("u-1 apple:1:")
     assert conn.memory[("u-1", "apple:1")] == mp.encode_envelope(111, b"tampered")
@@ -150,4 +150,4 @@ def test_main_migrates_and_verifies_end_to_end(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(mp, "_open_source", lambda dsn: SourceConn([(1, 111, b"payload")]))
     env = {"AIRLIE_COMPANION_DSN": "dest", "NOAH_DSN": "src"}
     assert mp.main(["--source", "u-1:NOAH_DSN"], env=env) == 0
-    assert mp.decode_envelope(store.get_memory("u-1", "apple:1")) == ("111", b"payload")
+    assert mp.decode_envelope(store.get_memory(Actor("u-1"), "apple:1")) == ("111", b"payload")

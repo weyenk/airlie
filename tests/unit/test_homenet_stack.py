@@ -182,4 +182,6 @@ def test_service_mounts_the_local_config_override(service_name: str) -> None:
 def test_homenet_embeddings_endpoint_is_left_to_the_local_override() -> None:
     embeddings = stack_config()["companion"]["embeddings"]
 
-    assert embeddings == {"model": "Embedded"}
+    # The model and the key's env NAME are config, not endpoints: the base_url (the Studio's LAN
+    # address) is the one thing left to the box's airlie.local.yaml override, never in git.
+    assert embeddings == {"model": "Embedded", "api_key_env": "AIRLIE_WORKFLOW_API_KEY"}
