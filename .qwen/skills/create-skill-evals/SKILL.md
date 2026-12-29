@@ -39,16 +39,19 @@ Engine seam — `with_skill` (the whole SKILL.md as the system prompt) and `with
 single completion each, writes `outputs/reply.md`, `request.json` (the transcript) and `timing.json` per arm,
 grades assertions with an LLM judge into `grading.json` (the framework computes the summary and fails a PASS
 that quotes no evidence), and aggregates `benchmark.json` (per-config means and the with/without delta).
-`--no-grade` runs only, `--no-run --iteration N` grades an existing iteration, `--force` redoes, arms that
-already have a reply are skipped so an iteration resumes. What the framework does NOT do — authoring cases
+`--no-grade` runs only and writes no benchmark, `--no-run` grades the latest iteration (`--iteration N` for
+an older one), `--force` redoes, arms that already have a reply are skipped so an iteration resumes. What the
+framework does NOT do — authoring cases
 and assertions, pattern analysis, human review, skill edits — is yours.
 
 ## Process
 
 1. **Design test cases.** Write `evals/evals.json` inside the skill directory: `skill_name` plus 2–3 evals,
-   each with a realistic `prompt`, a human-readable `expected_output`, and optional `files`. Vary phrasing,
-   detail and formality; include at least one edge case (malformed input, unusual request, ambiguous
-   instruction). Start small — do not over-invest before the first round.
+   each with a **unique integer `id`** (required — the framework rejects the file without one, and `--only`
+   selects by it), a realistic `prompt`, a human-readable `expected_output`, and optional `files` (paths
+   resolved inside the skill directory). Vary phrasing, detail and formality; include at least one edge
+   case (malformed input, unusual request, ambiguous instruction). Leave `assertions` out for now — step 3
+   writes them. Start small — do not over-invest before the first round.
 2. **Run the first iteration.** `task bench:skill-eval -- <skill-dir> --no-grade` — the framework creates
    `iteration-1/`, runs both arms in clean single-shot contexts, and captures timing. Read the replies
    before writing any assertions.
@@ -70,8 +73,14 @@ and assertions, pattern analysis, human review, skill edits — is yours.
    and have it propose changes that generalize (no narrow patches), keep the skill lean, explain the why,
    and bundle helper scripts that runs keep reinventing into `scripts/`. Apply, rerun with
    `task bench:skill-eval -- <skill-dir>` (a fresh `iteration-N+1/`), grade, review with a human. Repeat.
-   For old-vs-new version comparison, snapshot the previous version (`cp -r <skill-dir> <workspace>/skill-snapshot/`)
-   and run the framework against the snapshot directory — its `with_skill` arm *is* the old version.
+
+   **Version-vs-version is not what this framework measures.** Both arms are fixed — `with_skill` and
+   `without_skill` — so every iteration compares the skill under test against *no skill at all*. The
+   grounding doc's snapshot-as-baseline recipe (write to `old_skill/` instead of `without_skill/`) is not
+   implemented here; do not claim a delta as "new versus old". To compare two versions, run the framework
+   twice — once against a snapshot of the old version (`cp -r <skill-dir> <workspace>/skill-snapshot/`)
+   and once against the new one — and compare the two `benchmark.json` pass rates by hand, remembering
+   that each run's own baseline is still "no skill".
 
 **Stop** when results satisfy the user, feedback is consistently empty, or iterations stop improving
 meaningfully.
@@ -82,8 +91,8 @@ meaningfully.
 - Every PASS carries concrete evidence; no benefit of the doubt.
 - Assertions only for objectively checkable qualities; style/feel belongs to human review.
 - Never delete or weaken an assertion to get green — fix it with a reason, or quarantine it.
-- Baseline discipline: when improving a skill, snapshot the previous version before editing and run against
-  the snapshot.
+- Baseline discipline: snapshot the skill directory before editing it, so the pre-edit version can still be
+  measured — but read each run's baseline as "no skill", not as the previous version (see step 7).
 - Skill edits are a separate step from eval authoring, and each edit must carry eval results from a fresh
   iteration.
 
@@ -101,9 +110,13 @@ meaningfully.
   harness run.
 - Repo companion: for airlie skills, `docs/wiki/qa/ai-skill.md` is the authoritative QA guideline — its
   keyed rules govern the eval *content*: typed structural/content/semantic/safety criteria (ai-skill-03),
-  safety evals always present for write-capable skills (ai-skill-08), pass-rate targets and 2–3 runs per
-  case (ai-skill-05), red-first workflow (ai-skill-07). The grounding source governs the iteration
-  *process*. One divergence is deliberate and documented: ai-skill-02's `evals/evals.json` carries
+  safety evals always present for write-capable skills (ai-skill-08), pass-rate targets (ai-skill-05),
+  red-first workflow (ai-skill-07). The grounding source governs the iteration
+  *process*. Two divergences are deliberate and documented: ai-skill-02's `evals/evals.json` carries
   description/input/typed criteria, while this framework reads the agentskills.io schema
-  (prompt/expected_output/files/assertions) — same file, the framework's keys follow the grounding doc.
+  (prompt/expected_output/files/assertions) — same file, the framework's keys follow the grounding doc;
+  and ai-skill-05's "2–3 runs per case" is **not** a flag here — the framework takes exactly one
+  completion per arm per iteration, so repetition comes from running the loop again (each iteration is an
+  independent sample of the same prompt, and only then does stddev mean anything). Say so in the report
+  rather than presenting one sample as a measured rate.
   The repo's eval-authoring skill is `docs/wiki/qa/create-ai-skill-tests.md`.

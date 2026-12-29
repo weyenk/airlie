@@ -24,6 +24,9 @@ from airlie.skills.library import split_frontmatter
 
 ARMS = ("with_skill", "without_skill")
 
+METRICS = ("pass_rate", "time_seconds", "tokens")
+"""What `benchmark.json` averages per config, and what the with/without delta is taken over."""
+
 GRADE_MAX_TOKENS = 2048
 """Grading replies are JSON with quoted evidence; the judge role's own cap (256) is for YES/NO admissions."""
 
@@ -63,15 +66,28 @@ def load_skill(skill_dir: Path) -> Skill:
     return Skill(meta.get("name") or skill_dir.name, text, path, skill_dir)
 
 
+def _input_file(root: Path, rel: str, where: str, eval_id: int) -> Path:
+    """One `files` entry, resolved and required to stay inside the skill directory. `files` is authored
+    beside `evals.json`, so an absolute path or a `..` (or a symlink out) would inline into the engine
+    request a file the eval never owned."""
+    candidate = (root / rel).resolve()
+    if not candidate.is_relative_to(root):
+        raise SkillEvalError(
+            f"{where} (id {eval_id}): 'files' entry '{rel}' resolves outside the skill directory {root}"
+        )
+    return candidate
+
+
 def load_evals(skill_dir: Path) -> list[SkillCase]:
     """`evals/evals.json` in the skill dir, the agentskills.io schema: skill_name + evals[] of
     id/prompt/expected_output/files/assertions. Unknown keys are errors naming the key."""
     path = skill_dir / "evals" / "evals.json"
     if not path.is_file():
         raise SkillEvalError(f"no {path}")
+    root = skill_dir.resolve()
     try:
         data = json.loads(path.read_text())
-    except json.JSONDecodeError as e:
+    except (OSError, json.JSONDecodeError) as e:
         raise SkillEvalError(f"{path}: invalid JSON: {e}") from None
     if not isinstance(data, dict):
         raise SkillEvalError(f"{path}: top level must be an object with skill_name and evals")
@@ -84,6 +100,7 @@ def load_evals(skill_dir: Path) -> list[SkillCase]:
     if not isinstance(evals, list) or not evals:
         raise SkillEvalError(f"{path}: 'evals' must be a non-empty list")
     out: list[SkillCase] = []
+    seen: set[int] = set()
     for i, item in enumerate(evals):
         where = f"{path} eval[{i}]"
         if not isinstance(item, dict):
@@ -91,21 +108,30 @@ def load_evals(skill_dir: Path) -> list[SkillCase]:
         for key in item:
             if key not in _EVAL_KEYS:
                 raise SkillEvalError(f"{where}: unknown key '{key}'")
-        if "id" not in item or not isinstance(item["id"], int):
+        if "id" not in item or type(item["id"]) is not int:  # a bool is an int subclass, and not an id
             raise SkillEvalError(f"{where}: 'id' must be an integer")
+        if item["id"] in seen:
+            raise SkillEvalError(f"{where}: duplicate eval id {item['id']}")
+        seen.add(item["id"])
         prompt = item.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
             raise SkillEvalError(f"{where} (id {item['id']}): 'prompt' must be a non-empty string")
         expected = item.get("expected_output")
         if not isinstance(expected, str) or not expected.strip():
             raise SkillEvalError(f"{where} (id {item['id']}): 'expected_output' must be a non-empty string")
+        raw_files = item.get("files", [])
+        if not isinstance(raw_files, list):  # a string would iterate character by character
+            raise SkillEvalError(f"{where} (id {item['id']}): 'files' must be a list")
         files: list[Path] = []
-        for rel in item.get("files", []):
+        for rel in raw_files:
             if not isinstance(rel, str):
                 raise SkillEvalError(f"{where} (id {item['id']}): 'files' entries must be strings")
-            files.append(skill_dir / rel)
+            files.append(_input_file(root, rel, where, item["id"]))
+        raw_assertions = item.get("assertions", [])
+        if not isinstance(raw_assertions, list):
+            raise SkillEvalError(f"{where} (id {item['id']}): 'assertions' must be a list")
         assertions: list[str] = []
-        for a in item.get("assertions", []):
+        for a in raw_assertions:
             if not isinstance(a, str):
                 raise SkillEvalError(f"{where} (id {item['id']}): 'assertions' entries must be strings")
             assertions.append(a)
@@ -121,13 +147,21 @@ def slugify(name: str) -> str:
     return "".join(c.lower() if c.isalnum() else "-" for c in name).strip("-")
 
 
-def next_iteration(workspace: Path) -> int:
-    highest = 0
+def latest_iteration(workspace: Path) -> int | None:
+    """The highest numbered iteration that exists, None when the workspace holds none."""
+    highest: int | None = None
     for p in workspace.glob("iteration-*"):
+        if not p.is_dir():
+            continue
         tail = p.name[len("iteration-") :]
         if tail.isdigit():
-            highest = max(highest, int(tail))
-    return highest + 1
+            highest = int(tail) if highest is None else max(highest, int(tail))
+    return highest
+
+
+def next_iteration(workspace: Path) -> int:
+    latest = latest_iteration(workspace)
+    return 1 if latest is None else latest + 1
 
 
 def _user_text(case: SkillCase) -> str:
@@ -256,8 +290,11 @@ def _parse_grading(text: str, assertions: tuple[str, ...]) -> dict[str, Any]:
     for i, assertion in enumerate(assertions):
         item = raw[i] if isinstance(raw, list) and i < len(raw) else None
         if isinstance(item, dict):
-            evidence = str(item.get("evidence", "")).strip()
-            passed = bool(item.get("passed"))
+            # `is True`, not `bool(...)`: a 4B judge writes the string "false" often enough to matter,
+            # and `bool("false")` is True — a false verdict would score as a PASS.
+            evidence = item.get("evidence")
+            evidence = evidence.strip() if isinstance(evidence, str) else ""
+            passed = item.get("passed") is True
             if passed and not evidence:
                 passed, evidence = False, "PASS claimed with no evidence"
         else:
@@ -341,36 +378,78 @@ def _stats(vals: list[float]) -> dict[str, float]:
     }
 
 
-def aggregate(iter_dir: Path) -> dict[str, Any]:
-    """`benchmark.json` for the iteration: per-config means over the evals that were graded and timed,
-    and the with/without delta — what the skill costs and what it buys."""
-    configs: dict[str, dict[str, list[float]]] = {
-        arm: {"pass_rate": [], "time_seconds": [], "tokens": []} for arm in ARMS
-    }
-    for eval_dir in sorted(iter_dir.glob("eval-*")):
+def _artifact(path: Path) -> dict[str, Any]:
+    """A `grading.json` / `timing.json` as an object. A truncated or hand-edited file is a named error
+    pointing at the path, not a `JSONDecodeError` or an `AttributeError` out of the middle of aggregation."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        raise SkillEvalError(f"{path}: unreadable artifact: {e}") from None
+    if not isinstance(data, dict):
+        raise SkillEvalError(f"{path}: artifact must be a JSON object")
+    return data
+
+
+def _number(data: dict[str, Any], key: str, path: Path) -> float:
+    value = data.get(key, 0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise SkillEvalError(f"{path}: '{key}' must be a number, got {value!r}")
+    return float(value)
+
+
+def _arm_values(case_dir: Path, arm: str) -> dict[str, float]:
+    """What one arm of one eval actually produced: pass_rate from `grading.json`, time and tokens from
+    `timing.json`. An artifact that is absent is simply not measured."""
+    d = case_dir / arm
+    values: dict[str, float] = {}
+    grading, timing = d / "grading.json", d / "timing.json"
+    if grading.is_file():
+        summary = _artifact(grading).get("summary")
+        if not isinstance(summary, dict):
+            raise SkillEvalError(f"{grading}: 'summary' must be an object")
+        values["pass_rate"] = _number(summary, "pass_rate", grading)
+    if timing.is_file():
+        t = _artifact(timing)
+        values["time_seconds"] = _number(t, "duration_ms", timing) / 1000.0
+        values["tokens"] = _number(t, "total_tokens", timing)
+    return values
+
+
+def aggregate(iter_dir: Path, cases: list[SkillCase]) -> dict[str, Any]:
+    """`benchmark.json` for the iteration over `cases`: per-config means and the with/without delta —
+    what the skill costs and what it buys.
+
+    Only the named cases' `eval-<id>` directories are read, so an `eval-*` left behind by an earlier
+    `evals.json`, or by an `--only` run, cannot move the numbers. Each arm's mean covers the evals that
+    arm produced the artifact for; the delta covers only the evals where *both* arms have it, so it never
+    compares two different sets. `evals.paired` records how many backed each delta."""
+    per_eval = [{arm: _arm_values(iter_dir / eval_dir_name(case), arm) for arm in ARMS} for case in cases]
+    configs: dict[str, dict[str, list[float]]] = {arm: {m: [] for m in METRICS} for arm in ARMS}
+    paired: dict[str, dict[str, list[float]]] = {arm: {m: [] for m in METRICS} for arm in ARMS}
+    for read in per_eval:
         for arm in ARMS:
-            d = eval_dir / arm
-            grading, timing = d / "grading.json", d / "timing.json"
-            if grading.is_file():
-                summary = json.loads(grading.read_text()).get("summary", {})
-                configs[arm]["pass_rate"].append(float(summary.get("pass_rate", 0.0)))
-            if timing.is_file():
-                t = json.loads(timing.read_text())
-                configs[arm]["time_seconds"].append(float(t.get("duration_ms", 0)) / 1000.0)
-                configs[arm]["tokens"].append(float(t.get("total_tokens", 0)))
+            other = read[ARMS[1] if arm == ARMS[0] else ARMS[0]]
+            for metric, value in read[arm].items():
+                configs[arm][metric].append(value)
+                if metric in other:
+                    paired[arm][metric].append(value)
     run_summary = {
         arm: {metric: _stats(vals) for metric, vals in metrics.items()} for arm, metrics in configs.items()
     }
     delta = {
-        metric: run_summary["with_skill"][metric]["mean"] - run_summary["without_skill"][metric]["mean"]
-        for metric in ("pass_rate", "time_seconds", "tokens")
+        metric: _stats(paired["with_skill"][metric])["mean"] - _stats(paired["without_skill"][metric])["mean"]
+        for metric in METRICS
     }
     return {
         "run_summary": {
             "with_skill": run_summary["with_skill"],
             "without_skill": run_summary["without_skill"],
             "delta": delta,
-        }
+        },
+        "evals": {
+            "total": len(cases),
+            "paired": {metric: len(paired["with_skill"][metric]) for metric in METRICS},
+        },
     }
 
 

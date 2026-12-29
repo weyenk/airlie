@@ -1139,6 +1139,7 @@ def bench_skill_eval(
         SkillEvalError,
         aggregate,
         grade_iteration,
+        latest_iteration,
         load_evals,
         load_skill,
         next_iteration,
@@ -1177,8 +1178,20 @@ def bench_skill_eval(
     if not cases:
         err.print("[red]no evals to run[/red]")
         raise typer.Exit(1)
+    if no_run and no_grade:
+        err.print("[red]--no-run and --no-grade together do nothing[/red]")
+        raise typer.Exit(1)
     ws = (workspace or Path("docs/bench/skill-evals") / slugify(skill.name)).resolve()
-    iter_n = iteration or next_iteration(ws)
+    if iteration is not None:
+        iter_n = iteration
+    elif no_run:
+        # grading an existing iteration means the latest one, not the next free number
+        if (latest := latest_iteration(ws)) is None:
+            err.print(f"[red]no iteration to grade in {ws}[/red]")
+            raise typer.Exit(1)
+        iter_n = latest
+    else:
+        iter_n = next_iteration(ws)
     iter_dir = ws / f"iteration-{iter_n}"
     if no_run and not iter_dir.is_dir():
         err.print(f"[red]no iteration at {iter_dir}[/red]")
@@ -1204,22 +1217,29 @@ def bench_skill_eval(
                 )
             )
             console.print(f"ran {len(ran)} arm(s)")
-        if not no_grade:
-            graded = asyncio.run(
-                grade_iteration(
-                    _http_engine(cfg, judge_engine),
-                    cases,
-                    iter_dir=iter_dir,
-                    judge_role=judge_role,
-                    sampling=judge_spec.sampling,
-                    force=force,
-                )
+        if no_grade:
+            # nothing was graded: a benchmark written now would claim pass 0.00 for ungraded assertions
+            console.print("[yellow]no grading — benchmark.json comes with --no-run[/yellow]")
+            return
+        graded = asyncio.run(
+            grade_iteration(
+                _http_engine(cfg, judge_engine),
+                cases,
+                iter_dir=iter_dir,
+                judge_role=judge_role,
+                sampling=judge_spec.sampling,
+                force=force,
             )
-            console.print(f"graded {len(graded)} arm(s)")
-    except EngineError as e:
+        )
+        console.print(f"graded {len(graded)} arm(s)")
+    except (EngineError, SkillEvalError) as e:
         err.print(f"[red]{e}[/red]")
         raise typer.Exit(1) from None
-    benchmark = aggregate(iter_dir)
+    try:
+        benchmark = aggregate(iter_dir, cases)
+    except SkillEvalError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
     iter_dir.mkdir(parents=True, exist_ok=True)
     (iter_dir / "benchmark.json").write_text(json.dumps(benchmark, indent=1))
     print(render(skill, iter_n, benchmark, iter_dir))

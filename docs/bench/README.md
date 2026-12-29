@@ -130,8 +130,10 @@ framework reads the agentskills.io schema (prompt/expected_output/files/assertio
 framework's keys follow the grounding doc.
 
 A skill directory holds `SKILL.md` plus `evals/evals.json` (`skill_name` + `evals[]` of
-`id` / `prompt` / `expected_output` / `files` / `assertions` — assertions are written after the first round
-of outputs, per the methodology). One iteration runs every eval twice — `with_skill` (the whole SKILL.md as
+`id` / `prompt` / `expected_output` / `files` / `assertions` — `id` is a required unique integer and
+`--only` selects by it; assertions are written after the first round
+of outputs, per the methodology). `files` entries are resolved inside the skill directory and rejected if
+they leave it. One iteration runs every eval twice — `with_skill` (the whole SKILL.md as
 the system prompt) and `without_skill` (the baseline) — as a single completion each through the role's
 engine, grades the assertions with an LLM judge (the `judge` role, capped at 2048 tokens because the
 judge role's own 256 is for YES/NO admissions), and aggregates `benchmark.json`:
@@ -140,18 +142,31 @@ judge role's own 256 is for YES/NO admissions), and aggregates `benchmark.json`:
 task bench:skill-eval -- skills/studio-stack/skills/deslop          # run + grade + aggregate, iteration N
 task bench:skill-eval -- <skill-dir> --no-grade                     # first round: run only, before assertions exist
 # …write assertions into evals/evals.json after seeing the outputs…
-task bench:skill-eval -- <skill-dir> --no-run --iteration N         # grade the existing iteration, aggregate
+task bench:skill-eval -- <skill-dir> --no-run                       # grade the latest iteration, aggregate
+task bench:skill-eval -- <skill-dir> --no-run --iteration 2         # …or a specific older one
 ```
 
+`--no-grade` writes no `benchmark.json` at all: with nothing graded, an aggregate would report `pass 0.00`
+for assertions that were never judged.
+
 The workspace lands in `docs/bench/skill-evals/<skill>/iteration-N/` — a deviation from the source doc,
-which puts it beside the skill directory: `skills/studio-stack/` is a ported tree (`scripts/port_studio_stack.py`
-`rmtree`s its target), so anything authored inside it — including `evals/evals.json` — is lost on the next
-re-port. Keep evals for ported skills in a dedicated directory outside the tree, or accept the caveat.
+which puts it beside the skill directory. Note that **evals must live inside the skill directory**: the
+loader reads `<skill-dir>/evals/evals.json` and nothing else, so there is no flag that points it elsewhere.
+That matters for `skills/studio-stack/`, a ported tree (`scripts/port_studio_stack.py` `rmtree`s its
+target), where anything authored inside — including `evals/evals.json` — is lost on the next re-port. The
+two honest options are to accept that caveat, or to keep the eval-worthy copy of a ported skill
+(`SKILL.md` + `evals/`) in a directory outside the tree and run the framework against that copy, refreshing
+it whenever the ported skill changes.
 Within an iteration: `eval-<id>/<arm>/outputs/reply.md`, `request.json` (the transcript, for outlier
 analysis), `timing.json` (`total_tokens`, `duration_ms`), `grading.json` (per-assertion PASS/FAIL with
-evidence; the framework computes the summary and fails a PASS that quotes no evidence), and
+evidence; the framework computes the summary, fails a PASS that quotes no evidence, and reads `passed`
+strictly as a boolean), and
 `benchmark.json` at the root (per-config means and the with/without delta — what the skill costs and what
-it buys). A `feedback.json` beside them holds the human's per-eval notes (empty string = looked fine);
+it buys). The aggregate reads only the `eval-<id>` directories of the cases in the current `evals.json`, so
+an eval deleted since the last run, or one an `--only` run left behind, cannot move the numbers; each arm's
+mean covers the evals that arm produced the artifact for, while the delta covers only the evals where
+*both* arms have it — `benchmark.json`'s `evals.paired` records how many backed each delta. A `feedback.json`
+beside them holds the human's per-eval notes (empty string = looked fine);
 `--force` redoes runs and grading, and arms that already have a reply are skipped, so an iteration
 resumes.
 
