@@ -14,7 +14,8 @@ steps:
   - name: build
     image: docker:cli
     commands:
-      - apk add --no-cache curl >/dev/null
+      # The homenet NAS kernel SIGKILLs apk's trigger scripts; --no-scripts skips them (same fix as the deploy step).
+      - apk add --no-cache --no-scripts curl >/dev/null
       - curl -fsSL https://astral.sh/uv/install.sh | sh
       - export PATH="$HOME/.local/bin:$PATH"
       - uv build
