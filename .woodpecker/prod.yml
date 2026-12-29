@@ -16,7 +16,8 @@ steps:
   # Pull the image that was built and pushed to GHCR by the PR's preview
   # pipeline, then re-tag it locally for Portainer to deploy. No rebuild —
   # the same image that passed preview testing is what ships to prod.
-  # The PR head SHA is passed from trigger.py via the promote_sha file.
+  # The PR head SHA crosses from trigger.py in a file inside the trigger-state
+  # bind mount, mounted read-only at /promote.
   - name: pull-and-tag
     image: docker:cli
     commands:
@@ -24,7 +25,7 @@ steps:
       - apk add --no-cache --no-scripts curl >/dev/null
       - REG_HOST=$(printf '%s' "$RELEASE_REGISTRY" | cut -d/ -f1)
       - printf '%s' "$REGISTRY_TOKEN" | docker login "$REG_HOST" -u "$CI_REPO_OWNER" --password-stdin
-      - PROMOTE_SHA=$(cat promote.sha)
+      - PROMOTE_SHA=$(cat /promote/promote.sha)
       - LOCAL_TAG="airlie-handbuild-$PROMOTE_SHA:latest"
       - echo "$LOCAL_TAG" > .prod-tag
       - docker pull "$RELEASE_REGISTRY:$PROMOTE_SHA"
@@ -32,6 +33,9 @@ steps:
       - echo "pulled $RELEASE_REGISTRY:$PROMOTE_SHA, tagged $LOCAL_TAG for prod"
     volumes:
       - &docker-sock /var/run/docker.sock:/var/run/docker.sock
+      # Read-only: the promote SHA trigger.py writes into the trigger-state
+      # mount; this step only reads it.
+      - /volume1/Docker/woodpecker/trigger-state:/promote:ro
     environment:
       RELEASE_REGISTRY:
         from_secret: release_registry

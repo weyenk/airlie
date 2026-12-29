@@ -58,6 +58,9 @@ services:
       - stack.env
     environment:
       WOODPECKER_URL: http://127.0.0.1:18093
+      # Matches the trigger.py default; set in the stack body so the running
+      # trigger picks it up on stack update without an image rebuild.
+      PROMOTE_SHA_FILE: /state/promote.sha
     depends_on:
       - server
     volumes:
