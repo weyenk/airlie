@@ -144,7 +144,7 @@ Cite a keyed rule (e.g. `functional-04`, `security-02`) wherever a specific rule
 - **New / updated files**: <specific paths — not generic patterns>
 - **Pipeline**: <gate and layer stages to run, e.g. `AIRLIE_TEST_BUDGET_MS=1000 uv run pytest …`, `task test:e2e`, `task web:gate`>
 - **Unit budget**: new unit tests under the 1000 ms CI budget, or quarantined in `tests/unit/quarantine.toml`
-  with a `slow:` / `clock:` reason — never silently slow.
+  with a `slow:` / `flaky:` / `clock:` reason — never silently slow.
 - **Out of scope**: <e.g. "Integration — not high enough risk for this story">
 
 ## Manual tests (exceptions only)

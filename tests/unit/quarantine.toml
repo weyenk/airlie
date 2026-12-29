@@ -4,6 +4,9 @@
 # main (d821a99), plus six that went over in later runs of the kept suite with the budget on (one -n 8 run,
 # one serial run); those six carry the ms that run reported. A test whose cases differ is listed case by
 # case. CI's budget (AIRLIE_TEST_BUDGET_MS) times the call phase only.
+# flaky: <why> = fast and deterministic alone, but over the budget (or failing) only under `-n auto`
+# parallel contention: non-deterministic under load, not deterministically slow. The ms is the max of the
+# contended runs that went over; the standalone call time is noted too.
 # clock: <why> = the test leans on the real clock (real sleeps, real timeouts that must fire, elapsed-time
 # asserts, wall-clock polling deadlines, data aged against time.time()), found by reading the suite.
 # A key is a node id without parameters (every case), an exact parametrized node id, or a whole file; a whole
@@ -52,8 +55,8 @@
 # (airlie-test image, AIRLIE_TEST_BUDGET_MS=1000); the CI budget itself is raised in .woodpecker/ci.yml.
 "tests/unit/update/test_store.py::test_history_is_newest_first_and_capped_at_five_hundred" = "slow: 20108 ms on the NAS CI; 70 ms on a dev Mac"
 "tests/unit/update/test_store.py::test_the_only_good_row_survives_a_prune_at_the_budget" = "slow: 18924 ms on the NAS CI; 60 ms on a dev Mac"
-# The credential sweep spawns real git processes; under -n auto contention the worktree-commit case went
-# over the 1000 ms budget in two runs (1212 ms and 1006 ms; the max is listed) while its standalone call
-# is 0.28 s. The file is identical to main — contention, not this branch. Release it by making the case
-# fast, then deleting this line.
-"tests/unit/test_subproc.py::test_a_process_that_runs_model_code_has_no_credential_and_cannot_get_one[airlie's worktree git]" = "slow: 1212 ms"
+# The credential sweep spawns real git processes; the worktree-commit case is fast alone (0.28 s) but went
+# over the 1000 ms budget under -n auto contention in two runs (1212 ms and 1006 ms; the max is listed).
+# The file is identical to main — contention, not this branch. Release it by making the case fast, then
+# deleting this line.
+"tests/unit/test_subproc.py::test_a_process_that_runs_model_code_has_no_credential_and_cannot_get_one[airlie's worktree git]" = "flaky: 1212 ms under -n auto contention; 0.28 s standalone"
