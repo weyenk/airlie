@@ -100,9 +100,10 @@ Both packs are read as [Agent Skills](https://agentskills.io/specification) pack
 costs tokens per skill at rest rather than per skill in use. A skill whose frontmatter says
 `disable-model-invocation: true` is out of the catalog outright — the person can still run it by name and another
 skill can still load it, but the model will not pick it for itself. With nothing left to disclose, the catalog and
-the bootstrap are both omitted and `skill` is not offered. A file that cannot be read, or carries no
-`description`, is skipped and logged at startup instead of failing the chat. An activated skill's instructions
-outlive context compaction: the trim drops whole exchanges, never one that loaded a skill.
+the bootstrap are both omitted, and `skill` is registered only when something is left for it to load. A file that
+cannot be read, or carries no `description`, is skipped and logged at startup instead of failing the chat. An
+activated skill's instructions outlive context compaction: the trim drops whole exchanges, never one that loaded
+a skill, so a compacted history can run past the trim's own budget rather than lose them.
 
 ### Board
 

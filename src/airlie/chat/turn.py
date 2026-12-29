@@ -226,11 +226,15 @@ def _skill_exchanges(body: list[Message], heads: list[int]) -> set[int]:
 
 
 def _compact_messages(messages: list[Message], *, keep: int) -> list[Message] | None:
-    """Drop whole exchanges so at most `keep` remain, the same trim the team loop does when a role fills its
-    context (on_context_full: 'trim'). An exchange is one user message and everything up to the next user
-    message: an assistant reply, its tool calls and their results. The system prompt is always kept, and so
-    is every exchange that activated a skill. The result keeps what survives plus a note, as the person,
-    that the dropped ones are gone; None when the history already fits or nothing can be dropped."""
+    """Drop whole exchanges, the same trim the team loop does when a role fills its context
+    (on_context_full: 'trim'). An exchange is one user message and everything up to the next user message:
+    an assistant reply, its tool calls and their results.
+
+    What survives is the newest exchanges that fit `keep`, plus every exchange that activated a skill, whose
+    instructions outlive the turns around them — so the result can run past `keep` when a session loaded a
+    great many skills, and that is the point: a shorter history that lost the instructions is worse than a
+    longer one that kept them. The system prompt is always kept. The result carries a note, as the person,
+    that the dropped ones are gone; None when the history already fits or nothing can go."""
     if len(messages) <= keep:
         return None
     system = messages[0] if messages and messages[0].role == "system" else None

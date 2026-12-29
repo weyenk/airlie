@@ -80,6 +80,16 @@ def test_load_pack_of_a_tree_with_no_skills_directory_is_empty_not_an_error(tmp_
     assert load_pack(tmp_path) == ([], [])
 
 
+def test_load_pack_skips_a_file_it_cannot_read_and_names_it(tmp_path: Path) -> None:
+    _pack(tmp_path, "good", "name: good\ndescription: Use when good.\n")
+    unreadable = tmp_path / "skills" / "binary"
+    unreadable.mkdir(parents=True)
+    (unreadable / "SKILL.md").write_bytes(b"\xff\xfe not text")
+    docs, problems = load_pack(tmp_path)
+    assert [d.name for d in docs] == ["good"]
+    assert len(problems) == 1 and "binary/SKILL.md" in problems[0] and "skipped" in problems[0]
+
+
 def test_catalog_hides_a_disabled_skill_outright(tmp_path: Path) -> None:
     _pack(tmp_path, "shown", "name: shown\ndescription: Use when shown.\n")
     _pack(tmp_path, "hidden", "name: hidden\ndescription: Use when hidden.\ndisable-model-invocation: true\n")

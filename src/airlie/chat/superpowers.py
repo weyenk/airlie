@@ -17,8 +17,6 @@ MANIFEST = "MANIFEST.sha256"
 TOOLS_FILE = "airlie-tools.md"
 BOOTSTRAP_SKILL = "using-superpowers"
 
-__all__ = ["SkillDoc", "SuperpowersLibrary", "check_library", "main", "verify_manifest"]
-
 
 class SuperpowersLibrary:
     def __init__(self, root: Path) -> None:

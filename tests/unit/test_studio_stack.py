@@ -68,6 +68,16 @@ def test_the_repo_config_opens_studio_stack() -> None:
     assert library.get("brainstorming").name == "brainstorming"
 
 
+def test_a_pack_with_nothing_to_disclose_adds_no_section(tmp_path: Path) -> None:
+    """An empty pack must not leave a bare '## Studio Stack' heading over nothing in the prompt."""
+    empty = tmp_path / "empty-pack"
+    (empty / "skills").mkdir(parents=True)
+    (empty / "airlie-tools.md").write_text("# mapping\n")
+    library = ChatLibrary(SuperpowersLibrary(ROOT / "vendor" / "superpowers"), StudioStackLibrary(empty))
+    assert library.listing().endswith(library.superpowers.listing())
+    assert "## Studio Stack" not in library.listing()
+
+
 def test_a_missing_studio_pack_does_not_block_superpowers(tmp_path: Path) -> None:
     cfg = load_config(ROOT / "airlie.yaml", ROOT / "no-such-local.yaml")
     cfg.chat.studio_stack.path = tmp_path / "missing"
