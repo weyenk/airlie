@@ -19,6 +19,11 @@ import yaml
 _FIELD = re.compile(r"^([A-Za-z][\w-]*):(\s+)(.+)$")
 """A frontmatter line holding a simple `key: value`, the shape the colon fallback below repairs."""
 
+_UNSAFE_NAME = re.compile(r"[\s\x00-\x1f\x7f]")
+"""Whitespace and control characters a skill directory's name must not hold: such a name cannot be carried
+in a skill reference, and interpolated into the catalog it could forge an entry, so the file is skipped and
+named rather than served under a made-up name."""
+
 
 @dataclass(frozen=True)
 class SkillDoc:
@@ -56,11 +61,16 @@ def _parse(block: str) -> Any:
 
 def skill_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """A SKILL.md's frontmatter as a string map, and its body. Frontmatter that is absent or will not parse
-    is an empty map with the whole text as the body, so the caller decides what a missing field means."""
+    is an empty map with the whole text as the body, so the caller decides what a missing field means. The
+    policy for values, pinned by the tests: scalars arrive as the text of PyYAML's reading of them — a
+    yes/no becomes True/False, a number keeps its digits — and a value the string map cannot represent
+    faithfully, a date for instance, is dropped rather than misconverted."""
     lines = text.split("\n")
     if lines[0].strip() != "---":
         return {}, text
-    close = next((n for n in range(1, len(lines)) if lines[n].strip() == "---"), None)
+    # The closing delimiter is recognized only at column zero: an indented "---" inside a block scalar is
+    # content the block holds, not the end of the frontmatter.
+    close = next((n for n in range(1, len(lines)) if lines[n].rstrip("\r") == "---"), None)
     if close is None:
         return {}, text
     meta: dict[str, str] = {}
@@ -80,6 +90,10 @@ def load_pack(root: Path) -> tuple[list[SkillDoc], list[str]]:
     docs: list[SkillDoc] = []
     problems: list[str] = []
     for path in sorted((root / "skills").glob("*/SKILL.md")):
+        name = path.parent.name
+        if _UNSAFE_NAME.search(name):
+            problems.append(f"{path} sits in a directory named {name!r}, which no skill reference can carry; skipped")
+            continue
         try:
             meta, body = skill_frontmatter(path.read_text())
         except (OSError, UnicodeDecodeError) as e:
@@ -91,7 +105,7 @@ def load_pack(root: Path) -> tuple[list[SkillDoc], list[str]]:
             continue
         docs.append(
             SkillDoc(
-                path.parent.name,
+                name,
                 description,
                 body,
                 path.parent,
@@ -101,8 +115,14 @@ def load_pack(root: Path) -> tuple[list[SkillDoc], list[str]]:
     return docs, problems
 
 
+def _one_line(value: str) -> str:
+    """A value flattened to a single line. A block scalar holds real newlines, and a catalog entry is one
+    line: a description that spans lines must not forge the entries below it."""
+    return " ".join(value.split())
+
+
 def catalog(docs: list[SkillDoc]) -> str:
     """Tier one of progressive disclosure: name and description, and nothing else. A skill that opted out of
     model invocation is hidden outright rather than listed and then refused, so the model never spends a turn
-    on a skill it cannot use."""
-    return "\n".join(f"- {d.name}: {d.description}" for d in docs if d.model_invocable)
+    on a skill it cannot use. Names and descriptions are rendered as single lines whatever the source held."""
+    return "\n".join(f"- {_one_line(d.name)}: {_one_line(d.description)}" for d in docs if d.model_invocable)
