@@ -15,6 +15,7 @@ import pytest
 from pydantic import SecretStr
 
 from airlie.companion.store import (
+    Actor,
     CompanionError,
     CompanionStore,
     dsn_from_config,
@@ -107,26 +108,26 @@ def test_bind_refuses_empty_parts() -> None:
     with pytest.raises(ValueError):
         s.bind("", "123", "noah")
     with pytest.raises(ValueError):
-        s.put_memory("noah", "", b"x")
+        s.put_memory(Actor("noah"), "", b"x")
 
 
 def test_memory_roundtrip_is_per_owner_and_overwrites_by_key() -> None:
     s, _ = store()
-    assert s.get_memory("noah", "notes") is None
-    s.put_memory("noah", "notes", b"first")
-    s.put_memory("noah", "notes", b"second")
-    s.put_memory("ashley", "notes", b"hers")
-    assert s.get_memory("noah", "notes") == b"second"
-    assert s.get_memory("ashley", "notes") == b"hers"
-    assert s.memory_keys("noah") == ["notes"]
+    assert s.get_memory(Actor("noah"), "notes") is None
+    s.put_memory(Actor("noah"), "notes", b"first")
+    s.put_memory(Actor("noah"), "notes", b"second")
+    s.put_memory(Actor("ashley"), "notes", b"hers")
+    assert s.get_memory(Actor("noah"), "notes") == b"second"
+    assert s.get_memory(Actor("ashley"), "notes") == b"hers"
+    assert s.memory_keys(Actor("noah")) == ["notes"]
 
 
 def test_delete_memory_reports_whether_a_row_existed() -> None:
     s, _ = store()
-    s.put_memory("noah", "k", b"v")
-    assert s.delete_memory("noah", "k") is True
-    assert s.get_memory("noah", "k") is None
-    assert s.delete_memory("noah", "k") is False
+    s.put_memory(Actor("noah"), "k", b"v")
+    assert s.delete_memory(Actor("noah"), "k") is True
+    assert s.get_memory(Actor("noah"), "k") is None
+    assert s.delete_memory(Actor("noah"), "k") is False
 
 
 def test_dsn_prefers_the_environment_and_needs_one_when_enabled() -> None:
@@ -186,7 +187,7 @@ def test_validation_names_the_fields_of_the_call_that_violated() -> None:
     identities fields, or the developer is sent to bind/resolve instead of the call site."""
     s, _ = store()
     with pytest.raises(ValueError) as exc:
-        s.put_memory("noah", "", b"x")
+        s.put_memory(Actor("noah"), "", b"x")
     assert "owner and key" in str(exc.value)
     with pytest.raises(ValueError) as exc:
         s.bind("", "123", "noah")
@@ -200,10 +201,35 @@ def test_the_emitted_sql_carries_what_real_postgres_needs() -> None:
     The real-server test that settles this is owed before slice 2 ships (the handoff's Risks)."""
     s, conn = store()
     s.bind("telegram", "123", "noah")
-    s.put_memory("noah", "k", b"v")
+    s.put_memory(Actor("noah"), "k", b"v")
     joined = "\n".join(conn.statements)
 
     assert "primary key (channel, external_id)" in joined
     assert "primary key (owner, key)" in joined
     assert "on conflict (channel, external_id) do update set owner = excluded.owner" in joined
     assert "on conflict (owner, key) do update set payload = excluded.payload, updated = now()" in joined
+
+
+def test_actor_refuses_an_empty_owner() -> None:
+    with pytest.raises(ValueError):
+        Actor("   ")
+
+
+def test_every_owner_scoped_statement_filters_on_owner() -> None:
+    """F3: owner isolation is a statement-level invariant, not caller discipline. Every statement
+    that reads or writes an owner-scoped table names an owner; a forgotten `owner = %s` would
+    return one person's rows to another and look like a normal answer. DDL and indexes define the
+    tables, so they sit outside the guard; this covers `knowledge` too, before the table exists."""
+    s, conn = store()
+    actor = Actor("noah")
+    s.put_memory(actor, "k", b"v")
+    s.get_memory(actor, "k")
+    s.memory_keys(actor)
+    s.delete_memory(actor, "k")
+    for sql in conn.statements:
+        if sql.startswith("create"):
+            continue
+        if "memory" in sql or "knowledge" in sql:
+            assert "owner" in sql, sql
+            if not sql.lstrip().startswith("insert"):
+                assert "owner = %s" in sql, sql

@@ -12,7 +12,7 @@ import uuid
 
 import pytest
 
-from airlie.companion.store import CompanionStore
+from airlie.companion.store import Actor, CompanionStore
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("AIRLIE_COMPANION_TEST_DSN"),
@@ -35,9 +35,10 @@ def test_bind_resolve_unbind_and_memory_roundtrip_against_real_postgres(store: C
     assert store.resolve("telegram", external) == owner
     # The same external id on another channel is a different identity.
     assert store.resolve("web", external) is None
-    store.put_memory(owner, "apple:1", b"payload")
-    assert store.get_memory(owner, "apple:1") == b"payload"
-    assert store.memory_keys(owner) == ["apple:1"]
+    actor = Actor(owner)
+    store.put_memory(actor, "apple:1", b"payload")
+    assert store.get_memory(actor, "apple:1") == b"payload"
+    assert store.memory_keys(actor) == ["apple:1"]
     assert store.unbind("telegram", external) is True
     assert store.resolve("telegram", external) is None
-    assert store.delete_memory(owner, "apple:1") is True
+    assert store.delete_memory(actor, "apple:1") is True
