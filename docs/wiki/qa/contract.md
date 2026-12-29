@@ -1,14 +1,18 @@
 ---
+name: qa-contract
+description: "Airlie QA guidelines for contract (consumer/provider) tests (Consumer/provider API compatibility (e.g. Pact)). Use when planning, writing or reviewing tests at this layer."
 summary: Consumer/provider API compatibility (e.g. Pact)
+version: 1.1.1
 ---
 # Contract Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** Contract tests back the doubles used in [Functional Tests](Functional Testing Guidelines.md) and [Component Tests](Component Testing Guidelines.md). Without contract tests, your fakes and stubs can drift silently from the real services they represent. Contract tests are the mechanism that keeps them honest.
+**Related pages:** Contract tests back the doubles used in [Functional Tests](functional.md) and [Component Tests](component.md). Without contract tests, your fakes and stubs can drift silently from the real services they represent. Contract tests are the mechanism that keeps them honest.
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is a Contract Test?](#1-what-is-a-contract-test)
 - [2. The Intellectual Foundation](#2-the-intellectual-foundation)
 - [3. The Consumer-Driven Contract Workflow](#3-the-consumer-driven-contract-workflow)
@@ -22,6 +26,23 @@ summary: Consumer/provider API compatibility (e.g. Pact)
 - [11. Test Smells](#11-test-smells)
 - [12. Quick Reference Checklist](#12-quick-reference-checklist)
 - [Further Reading](#further-reading)
+
+## Keyed rules
+
+Cite these when planning, writing or reviewing contract tests. Keys are stable: never reused, never renumbered. The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `contract-01` | The consumer drives the contract: only fields the consumer actually uses are contracted. | §4 |
+| `contract-02` | No live service communication during a contract test — the Pact mock provider only. | §1, §11 |
+| `contract-03` | Volatile values use `like()` matchers; exact values only where the consumer's logic depends on them. | §5, §11 |
+| `contract-04` | Provider states are descriptive, implementable English a provider maintainer can set up. | §5 |
+| `contract-05` | Every documented error response in the spec gets one interaction per status code. | §4 |
+| `contract-06` | Provider verification runs on the provider's CI; a failed verification is treated as a breaking change. | §6 |
+| `contract-07` | Can I Deploy is a mandatory gate before deploying to any environment. | §7, §11 |
+| `contract-08` | Pact files are published to the broker, tagged with branch and environment, and retained for deployed versions. | §10 |
+| `contract-09` | Fakes used in functional and component tests match the shape defined in the contract. | §9 |
+| `contract-10` | Do not contract fields the consumer never reads, and do not test provider business logic or performance. | §4 |
 
 ## 1. What Is a Contract Test?
 
@@ -198,6 +219,12 @@ The ideal workflow: write the consumer contract first, use the Pact interaction 
 * [ ] Can I Deploy gate is present in both consumer and provider deploy pipelines
 * [ ] Fakes used in functional/component tests match the shape defined in the contract
 
+## Changelog
+
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices) and fixed the cross-file links to this repo's file names; guideline text otherwise unchanged.
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.
+
 ## Further Reading
 
 - [Pact Documentation](https://docs.pact.io/)
@@ -205,4 +232,4 @@ The ideal workflow: write the consumer contract first, use the Pact interaction 
 - [IntegrationContractTest](https://martinfowler.com/bliki/IntegrationContractTest.html) — Martin Fowler
 - [Consumer-Driven Contracts: A Service Evolution Pattern](https://martinfowler.com/articles/consumerDrivenContracts.html) — Ian Robinson / Martin Fowler
 - ["Integration Tests Are a Scam"](https://www.jbrains.ca/permalink/integrated-tests-are-a-scam-part-1) — J.B. Rainsberger
-- [Functional Testing Guidelines](Functional Testing Guidelines.md)
+- [Functional Testing Guidelines](functional.md)

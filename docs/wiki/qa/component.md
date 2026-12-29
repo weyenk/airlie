@@ -1,14 +1,18 @@
 ---
+name: qa-component
+description: "Airlie QA guidelines for UI component tests (UI components rendered and exercised like a user). Use when planning, writing or reviewing tests at this layer."
 summary: UI components rendered and exercised like a user
+version: 1.1.1
 ---
 # Component Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** Component tests sit above [Unit Testing](Unit Testing Guidelines.md) (pure logic) and below **Acceptance Testing** (full user flows). This layer is primarily relevant to the React web app and React Native mobile app. Backend/API code should use the [Functional Testing Guidelines](Functional Testing Guidelines.md).
+**Related pages:** Component tests sit above [Unit Testing](unit.md) (pure logic) and below **Acceptance Testing** (full user flows). This layer is primarily relevant to the React web app and React Native mobile app. Backend/API code should use the [Functional Testing Guidelines](functional.md).
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is a Component Test?](#1-what-is-a-component-test)
 - [2. The Intellectual Foundation](#2-the-intellectual-foundation)
 - [3. The Guiding Principle: Test Like a User](#3-the-guiding-principle-test-like-a-user)
@@ -24,6 +28,23 @@ summary: UI components rendered and exercised like a user
 - [13. Isolation from Other Test Types](#13-isolation-from-other-test-types)
 - [14. Quick Reference Checklist](#14-quick-reference-checklist)
 - [Further Reading](#further-reading)
+
+## Keyed rules
+
+Cite these when planning, writing or reviewing component tests. Keys are stable: never reused, never renumbered. The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `component-01` | Test like a user: query by role and accessible name, interact via `userEvent`, assert what the user experiences. | §3 |
+| `component-02` | Use the highest-priority query that uniquely identifies the element; `getByTestId` is a last resort. | §4 |
+| `component-03` | No assertions on internal state, CSS classes or component display names. | §5 |
+| `component-04` | Mock at the network boundary (msw), not at the hook or client boundary; reset handlers in `afterEach`. | §6, §7 |
+| `component-05` | No `setTimeout` or `sleep`; use `findBy*`/`waitFor` and await `userEvent`. | §7 |
+| `component-06` | Cover loading, error and empty states in addition to the happy path. | §5, §12 |
+| `component-07` | Key screens and forms include an axe accessibility assertion. | §9 |
+| `component-08` | Snapshot tests only for small, meaningful structures — inline and reviewed; never as a matcher substitute. | §8 |
+| `component-09` | Render the smallest subtree that includes the feature; share a `Providers` wrapper. | §11 |
+| `component-10` | Separate naming (`*.component.test.*`), a dedicated script, and a separate CI step. | §13 |
 
 ## 1. What Is a Component Test?
 
@@ -221,6 +242,12 @@ describe('OrderSummary — empty state', () => {
 * [ ] Test names describe user-observable outcomes, not implementation steps
 * [ ] Snapshot tests (if any) are inline and the diff is reviewed carefully in the PR
 
+## Changelog
+
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices) and fixed the cross-file links to this repo's file names; guideline text otherwise unchanged.
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.
+
 ## Further Reading
 
 - ["Testing Implementation Details"](https://kentcdodds.com/blog/testing-implementation-details) — Kent C. Dodds
@@ -228,5 +255,5 @@ describe('OrderSummary — empty state', () => {
 - [Testing Library Guiding Principles](https://testing-library.com/docs/guiding-principles)
 - [Mock Service Worker (msw) Docs](https://mswjs.io/docs/getting-started)
 - [jest-axe](https://github.com/nicolo-ribaudo/jest-axe) — Axe accessibility assertions for Jest
-- [Unit Testing Guidelines](Unit Testing Guidelines.md)
+- [Unit Testing Guidelines](unit.md)
 - **Acceptance Testing Guidelines**

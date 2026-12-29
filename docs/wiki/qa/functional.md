@@ -1,14 +1,18 @@
 ---
+name: qa-functional
+description: "Airlie QA guidelines for functional tests (Feature or use-case through its public boundary/API). Use when planning, writing or reviewing tests at this layer."
 summary: Feature or use-case through its public boundary/API
+version: 1.1.1
 ---
 # Functional Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** These guidelines sit one layer above the [Unit Testing Guidelines](Unit Testing Guidelines.md). Read that page first if you are new to the test strategy. For multi-service and end-to-end coverage, see the Integration and Acceptance test guidelines.
+**Related pages:** These guidelines sit one layer above the [Unit Testing Guidelines](unit.md). Read that page first if you are new to the test strategy. For multi-service and end-to-end coverage, see the [Integration](integration.md) and [E2E](e2e.md) test guidelines.
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is a Functional Test?](#1-what-is-a-functional-test)
 - [2. The Intellectual Foundation](#2-the-intellectual-foundation)
 - [3. Scope — How to Define the Boundary](#3-scope-how-to-define-the-boundary)
@@ -27,6 +31,25 @@ summary: Feature or use-case through its public boundary/API
 - [16. Test Smells at the Functional Layer](#16-test-smells-at-the-functional-layer)
 - [17. Quick Reference Checklist](#17-quick-reference-checklist)
 - [Further Reading](#further-reading)
+
+## Keyed rules
+
+Cite these when planning, writing or reviewing functional tests. Keys are stable: never reused, never renumbered. The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `functional-01` | Everything inside the module boundary is real; everything across a network, process or service boundary is a controlled double. | §3 |
+| `functional-02` | Call through the real entry point (inject, exported handler, message handler) — never internal functions directly. | §5, §16 |
+| `functional-03` | No real I/O: every external dependency is a fake or stub; a real network call is a signal the test belongs elsewhere. | §3, §13 |
+| `functional-04` | Cover happy path, input validation, auth (401/403), not-found (404), conflict (409) and dependency-failure paths for each endpoint. | §4 |
+| `functional-05` | Assert the response body, not just the status code — a 200 with the wrong body is a bug. | §16, §17 |
+| `functional-06` | Reset all fakes and stubs in `afterEach`; never share mutable fake state across tests. | §8 |
+| `functional-07` | Fakes are contract-backed (Pact or OpenAPI) so they cannot drift silently from the real service. | §7 |
+| `functional-08` | Derive scope from the OpenAPI spec: every path + method and every documented response code has a test. | §10, §12 |
+| `functional-09` | Separate file naming (`*.functional.test.*`), a separate test script, and a separate CI stage. | §11 |
+| `functional-10` | The functional suite completes in under 60 seconds; profile away any hidden real I/O. | §13 |
+| `functional-11` | AI-generated functional tests parse the spec, cover auth/validation/not-found/conflict, and fail before the fake is configured correctly. | §15 |
+| `functional-12` | Legacy: characterization tests before refactoring; never delete a functional test; leave endpoints better covered. | §14 |
 
 ## 1. What Is a Functional Test?
 
@@ -255,7 +278,7 @@ The quality of a functional test depends heavily on the quality of its external 
 
 ### Fakes should be contract-backed
 
-Rainsberger's key insight: a fake for an external service is only valuable if it is tested against the same contract as the real service. An unchecked fake can drift silently from reality. Use **Pact** or documented OpenAPI schemas to keep your fakes honest. See the [Contract Testing Guidelines](Contract Testing Guidelines.md) for the full workflow.
+Rainsberger's key insight: a fake for an external service is only valuable if it is tested against the same contract as the real service. An unchecked fake can drift silently from reality. Use **Pact** or documented OpenAPI schemas to keep your fakes honest. See the [Contract Testing Guidelines](contract.md) for the full workflow.
 
 ## 8. Test Isolation and Environment
 
@@ -363,6 +386,12 @@ Use this when writing or reviewing functional tests for a new feature, endpoint 
 * [ ] Tests are independent and pass in any order
 * [ ] Coverage does not decrease vs the base branch for modified endpoints
 
+## Changelog
+
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices), fixed the cross-file links, and pointed the related-pages note at this repo's integration and E2E tiers; guideline text otherwise unchanged.
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.
+
 ## Further Reading
 
 - ["Integration Tests Are a Scam"](https://www.jbrains.ca/permalink/integrated-tests-are-a-scam-part-1) — J.B. Rainsberger (the foundational argument for this testing layer)
@@ -371,4 +400,4 @@ Use this when writing or reviewing functional tests for a new feature, endpoint 
 - ["Boundaries"](https://www.destroyallsoftware.com/talks/boundaries) — Gary Bernhardt (2012)
 - *Growing Object-Oriented Software, Guided by Tests* — Steve Freeman & Nat Pryce
 - *Unit Testing: Principles, Practices, and Patterns* — Vladimir Khorikov (Chapter 5: Mocks and test fragility)
-- [Unit Testing Guidelines](Unit Testing Guidelines.md) (companion document)
+- [Unit Testing Guidelines](unit.md) (companion document)
