@@ -86,6 +86,21 @@ def chat_cfg(
     }
     if agents is not None:  # a second model and the roles a person may address with @name
         data["chat"]["agents"] = agents
+    if distiller:  # the memory surface: the digest writes knowledge; recall and remember read/write it
+        data["chat"]["kinds"] = {
+            "plain": {
+                "tools": [
+                    "web_search",
+                    "web_fetch",
+                    "skill",
+                    "todo",
+                    "offer_repository",
+                    "review",
+                    "recall",
+                    "remember",
+                ]
+            }
+        }
     (tmp_path / "airlie.yaml").write_text(yaml.safe_dump(data))
     return load_config(tmp_path / "airlie.yaml")
 

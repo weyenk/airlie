@@ -178,6 +178,12 @@ boxes:
 # question to the one addressed, which answers on its own prompt and model. Each must be a role above.
 chat:
   agents: [architect, reviewer, product]
+  kinds:                           # the companion's memory tools ride the kind's tool list: a chat
+    plain:                         # offers them only when listed and a companion store is open
+      tools: [web_search, web_fetch, skill, todo, offer_repository, review, recall, remember]
+    repository:
+      tools: [read_file, write_file, edit_file, list_dir, grep, shell, run_tests, git, compute, skill, todo, task, web_search, web_fetch, push_branch, open_pr, review, recall, remember]
+      ask_first: [push_branch, open_pr, build_image]
   attachments:
     max_image_mb: 20
     max_video_mb: 100

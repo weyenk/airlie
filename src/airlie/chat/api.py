@@ -44,7 +44,7 @@ from airlie.chat.threads import (
 from airlie.chat.tools import TodoList
 from airlie.chat.turn import TurnHandle, TurnRequest, answered_calls, run_turn
 from airlie.companion.digest import Distiller
-from airlie.companion.store import CompanionStore
+from airlie.companion.store import Actor, CompanionStore
 from airlie.config import AirlieConfig
 from airlie.engine.protocol import Engine
 from airlie.engine.types import ContentPart, EngineError
@@ -793,6 +793,23 @@ def chat_router(
                 )
                 if image.usable:
                     registry.add(image)
+        if companion is not None:
+            # The companion's memory tools ride the kind's tool list too: a chat offers them only
+            # when listed and a companion store is open. The Actor is the principal's — the tools
+            # take no owner argument (F3), so the model cannot name another person's owner.
+            listed_mem = (
+                cfg.chat.kinds.plain.tools if thread.kind == "plain" else cfg.chat.kinds.repository.tools
+            )
+            if "recall" in listed_mem or "remember" in listed_mem:
+                from airlie.companion.embeddings import Embedder
+                from airlie.companion.tools import Recall, Remember
+
+                embedder = Embedder(cfg.companion.embeddings, transport=transport)
+                actor = Actor(str(principal.user_id))
+                if "recall" in listed_mem:
+                    registry.add(Recall(companion, embedder, actor))
+                if "remember" in listed_mem:
+                    registry.add(Remember(companion, embedder, actor))
         guard(registry, confirmations, thread.id, thread.kind)  # a listed tool cannot run without a yes
         around: Callable[[], Any] | None = None
         if chat is not None and repo_sessions is not None:  # the VM is held for the turn, inside the stream
