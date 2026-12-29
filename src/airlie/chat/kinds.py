@@ -109,7 +109,8 @@ def registry_for(
                 tools.append(web[name])
         elif name == "skill":
             skills_on = cfg.chat.superpowers.enabled or cfg.chat.studio_stack.enabled
-            if skills_on and library is not None:
+            # a tool with nothing valid to load only invites a call that fails
+            if skills_on and library is not None and (library.listing() or skills_extra):
                 tools.append(SkillTool(library, skills_extra))
         elif name == "todo":
             tools.append(TodoTool(todos))

@@ -209,8 +209,11 @@ def build_system_prompt(
     parts: list[str] = []
     skills_on = cfg.chat.superpowers.enabled or cfg.chat.studio_stack.enabled
     if library is not None and skills_on and not subagent:
-        parts.append(library.bootstrap().rstrip())
-        parts.append(f"## Skills\n\n{library.listing()}")
+        disclosed = library.listing()
+        # nothing the model may pick means nothing to disclose: no bootstrap, and no empty section either
+        if disclosed:
+            parts.append(library.bootstrap().rstrip())
+            parts.append(f"## Skills\n\n{disclosed}")
     if kind == "plain":
         parts.append(PLAIN_NOTE)
     else:

@@ -95,6 +95,15 @@ of its skills (`brainstorming`, `writing-plans`, …) on demand. They are vendor
 there is airlie's own tool mapping. `vendor/superpowers/PIN.md` records the pin. `task superpowers:verify` checks
 the tree against `MANIFEST.sha256`; to update, re-copy a newer release, edit `PIN.md` and regenerate the manifest.
 
+Both packs are read as [Agent Skills](https://agentskills.io/specification) packs (`src/airlie/skills/pack.py`):
+`skills/<name>/SKILL.md`, frontmatter parsed as real YAML, and a catalog of name and description only, so a pack
+costs tokens per skill at rest rather than per skill in use. A skill whose frontmatter says
+`disable-model-invocation: true` is out of the catalog outright — the person can still run it by name and another
+skill can still load it, but the model will not pick it for itself. With nothing left to disclose, the catalog and
+the bootstrap are both omitted and `skill` is not offered. A file that cannot be read, or carries no
+`description`, is skipped and logged at startup instead of failing the chat. An activated skill's instructions
+outlive context compaction: the trim drops whole exchanges, never one that loaded a skill.
+
 ### Board
 
 The local board (initiative → epic → story → subtask) with columns from To do through Done. Create a card when you want something on the line; open one for its acceptance criteria, the layer that ran, and the comments the agents leave. Move a card to **Approved** with a `workflow:<name>` label and `task serve` starts that workflow in **Doing** (Review on success, Blocked on failure or when the label is missing). At most `runs.max_concurrent` board runs go at once; extra Approved cards wait in order. Chat turns can take a run slot ahead of queued board work.

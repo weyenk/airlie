@@ -5,23 +5,19 @@ the manifest check that keeps the vendored tree byte-for-byte what was pinned.""
 from __future__ import annotations
 
 import hashlib
+import logging
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
-from airlie.skills.library import split_frontmatter
+from airlie.skills.pack import SkillDoc, catalog, load_pack
+
+log = logging.getLogger("airlie.chat.superpowers")
 
 MANIFEST = "MANIFEST.sha256"
 TOOLS_FILE = "airlie-tools.md"
 BOOTSTRAP_SKILL = "using-superpowers"
 
-
-@dataclass(frozen=True)
-class SkillDoc:
-    name: str
-    description: str
-    text: str
-    dir: Path
+__all__ = ["SkillDoc", "SuperpowersLibrary", "check_library", "main", "verify_manifest"]
 
 
 class SuperpowersLibrary:
@@ -29,14 +25,11 @@ class SuperpowersLibrary:
         self.root = root
 
     def skills(self) -> list[SkillDoc]:
-        out: list[SkillDoc] = []
-        for path in sorted((self.root / "skills").glob("*/SKILL.md")):
-            meta, body = split_frontmatter(path.read_text())
-            description = meta.get("description")
-            if not description:
-                raise ValueError(f"{path} has no description: in its frontmatter")
-            out.append(SkillDoc(name=path.parent.name, description=description, text=body, dir=path.parent))
-        return out
+        return load_pack(self.root)[0]
+
+    def problems(self) -> list[str]:
+        """The files in this tree that were skipped, and why. Empty for a sound tree."""
+        return load_pack(self.root)[1]
 
     def get(self, name: str) -> SkillDoc:
         known = self.skills()
@@ -65,7 +58,7 @@ class SuperpowersLibrary:
         )
 
     def listing(self) -> str:
-        return "\n".join(f"- {d.name}: {d.description}" for d in self.skills())
+        return catalog(self.skills())
 
 
 def _hash(path: Path) -> str:
@@ -93,14 +86,18 @@ def verify_manifest(root: Path) -> list[str]:
 
 
 def check_library(root: Path) -> str | None:
-    """Why the library at `root` cannot serve a chat, or None when it can: the manifest holds and the skill
-    listing and the bootstrap text both build. Run once at startup, so a damaged tree is one clear error."""
+    """Why the library at `root` cannot serve a chat, or None when it can: the manifest holds and the
+    bootstrap text builds. Run once at startup, so a damaged tree is one clear error.
+
+    A skill file that cannot serve is not this. It is skipped, logged here, and the chat goes on without
+    it: one bad file among eighty-four is a smaller loss than a chat that answers nothing."""
     try:
         problems = verify_manifest(root)
         if problems:
             return f"the superpowers tree at {root} does not match its manifest: " + "; ".join(problems[:5])
         library = SuperpowersLibrary(root)
-        library.listing()
+        for problem in library.problems():
+            log.warning("superpowers skill skipped: %s", problem)
         library.bootstrap()
     except Exception as e:
         return f"the superpowers library at {root} cannot be read: {type(e).__name__}: {e}"

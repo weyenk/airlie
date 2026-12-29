@@ -290,21 +290,22 @@ def test_a_damaged_superpowers_tree_makes_every_turn_503_without_the_server_path
     assert "changed: skills/brainstorming" in caplog.text and str(tmp_path) in caplog.text  # the log keeps it
 
 
-def test_a_system_prompt_that_cannot_be_built_is_503_never_an_empty_prompt(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_a_skill_that_cannot_serve_is_skipped_and_the_chat_still_answers(
+    tmp_path: Path,
 ) -> None:
+    """One file among eighty-four that cannot serve is a smaller loss than a chat that answers nothing. The
+    skill is out of the catalog, the turn runs, and the skills that can serve are untouched."""
     cfg = chat_cfg(tmp_path)
     up = ScriptedUpstream()
     c = TestClient(create_app(cfg, transport=httpx.MockTransport(up)))  # sound at startup ...
     skill = cfg.chat.superpowers.path / "skills" / "brainstorming" / "SKILL.md"
     skill.write_text("---\nname: brainstorming\n---\nno description\n")  # ... broken before the turn
-    with caplog.at_level("ERROR", logger="airlie.chat.api"):
-        r = post(c)
-    assert r.status_code == 503 and r.json()["error"] == MISCONFIGURED
-    assert "no description" not in r.text and str(tmp_path) not in r.text
-    assert "no description" in caplog.text  # the reason stays in the server log
-    assert up.calls == 0
-    assert c.get("/v1/airlie/chat/threads").json() == []
+    r = post(c)
+    assert r.status_code == 200 and up.calls > 0
+    prompt = up.bodies[0]["messages"][0]["content"]
+    assert "- brainstorming:" not in prompt  # the file that cannot serve is out of the catalog
+    assert "- using-superpowers:" in prompt  # and the ones that can serve are untouched
+    assert c.get("/v1/airlie/chat/threads").json() != []
 
 
 def test_too_many_attachments_is_400(tmp_path: Path) -> None:

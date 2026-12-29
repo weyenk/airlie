@@ -10,14 +10,13 @@ import logging
 from pathlib import Path
 from typing import Protocol
 
-from airlie.chat.superpowers import SkillDoc, SuperpowersLibrary, check_library
+from airlie.chat.superpowers import SuperpowersLibrary, check_library
 from airlie.config.schema import AirlieConfig
-from airlie.skills.library import split_frontmatter
+from airlie.skills.pack import SkillDoc, catalog, load_pack
 
 log = logging.getLogger("airlie.chat.studio_stack")
 
 TOOLS_FILE = "airlie-tools.md"
-ENTRY_SKILLS = frozenset({"studio-mode", "studio-help", "setup-studio"})
 
 
 class SkillLibrary(Protocol):
@@ -33,14 +32,11 @@ class StudioStackLibrary:
         self.root = root
 
     def skills(self) -> list[SkillDoc]:
-        out: list[SkillDoc] = []
-        for path in sorted((self.root / "skills").glob("*/SKILL.md")):
-            meta, body = split_frontmatter(path.read_text())
-            description = meta.get("description")
-            if not description:
-                raise ValueError(f"{path} has no description: in its frontmatter")
-            out.append(SkillDoc(name=path.parent.name, description=description, text=body, dir=path.parent))
-        return out
+        return load_pack(self.root)[0]
+
+    def problems(self) -> list[str]:
+        """The files in this pack that were skipped, and why. Empty for a sound pack."""
+        return load_pack(self.root)[1]
 
     def get(self, name: str) -> SkillDoc:
         known = self.skills()
@@ -71,23 +67,7 @@ class StudioStackLibrary:
         )
 
     def listing(self) -> str:
-        listed: list[str] = []
-        hidden: list[str] = []
-        for path in sorted((self.root / "skills").glob("*/SKILL.md")):
-            meta, _body = split_frontmatter(path.read_text())
-            description = meta.get("description")
-            if not description:
-                raise ValueError(f"{path} has no description: in its frontmatter")
-            name = path.parent.name
-            invoked = meta.get("disable-model-invocation", "").lower() != "true" or name in ENTRY_SKILLS
-            if invoked:
-                listed.append(f"- {name}: {description}")
-            else:
-                hidden.append(name)
-        lines = listed
-        if hidden:
-            lines.append("Other Studio Stack skills, load by name: " + ", ".join(hidden))
-        return "\n".join(lines)
+        return catalog(self.skills())
 
 
 class ChatLibrary:
@@ -146,7 +126,8 @@ class ChatLibrary:
             parts.append(self.superpowers.listing())
         if self.studio is not None:
             studio = self.studio.listing()
-            parts.append(studio if self.superpowers is None else f"## Studio Stack\n\n{studio}")
+            if studio:  # a pack with nothing the model may pick contributes no section, header or not
+                parts.append(studio if self.superpowers is None else f"## Studio Stack\n\n{studio}")
         return "\n\n".join(parts)
 
     def bootstrap(self) -> str:
@@ -159,12 +140,12 @@ class ChatLibrary:
 
 
 def check_studio_stack(root: Path) -> str | None:
-    """Why the Studio Stack pack at `root` cannot serve a chat, or None when it can."""
+    """Why the Studio Stack pack at `root` cannot serve a chat, or None when it can. As with superpowers, a
+    skill file that cannot serve is skipped and logged rather than fatal."""
     try:
         library = StudioStackLibrary(root)
-        if not library.skills():
-            return f"the Studio Stack pack at {root} has no skills"
-        library.listing()
+        for problem in library.problems():
+            log.warning("Studio Stack skill skipped: %s", problem)
         library.bootstrap()
     except Exception as e:
         return f"the Studio Stack pack at {root} cannot be read: {type(e).__name__}: {e}"

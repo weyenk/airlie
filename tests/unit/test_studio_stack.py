@@ -21,8 +21,11 @@ def test_the_shipped_pack_loads_and_lists_studio_mode() -> None:
     expected = {"studio-mode", "studio-help", "setup-studio", "studio-models", "principle-prove-it-works"}
     assert expected <= names
     listing = library.listing()
-    assert "- studio-mode:" in listing
-    assert "principle-prove-it-works" in listing
+    assert "- setup-studio:" in listing  # no disable-model-invocation: the catalog discloses it
+    assert "- studio-mode:" not in listing  # it opted out, so the catalog hides it outright
+    assert library.get("studio-mode").name == "studio-mode"  # the person can still run it by name
+    assert "principle-prove-it-works" not in listing  # it opted out too, so the catalog hides it as well
+    assert library.get("principle-prove-it-works").name == "principle-prove-it-works"
     assert "Studio Stack is opt-in" in library.bootstrap()
     mode = library.get("studio-mode")
     assert "Studio Mode" in mode.text
