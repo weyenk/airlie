@@ -1187,6 +1187,35 @@ def test_compact_keeps_tool_pairs_intact():
     assert any(m.tool_call_id == "call-9" for m in out)  # the kept exchange's tool pair survived whole
 
 
+def test_compact_never_drops_an_exchange_that_activated_a_skill():
+    """A skill's instructions are durable guidance. Dropping them leaves the model working without the skill
+    it was told to follow, and nothing in the transcript says so."""
+    call = ToolCall("call-1", "skill", '{"name": "tdd"}')
+    skill_exchange = [
+        Message(role="user", content="use tdd"),
+        Message(role="assistant", content="", tool_calls=(call,)),
+        Message(role="tool", content="the tdd instructions", tool_call_id="call-1", name="skill"),
+    ]
+    messages = skill_exchange + _exchange(2) + _exchange(3)
+    out = _compact_messages(messages, keep=3)
+    assert out is not None
+    assert any(m.content == "the tdd instructions" for m in out)  # the skill survived the trim
+    assert any(m.content == "question 3" for m in out)  # so did the newest exchange
+    assert not any(m.content == "question 2" for m in out)  # and the exchange between them did not
+
+
+def test_compact_returns_none_when_only_a_skill_stands_in_the_way():
+    """Nothing else can go, so the turn keeps the history rather than quietly losing the skill."""
+    call = ToolCall("call-1", "skill", '{"name": "tdd"}')
+    messages = [
+        Message(role="user", content="use tdd"),
+        Message(role="assistant", content="", tool_calls=(call,)),
+        Message(role="tool", content="the tdd instructions", tool_call_id="call-1", name="skill"),
+        *_exchange(2),
+    ]
+    assert _compact_messages(messages, keep=8) is None
+
+
 def test_compact_returns_none_when_short_enough():
     messages = _exchange(1)
     assert _compact_messages(messages, keep=4) is None

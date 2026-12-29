@@ -30,7 +30,7 @@ from airlie.chat.replay import Replay
 from airlie.chat.stream import StreamWriter
 from airlie.chat.task_tool import OBSERVER, TaskObserver
 from airlie.chat.threads import StoredMessage, Thread, ThreadNotFound, ThreadStore
-from airlie.chat.tools import TodoList
+from airlie.chat.tools import SkillTool, TodoList
 from airlie.config.schema import RoleSpec
 from airlie.engine.protocol import Engine
 from airlie.engine.types import ContentPart, EngineError, GenRequest, GenResult, Message, TokenEvent, ToolCall
@@ -52,6 +52,9 @@ TOOL_PREFIX = "tool-"
 COMPACT_KEEP = 20
 """Messages kept when a turn's history is compacted after a context-overflow error: the ten newest whole
 exchanges (an exchange is a user message and everything up to the next one)."""
+
+SKILL_TOOL = SkillTool.name
+"""The tool whose results a compaction never drops: a skill's instructions outlive the turns around them."""
 
 # Engine messages that mean "this prompt does not fit the model's context window", the overflow shapes
 # Qwen Code matches (vLLM, TGI, OpenAI, llama.cpp, oMLX). A timeout that merely mentions context is not one.
@@ -210,13 +213,24 @@ def _prune_orphaned_tool_calls(messages: list[Message]) -> list[Message]:
     ]
 
 
+def _skill_exchanges(body: list[Message], heads: list[int]) -> set[int]:
+    """The index of every exchange that activated a skill. Those instructions are durable behavioral
+    guidance, not conversation: dropping them mid-session leaves the model working without the skill it was
+    told to follow, and nothing says so."""
+    stops = heads[1:] + [len(body)]
+    return {
+        head
+        for head, stop in zip(heads, stops, strict=True)
+        if any(m.role == "tool" and m.name == SKILL_TOOL for m in body[head:stop])
+    }
+
+
 def _compact_messages(messages: list[Message], *, keep: int) -> list[Message] | None:
-    """Drop the oldest whole exchanges so at most `keep` messages remain, the same trim the team loop does
-    when a role fills its context (on_context_full: 'trim'). An exchange is one user message and everything
-    up to the next user message: an assistant reply, its tool calls and their results. The system prompt is
-    always kept. The result keeps the most recent exchanges that fit, plus a note, as the person, that the
-    dropped ones are gone; None when the history already fits or nothing can be dropped without losing the
-    newest exchange."""
+    """Drop whole exchanges so at most `keep` remain, the same trim the team loop does when a role fills its
+    context (on_context_full: 'trim'). An exchange is one user message and everything up to the next user
+    message: an assistant reply, its tool calls and their results. The system prompt is always kept, and so
+    is every exchange that activated a skill. The result keeps what survives plus a note, as the person,
+    that the dropped ones are gone; None when the history already fits or nothing can be dropped."""
     if len(messages) <= keep:
         return None
     system = messages[0] if messages and messages[0].role == "system" else None
@@ -224,16 +238,22 @@ def _compact_messages(messages: list[Message], *, keep: int) -> list[Message] | 
     heads = [i for i, m in enumerate(body) if m.role == "user"]
     if len(heads) < 2:
         return None  # one exchange: the newest one cannot be dropped
-    drop_to = heads[-1]  # the newest exchange is always kept; walk back to the oldest that still fits
-    for head in reversed(heads[:-1]):
-        if len(body) - head > keep:
+    pairs = list(zip(heads, heads[1:] + [len(body)], strict=True))
+    kept = _skill_exchanges(body, heads) | {pairs[-1][0]}  # the newest exchange is always kept
+    used = pairs[-1][1] - pairs[-1][0]
+    for head, stop in reversed(pairs[:-1]):
+        if used + (stop - head) > keep:
             break
-        drop_to = head
-    if drop_to == heads[0]:
-        return None  # dropping would take the newest exchange (or there is nothing before it to drop)
-    dropped = sum(1 for h in heads if h < drop_to)
+        used += stop - head
+        kept.add(head)
+    if len(kept) == len(heads):
+        return None  # nothing can be dropped without losing the newest or a skill's instructions
+    dropped = len(heads) - len(kept)
     note = Message(role="user", content=text("context-compacted", dropped=dropped))
-    out = ([system] if system is not None else []) + [note, *body[drop_to:]]
+    out = ([system] if system is not None else []) + [note]
+    for head, stop in pairs:
+        if head in kept:
+            out.extend(body[head:stop])
     return out
 
 
