@@ -326,13 +326,15 @@ class CompanionStore:
                 f"an embedding of width {len(vector)} does not match companion.embeddings.dims "
                 f"({self._dims}); refusing to search with it"
             )
+        # The trigram operator is written `%%`: psycopg's client-side binding raises on a bare
+        # `% ` in a parameterised query and unescapes `%%` to a literal `%` before it goes out.
         branches = [
             "select id, 1.0 as weight, row_number() over ("
             "order by ts_rank(tsv, websearch_to_tsquery('english', %s)) desc, id) as rank "
             "from knowledge where owner = %s and tsv @@ websearch_to_tsquery('english', %s)",
             "select id, 0.5 as weight, row_number() over ("
             "order by similarity(text, %s) desc, id) as rank "
-            "from knowledge where owner = %s and text % %s",
+            "from knowledge where owner = %s and text %% %s",
         ]
         params: list[Any] = [query, actor.owner, query, query, actor.owner, query]
         if vector is not None:

@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from airlie.chat.threads import StoredMessage, Thread
-from airlie.companion.digest import MAX_MESSAGES_PER_PASS, Distiller
+from airlie.companion.digest import MAX_MESSAGES_PER_PASS, MESSAGE_CHARS, Distiller
 from airlie.companion.memory import refuse_secret_shaped
 from airlie.companion.store import CompanionStore
 from airlie.engine.types import EngineError, GenRequest, GenResult
@@ -237,6 +237,29 @@ async def test_the_window_is_the_newest_capped_batch(tmp_path: Path) -> None:
     said = transcript_of(engine)  # the whole formatted message: the prompt preamble, then the transcript
     assert "Conversation:\nuser: message 6\n" in said  # the oldest six are left for the next pass
     assert "\nuser: message 5\n" not in said
+
+
+async def test_a_long_message_is_capped_in_the_transcript(tmp_path: Path) -> None:
+    """A turn can carry a file's worth of text; the pass reads a capped head of each message, so
+    the distiller's bounded context cannot overflow on one long reply."""
+    engine = FakeEngine(POINTS)
+    distiller, _, _ = world(tmp_path, engine)
+    t = Thread(
+        id="t1",
+        owner="noah",
+        kind="plain",
+        title="",
+        created=0.0,
+        updated=0.0,
+        messages=[
+            StoredMessage("m0", "user", [{"type": "text", "text": "x" * 5000}], 0.0),
+            StoredMessage("m1", "assistant", [{"type": "text", "text": "noted"}], 1.0),
+        ],
+    )
+    await distiller.digest_thread("noah", t)
+    said = transcript_of(engine)
+    assert "x" * MESSAGE_CHARS in said  # the head of the message is read
+    assert "x" * (MESSAGE_CHARS + 1) not in said  # the tail is not
 
 
 def test_secret_shapes_are_refused_by_name() -> None:

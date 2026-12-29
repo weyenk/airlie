@@ -374,7 +374,9 @@ def test_the_knowledge_sql_carries_what_real_postgres_needs() -> None:
     joined = "\n".join(conn.statements)
     assert "tsv tsvector generated always as (to_tsvector('english', text)) stored" in joined
     assert "websearch_to_tsquery('english', %s)" in joined
-    assert "similarity(text, %s)" in joined and "text % %s" in joined
+    # The trigram operator travels escaped: psycopg's client-side binding raises on a bare `% `
+    # in a parameterised query and unescapes `%%` before the statement goes out.
+    assert "similarity(text, %s)" in joined and "text %% %s" in joined
     assert "sum(weight / (rank + 60.0))" in joined
     assert "gin (text gin_trgm_ops)" in joined
     assert "hnsw (embedding vector_cosine_ops)" in joined

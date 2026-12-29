@@ -61,10 +61,13 @@ def test_knowledge_search_and_watermark_against_real_postgres(store: CompanionSt
         source_thread="t1",
         source_seq=0,
     )
-    store.add_knowledge(actor, "Ashley is allergic to penicillin", "fact", "user-stated", vector=vector)
+    # The exclusion is owner-level: a second owner's matching-looking row must never surface.
+    # (A same-owner row WOULD come back — the vector branch ranks every row the owner holds.)
+    other = Actor(f"itest-other-{uuid.uuid4().hex}")
+    store.add_knowledge(other, "Ashley is allergic to penicillin", "fact", "user-stated", vector=vector)
     hits = store.search(actor, "morning swim", k=5, vector=vector)
     assert hits, "the point just stored did not come back"
-    assert hits[0].id == kid  # the matching point ranks first; the other owner's is never here
+    assert hits[0].id == kid  # the matching point ranks first
     assert all(h.text != "Ashley is allergic to penicillin" for h in hits)
     assert store.knowledge_through(actor, "t1") == 0
     assert store.knowledge_through(actor, "t2") == NO_SEQ
