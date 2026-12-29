@@ -10,7 +10,8 @@ push to a PR branch -> trigger polls GitHub -> manual pipeline on the branch
   -> build airlie-handbuild-<sha8> -> deploy to airlie-preview (:18091)
 merge to main       -> trigger polls GitHub -> manual pipeline on main
   -> prod.yml matches (CI_COMMIT_BRANCH == "main")
-  -> build airlie-handbuild-<sha8> -> Portainer stack 16 (:18090)
+  -> build airlie-handbuild-<sha8> -> publish <registry>:<sha8> + :latest
+     -> deploy Portainer stack 16 (:18090)
 ```
 
 The branch is the gate, not a variable: the same manual pipeline can be
@@ -30,7 +31,7 @@ not in the pipeline, which would skip the gate entirely.
 | `trigger.Dockerfile` | Python image for the trigger. |
 | `deploy.py` | Preview/prod deploy steps used by `.woodpecker/*.yml` (Portainer API for prod, compose swap for preview). |
 | `.woodpecker/ci.yml` | The test gate, migrated from `.github/workflows/pipeline.yml`: static checks, web/hub gates, test-image layers, and e2e. |
-| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + branch (`!= "main"` / `== "main"` via `CI_COMMIT_BRANCH`), and `depends_on: [ci]` so a deploy starts only after the gate is green. |
+| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + branch (`!= "main"` / `== "main"` via `CI_COMMIT_BRANCH`), and `depends_on: [ci]` so a deploy starts only after the gate is green. Prod additionally publishes its built image to the release registry (`:<sha8>` + `:latest`, secrets `release_registry` + `registry_token`) beside deploying it. |
 
 ## One-time setup (operator)
 
@@ -65,6 +66,15 @@ not in the pipeline, which would skip the gate entirely.
    portainer_api_key --value <key> --event manual`). It is only used by the
    prod deploy step. The agent also needs the Docker socket — root-equivalent,
    same trade-off as the old poller.
+5. Create repo secrets `release_registry` and `registry_token` the same way
+   (`--event manual`), used by the prod `push-image` step. `release_registry`
+   is the full image reference operators pull (the GHCR path for this repo —
+   a secret on purpose, so no real endpoint sits in git); `registry_token` is
+   a GitHub token with `write:packages` (a classic PAT, or a fine-grained one
+   with Packages write on this repo). The step logs in as `CI_REPO_OWNER`.
+   GHCR creates the package **private** on the first push: make it public
+   afterwards (package page -> Package Settings -> Change visibility) if it
+   should be pullable without credentials.
 
 ## Safety
 
@@ -77,4 +87,8 @@ not in the pipeline, which would skip the gate entirely.
 - The old `deploy/nas-poller/` flow is retired once Woodpecker passes a
   preview smoke test; until then prod stays on the last known-good image.
 - The GitHub release-publishing job in `.github/workflows/pipeline.yml` is
-  not migrated: prod uses handbuild images via Portainer. The test gate is.
+  not migrated: prod.yml builds the handbuild image, publishes it to the
+  release registry (`:<sha8>` + `:latest`), and deploys it via Portainer.
+  The feed documents and the two-push digest bake stay behind — the image
+  self-reports no digest, which is what every handbuild already does. The
+  test gate is.
