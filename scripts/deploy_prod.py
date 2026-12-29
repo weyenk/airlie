@@ -16,7 +16,7 @@ pull), never ``image.digest`` (the pre-bake build, which reports no digest and r
 
 Usage:
     python scripts/deploy_prod.py --digest sha256:<hex> [--host homenet]
-        [--stack-dir /volume1/Docker/airlie] [--key ~/.ssh/homenet_deploy_key]
+        [--stack-dir /volume1/Docker/PortainerCE/data/compose/16] [--key ~/.ssh/homenet_deploy_key]
 
 Env:
     HOMENET_SSH_HOST — SSH target (default: homenet)
@@ -35,7 +35,10 @@ import time
 IMAGE_PREFIX = os.environ.get("IMAGE_PREFIX", "ghcr.io/weyenk/airlie")
 DEFAULT_HOST = os.environ.get("HOMENET_SSH_HOST", "homenet")
 DEFAULT_KEY = os.environ.get("HOMENET_SSH_KEY", "")
-STACK_DIR = "/volume1/Docker/airlie"
+# The homenet stack is a Portainer stack, so its compose body lives in Portainer's project dir, not a
+# hand-made directory: /volume1/Docker/airlie no longer exists (verified on the box 2026-12-27). The
+# stack id is part of the path; --stack-dir overrides it for any other box or stack.
+STACK_DIR = "/volume1/Docker/PortainerCE/data/compose/16"
 COMPOSE_FILE = "docker-compose.yml"
 HEALTH_URL = "http://127.0.0.1:18090/health"
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")

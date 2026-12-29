@@ -952,6 +952,99 @@ class TestClients:
 class TestPolling:
     """The transport a server behind a NAT runs: outbound getUpdates, no listener, no public URL."""
 
+    def test_run_polling_opens_the_real_companion_store_with_the_env_dsn(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import asyncio
+        import sys
+
+        from airlie.config.schema import CompanionSpec
+        from airlie.serve.telegram import app as app_module
+
+        dsn = "postgresql://test:test@companion:5432/airlie_test"
+        config = make_cfg(tmp_path, public_url=None, state_file=tmp_path / "tg.sqlite").model_copy(
+            update={"companion": CompanionSpec(enabled=True)}
+        )
+
+        class FakeCursor:
+            rowcount = 0
+
+            def fetchone(self):
+                return None
+
+            def fetchall(self):
+                return []
+
+        class FakeConnection:
+            def __init__(self) -> None:
+                self.closed = False
+                self.statements: list[str] = []
+
+            def execute(self, sql: str, params: tuple = ()) -> FakeCursor:
+                self.statements.append(sql)
+                return FakeCursor()
+
+            def close(self) -> None:
+                self.closed = True
+
+        calls: list[tuple[str, dict[str, object]]] = []
+        connections: list[FakeConnection] = []
+
+        class FakePsycopg:
+            @staticmethod
+            def connect(dsn: str, **kwargs: object) -> FakeConnection:
+                calls.append((dsn, kwargs))
+                connection = FakeConnection()
+                connections.append(connection)
+                return connection
+
+        monkeypatch.setitem(sys.modules, "psycopg", FakePsycopg)
+        polled = False
+
+        async def no_updates(*args: Any, **kwargs: Any) -> None:
+            nonlocal polled
+            polled = True
+
+        monkeypatch.setattr(app_module, "poll_updates", no_updates)
+
+        asyncio.run(
+            app_module.run_polling(
+                config,
+                env={"AIRLIE_TELEGRAM_BOT_TOKEN": BOT, "AIRLIE_COMPANION_DSN": dsn},
+            )
+        )
+
+        assert polled
+        assert calls == [(dsn, {"autocommit": True, "connect_timeout": 5})]
+        assert len(connections) == 1
+        assert connections[0].closed
+        assert len([sql for sql in connections[0].statements if sql.startswith("create table")]) == 2
+
+    def test_run_polling_refuses_a_missing_companion_dsn_before_polling(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import asyncio
+
+        from airlie.companion.store import CompanionError
+        from airlie.config.schema import CompanionSpec
+        from airlie.serve.telegram import app as app_module
+
+        config = make_cfg(tmp_path, public_url=None, state_file=tmp_path / "tg.sqlite").model_copy(
+            update={"companion": CompanionSpec(enabled=True)}
+        )
+        polled = False
+
+        async def no_updates(*args: Any, **kwargs: Any) -> None:
+            nonlocal polled
+            polled = True
+
+        monkeypatch.setattr(app_module, "poll_updates", no_updates)
+
+        with pytest.raises(CompanionError, match="AIRLIE_COMPANION_DSN"):
+            asyncio.run(app_module.run_polling(config, env={"AIRLIE_TELEGRAM_BOT_TOKEN": BOT}))
+
+        assert not polled
+
     def test_the_bot_client_reads_a_poll_and_acknowledges_the_offset(self) -> None:
         import asyncio
 

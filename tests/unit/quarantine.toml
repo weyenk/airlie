@@ -52,3 +52,8 @@
 # (airlie-test image, AIRLIE_TEST_BUDGET_MS=1000); the CI budget itself is raised in .woodpecker/ci.yml.
 "tests/unit/update/test_store.py::test_history_is_newest_first_and_capped_at_five_hundred" = "slow: 20108 ms on the NAS CI; 70 ms on a dev Mac"
 "tests/unit/update/test_store.py::test_the_only_good_row_survives_a_prune_at_the_budget" = "slow: 18924 ms on the NAS CI; 60 ms on a dev Mac"
+# The credential sweep spawns real git processes; under -n auto contention the worktree-commit case went
+# over the 1000 ms budget in two runs (1212 ms and 1006 ms; the max is listed) while its standalone call
+# is 0.28 s. The file is identical to main — contention, not this branch. Release it by making the case
+# fast, then deleting this line.
+"tests/unit/test_subproc.py::test_a_process_that_runs_model_code_has_no_credential_and_cannot_get_one[airlie's worktree git]" = "slow: 1212 ms"

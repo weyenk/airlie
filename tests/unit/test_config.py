@@ -1651,3 +1651,57 @@ def test_committed_catalog_uses_upstream_ids() -> None:
     assert cfg.chat.kinds.repository.tools == _REPO_TOOLS
     assert cfg.roles["architect"].model == "Qwen4-35B-A3B-oQ4e-mtp"
     assert cfg.engines["workflow"].passthru == {}
+
+
+def test_companion_embeddings_defaults_leave_vectors_unmade(tmp_path: Path) -> None:
+    embeddings = load_config(write(tmp_path, MINIMAL)).companion.embeddings
+
+    assert embeddings.base_url == ""
+    assert embeddings.api_key_env == ""
+    assert embeddings.model == ""
+    assert embeddings.dims == 768
+    assert embeddings.timeout_s == 60.0
+
+
+def test_companion_embeddings_local_override_deep_merges(tmp_path: Path) -> None:
+    base = write(tmp_path, {**MINIMAL, "companion": {"embeddings": {"model": "Embedded"}}})
+    local = tmp_path / "airlie.local.yaml"
+    local.write_text(
+        yaml.safe_dump(
+            {
+                "companion": {
+                    "embeddings": {
+                        "base_url": "http://engine:8000/v1",
+                        "api_key_env": "TEST_EMBEDDING_KEY",
+                        "dims": 512,
+                        "timeout_s": 5,
+                    }
+                }
+            }
+        )
+    )
+
+    embeddings = load_config(base, local).companion.embeddings
+
+    assert embeddings.model == "Embedded"
+    assert embeddings.base_url == "http://engine:8000/v1"
+    assert embeddings.api_key_env == "TEST_EMBEDDING_KEY"
+    assert embeddings.dims == 512
+    assert embeddings.timeout_s == 5
+
+
+@pytest.mark.parametrize("field,value", [("dims", 0), ("timeout_s", 0)])
+def test_companion_embeddings_rejects_non_positive_limits(
+    tmp_path: Path, field: str, value: int | float
+) -> None:
+    data = {**MINIMAL, "companion": {"embeddings": {field: value}}}
+
+    with pytest.raises(ConfigError, match=rf"companion\.embeddings\.{field}"):
+        load_config(write(tmp_path, data))
+
+
+def test_companion_embeddings_rejects_unknown_keys(tmp_path: Path) -> None:
+    data = {**MINIMAL, "companion": {"embeddings": {"modle": "Embedded"}}}
+
+    with pytest.raises(ConfigError, match=r"companion\.embeddings.*modle"):
+        load_config(write(tmp_path, data))

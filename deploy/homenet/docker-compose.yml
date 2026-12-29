@@ -41,22 +41,26 @@ services:
     # the bot too). The store opens lazily at first use, so a not-ready Postgres would only surface
     # as a failing turn — and the deploy script recreates companion before serve anyway. Slice 2,
     # which wires the first consumer, revisits this.
+    # Portainer CE writes a stack's Env entries to stack.env beside this file but does not inject them
+    # into the container, so the body reads them from the file: measured on this box 2026-12-21, a
+    # stack without this line came up holding only the variables declared under environment:.
+    env_file:
+      - stack.env
     environment:
-      # The engine is remote HTTP only; the URL is a stack Env entry, not env_file (Portainer does
-      # not read env_file). The container sits on a plain Docker bridge and is not Tailscale-aware,
-      # so the engine must be a LAN address (see docs/wiki/ops and the engine-URL note).
+      # The engine is remote HTTP only; the URL is a stack Env entry. The container sits on a plain
+      # Docker bridge and is not Tailscale-aware, so the engine must be a LAN address (see
+      # docs/wiki/ops and the engine-URL note).
       AIRLIE_WORKFLOW_BASE_URL: ${AIRLIE_WORKFLOW_BASE_URL}
       AIRLIE_WORKFLOW_API_KEY: ${AIRLIE_WORKFLOW_API_KEY}
       # The serve API key; serve refuses to start on a routable bind without one it will accept.
       AIRLIE_SERVE_API_KEY: ${AIRLIE_SERVE_API_KEY}
       # Portainer token for repository-chat containers (boxes.backend docker). Never committed.
       PORTAINER_API_KEY: ${PORTAINER_API_KEY}
-      # The companion store's DSN (companion.enabled in airlie.yaml). Stack Env only — the password
-      # lives in AIRLIE_COMPANION_PASSWORD, never in this file. Nothing in this release opens the
-      # store, so a missing DSN degrades to a refused call, not a refused boot. Slice 2 wires the
-      # Telegram adapter to the store and it connects eagerly: that service needs this same entry
-      # before the wiring lands, or an enabled-but-DSN-less adapter refuses to boot (handoff §1).
-      AIRLIE_COMPANION_DSN: ${AIRLIE_COMPANION_DSN}
+      # No AIRLIE_COMPANION_DSN entry here on purpose: the DSN arrives from stack.env through
+      # env_file, and a ${AIRLIE_COMPANION_DSN} passthrough would be interpolated at parse time —
+      # blank whenever the variable is missing from .env or the shell — and environment overrides
+      # env_file, so the blank would replace the real DSN. The password lives in
+      # AIRLIE_COMPANION_PASSWORD (stack Env), never in this file.
       # The config the image ships has no airlie.yaml of its own (the wheel carries none); point at
       # a mounted config so the catalog, roles and engine resolve. Mount it at /etc/airlie/airlie.yaml.
       AIRLIE_CONFIG: /etc/airlie/airlie.yaml
@@ -69,6 +73,12 @@ services:
       # both are bind-mounted from the stack dir: config at /etc/airlie/airlie.yaml, prompts at
       # /etc/airlie/prompts (the config's role prompt paths resolve against its own directory).
       - ./airlie.yaml:/etc/airlie/airlie.yaml:ro
+      # The operator's machine-local override, beside the config: config load deep-merges
+      # airlie.local.yaml over airlie.yaml when it is a file. It carries the per-box values that
+      # never go in git — today, companion.embeddings.base_url, the engine's LAN address. Create it
+      # before the first up: a missing source path bind-mounts as a directory, which the loader
+      # skips, so the override simply is not there.
+      - ./airlie.local.yaml:/etc/airlie/airlie.local.yaml:ro
       - ./prompts:/etc/airlie/prompts:ro
     healthcheck:
       test: ['CMD', 'python', '-c', "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=5).status==200 else 1)"]
@@ -91,6 +101,11 @@ services:
     command: ['airlie', 'telegram']
     # A stop lets the turns already streaming finish. Docker's default of 10s would cut most of them.
     stop_grace_period: 60s
+    # As for serve: Portainer writes stack Env to stack.env and does not inject it, so the adapter
+    # reads it from the file too. Without this line an enabled-but-DSN-less companion store is a
+    # crash loop, because run_polling opens the store at startup.
+    env_file:
+      - stack.env
     environment:
       # The same config serve reads, so the catalog, roles and the `telegram:` section stay in one
       # place. It also means the engine variables below are not decoration: config load expands
@@ -106,6 +121,13 @@ services:
       # Voice notes only. A transcription engine on the LAN needs no key, and the adapter reads this
       # when a note arrives rather than at startup, so an empty value simply means "none".
       AIRLIE_TELEGRAM_AUDIO_API_KEY: ${AIRLIE_TELEGRAM_AUDIO_API_KEY:-}
+      # No AIRLIE_COMPANION_DSN entry here either, for the same reason as serve: the DSN arrives
+      # from stack.env through env_file, and a ${AIRLIE_COMPANION_DSN} passthrough would interpolate
+      # blank when .env lacks the variable — environment overrides env_file, blanking the real DSN.
+      # The adapter opens the store at startup (`open_companion` in run_polling), and with
+      # companion.enabled true a missing DSN is a startup error, so an adapter without one
+      # crash-loops under restart: unless-stopped. The variable must be set in the stack Env, never
+      # a literal here.
     volumes:
       # The adapter keeps its own store here (telegram.sqlite: linked accounts, each person's own
       # credential, which thread each chat is on) so a restart asks nobody to link again. It is a
@@ -113,6 +135,9 @@ services:
       # volume. Which updates were already handled is not in it: Telegram keeps that.
       - airlie-state:/home/airlie/.local/state/airlie
       - ./airlie.yaml:/etc/airlie/airlie.yaml:ro
+      # The same machine-local override serve reads (see the airlie service): the adapter loads the
+      # same config, so companion.embeddings resolves the same way in both containers.
+      - ./airlie.local.yaml:/etc/airlie/airlie.local.yaml:ro
       - ./prompts:/etc/airlie/prompts:ro
     depends_on:
       # It calls serve as each linked person over the stack's own network; serve_url points at the
