@@ -107,9 +107,7 @@ def test_plain_registry_leaves_out_skill_when_superpowers_is_disabled(
     assert no_library.names() == ["web_search", "web_fetch", "todo", "offer_repository", "review"]
 
 
-def test_a_pack_with_only_hidden_skills_still_gets_the_skill_tool(
-    cfg: AirlieConfig, tmp_path: Path
-) -> None:
+def test_a_pack_with_only_hidden_skills_still_gets_the_skill_tool(cfg: AirlieConfig, tmp_path: Path) -> None:
     """Hidden skills stay out of the catalog but remain loadable by name, so the tool that loads them by
     name must still be registered."""
     pack = tmp_path / "pack"

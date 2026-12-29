@@ -116,14 +116,12 @@ def test_a_skill_that_breaks_after_startup_is_skipped_and_named_once(tree: Path,
 
     with caplog.at_level(logging.WARNING):
         docs = library.skills()
-        again = library.skills()  # an unchanged tree: the cache serves and the log stays quiet
+        library.skills()  # an unchanged tree: the cache serves and the log stays quiet
     assert [d.name for d in docs] == ["alpha", "using-superpowers"]
     assert caplog.text.count("zeta/SKILL.md has no description") == 1
 
 
-def test_repeated_scans_do_not_reparse_an_unchanged_pack(
-    tree: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_repeated_scans_do_not_reparse_an_unchanged_pack(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A chat turn reads the pack through several doors in one turn; the cached snapshot parses it once."""
     from airlie.chat import pack_library
 

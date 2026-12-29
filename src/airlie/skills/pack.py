@@ -92,7 +92,9 @@ def load_pack(root: Path) -> tuple[list[SkillDoc], list[str]]:
     for path in sorted((root / "skills").glob("*/SKILL.md")):
         name = path.parent.name
         if _UNSAFE_NAME.search(name):
-            problems.append(f"{path} sits in a directory named {name!r}, which no skill reference can carry; skipped")
+            problems.append(
+                f"{path} sits in a directory named {name!r}, which no skill reference can carry; skipped"
+            )
             continue
         try:
             meta, body = skill_frontmatter(path.read_text())

@@ -268,7 +268,8 @@ def test_a_hidden_only_pack_discloses_its_bootstrap_without_a_catalog_section(
         d = pack / "skills" / name
         d.mkdir(parents=True)
         (d / "SKILL.md").write_text(
-            f"---\nname: {name}\ndescription: Use when {name}.\ndisable-model-invocation: true\n---\n{name} body.\n"
+            f"---\nname: {name}\ndescription: Use when {name}.\n"
+            f"disable-model-invocation: true\n---\n{name} body.\n"
         )
     (pack / "airlie-tools.md").write_text("TOOLS MAPPING\n")
     library = SuperpowersLibrary(pack)

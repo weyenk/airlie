@@ -97,7 +97,7 @@ class ChatLibrary:
         parts: list[str] = []
         if self.superpowers is not None:
             superpowers = self.superpowers.listing()
-            if superpowers:  # a pack with nothing the model may pick contributes no listing, blank lines and all
+            if superpowers:  # a pack with nothing the model may pick contributes no listing
                 parts.append(superpowers)
         if self.studio is not None:
             studio = self.studio.listing()
