@@ -1,0 +1,135 @@
+"""The Woodpecker test gate: .woodpecker/ci.yml replaces the GitHub Actions
+pipeline's test stages, and deploys wait for it.
+
+Structure checks only; running the gate needs the NAS (see
+deploy/woodpecker/README.md).
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load(name: str) -> dict:
+    return yaml.safe_load((ROOT / ".woodpecker" / name).read_text())
+
+
+def _steps(name: str) -> list[dict]:
+    return [s for s in _load(name)["steps"] if isinstance(s, dict)]
+
+
+def _by_name(name: str) -> dict:
+    return {s["name"]: s for s in _steps("ci.yml")}
+
+
+def test_ci_runs_on_manual_pipelines_only() -> None:
+    assert _load("ci.yml")["when"] == [{"event": "manual"}]
+
+
+def test_ci_covers_the_test_pyramid_in_order() -> None:
+    names = [step["name"] for step in _steps("ci.yml")]
+    assert names == [
+        "build-test-image",
+        "static",
+        "web-hub",
+        "unit",
+        "functional",
+        "contract",
+        "integration",
+        "e2e",
+        "journey",
+        "performance",
+        "security",
+    ]
+
+
+def test_test_layers_run_inside_the_test_image_offline() -> None:
+    steps = _by_name("ci.yml")
+    for layer in ("unit", "functional", "contract", "integration", "journey", "performance", "security"):
+        assert steps[layer]["image"] == "airlie-test"
+        assert steps[layer]["network_mode"] == "none"
+        assert steps[layer]["commands"] == [f"python scripts/run_layer.py {layer}"]
+    # 15000 ms for the 4-core NAS, not the GitHub runner's 1000: see the comment in ci.yml.
+    assert steps["unit"]["environment"] == {"AIRLIE_TEST_BUDGET_MS": "15000"}
+
+
+def test_static_and_web_hub_use_the_expected_gates() -> None:
+    steps = _by_name("ci.yml")
+    assert steps["static"]["commands"] == ["ruff check .", "ruff format --check .", "mypy"]
+    assert "task web:gate" in steps["web-hub"]["commands"]
+    assert "task hub:gate" in steps["web-hub"]["commands"]
+    assert steps["web-hub"]["image"] == "node:26-slim"
+
+
+def test_e2e_builds_its_own_image_and_needs_the_docker_socket() -> None:
+    e2e = _by_name("ci.yml")["e2e"]
+    assert e2e["image"] == "docker:cli"
+    assert "/var/run/docker.sock:/var/run/docker.sock" in e2e["volumes"]
+    assert any("ops/e2e/Containerfile" in cmd for cmd in e2e["commands"])
+    assert "docker run --rm airlie-e2e" in e2e["commands"]
+
+
+def test_preview_and_prod_wait_for_ci() -> None:
+    for name in ("preview.yml", "prod.yml"):
+        assert _load(name)["depends_on"] == ["ci"]
+        assert _load(name)["concurrency"] == 1
+
+
+def test_deploy_workflows_gate_on_branch_not_a_variable() -> None:
+    # Gating on a variable made UI selection fail ("does not match its
+    # conditions") unless DEPLOY_TARGET was typed in, and let that variable
+    # spoof prod from a PR branch. The branch is authoritative instead.
+    assert _load("preview.yml")["when"] == [{"event": "manual", "evaluate": 'CI_COMMIT_BRANCH != "main"'}]
+    assert _load("prod.yml")["when"] == [{"event": "manual", "evaluate": 'CI_COMMIT_BRANCH == "main"'}]
+    for name in ("preview.yml", "prod.yml"):
+        assert "DEPLOY_TARGET" not in (ROOT / ".woodpecker" / name).read_text()
+
+
+def test_no_step_overrides_the_generated_entrypoint() -> None:
+    # Woodpecker builds the entrypoint itself ("/bin/sh", "-c", the CI_SCRIPT
+    # decoder) and carries the commands in CI_SCRIPT. Setting `entrypoint`
+    # replaces it, so the commands never run: "/bin/sh: -c requires an argument".
+    for name in ("ci.yml", "preview.yml", "prod.yml"):
+        for step in _steps(name):
+            assert "entrypoint" not in step, f"{name} step {step['name']} sets entrypoint"
+
+
+def test_ci_does_not_override_the_workspace_base() -> None:
+    # Woodpecker bind-mounts the per-workflow volume at `workspace.base`, so
+    # `base: /` makes every non-clone step fail to start ("destination can't
+    # be '/'"). The defaults are what the clone step already uses.
+    assert "workspace" not in _load("ci.yml")
+
+
+def test_ci_has_no_github_actions_remnants() -> None:
+    text = (ROOT / ".woodpecker" / "ci.yml").read_text()
+    assert "uses:" not in text
+    assert "${{" not in text
+    assert "GITHUB_" not in text
+
+
+def test_preview_and_prod_hand_the_tag_through_the_workspace() -> None:
+    # Each step is a fresh container; only the per-workflow volume persists, so
+    # the /tmp/tag.txt the build step wrote was gone by the deploy step and the
+    # tag arrived empty. The tag crosses in a file in the checkout itself.
+    for name, tagfile in (("preview.yml", ".preview-tag"), ("prod.yml", ".prod-tag")):
+        text = (ROOT / ".woodpecker" / name).read_text()
+        assert "/tmp/tag.txt" not in text
+        assert tagfile in text
+
+
+def test_commands_do_not_use_brace_form_variables() -> None:
+    # Woodpecker envsubst's the whole YAML at compile time and replaces unknown
+    # brace-form variables with the empty string before the shell sees them — the
+    # web-hub go-task URL once compiled to task_linux_.tar.gz and 404'd. Bare $NAME
+    # and $(...) pass through to the shell untouched, which is what the steps use.
+    brace = re.compile(r"\$\{")
+    for name in ("ci.yml", "preview.yml", "prod.yml"):
+        for step in _steps(name):
+            for cmd in step["commands"]:
+                assert not brace.search(cmd), f"{name} step {step['name']}: ${{...}} is envsubst'd away"

@@ -412,5 +412,6 @@ async def fetch_feed(
     """
     if cfg.kind == "pinned":
         return await asyncio.to_thread(_read_pinned, cfg)
-    async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
+    # A release-asset URL always answers 302 to the asset storage, so the reader has to follow.
+    async with httpx.AsyncClient(timeout=timeout_s, transport=transport, follow_redirects=True) as client:
         return await _read_channel(cfg, current_etag, client)

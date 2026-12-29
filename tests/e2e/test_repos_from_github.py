@@ -154,18 +154,22 @@ def test_a_person_connects_github_sees_their_repositories_and_opens_a_repository
         panel.get_by_role("link", name="Open https://github.com/login/device"), "the verification link"
     ).to_be_visible()
     fake.approve(user_code, "weyenk")
-    repo_section = panel.locator(f"section[aria-label='{REPO}']")
-    evidence.expect(repo_section, f"{REPO} is listed under GitHub").to_be_visible(timeout=30_000)
-    # `/` already opens a plain chat at /chat/<id>, so waiting for any /chat/ URL returns before the
-    # repository chat is open. The message then lands on that plain chat and the tool block never appears.
+    evidence.expect(panel.get_by_text("GitHub: @weyenk"), "GitHub is connected").to_be_visible(timeout=30_000)
+    # The repository chat starts in the composer: the granted repository is offered there, and its first
+    # message opens the chat and starts its VM.
+    app_page.get_by_role("button", name="New chat", exact=True).click()
+    app_page.wait_for_url(lambda url: url.endswith("/new"))
+    app_page.get_by_role("button", name="Repository", exact=True).click()
+    offered = app_page.get_by_role("listbox", name="Repositories").get_by_role("option", name=REPO)
+    evidence.expect(offered, "the granted repository is offered").to_be_visible()
+    offered.click()
     plain = app_page.url
-    repo_section.get_by_role("button", name=f"New chat in {REPO}").click()
+    app_page.get_by_label("Message", exact=True).fill("what is this repository?")
+    app_page.get_by_role("button", name="Send").click()
     app_page.wait_for_url(lambda url: url != plain)
     evidence.expect(
         app_page.locator("[data-test=chat-header]"), "the header names the repository"
     ).to_contain_text(REPO)
-    app_page.get_by_label("Message", exact=True).fill("what is this repository?")
-    app_page.get_by_role("button", name="Send").click()
     evidence.expect(
         app_page.locator("[data-msg=user]"), "my message is in the repository chat"
     ).to_contain_text("what is this repository?")
@@ -176,8 +180,8 @@ def test_a_person_connects_github_sees_their_repositories_and_opens_a_repository
         timeout=30_000
     )
     evidence.expect(
-        panel.locator(f"section[aria-label='{REPO}'] [data-test=chat-row]"),
-        "the chat is listed under its repository",
+        panel.locator("[data-test=chat-row]", has_text="what is this repository"),
+        "the chat is listed in the panel",
     ).to_have_count(1)
 
 

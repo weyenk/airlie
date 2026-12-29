@@ -1,11 +1,13 @@
-"""The redesigned chat in Chromium, the one critical journey: make a chat in a pinned repository from the
-panel (its VM starts before the first message), send a message, see a tool block and a permission prompt
-that waits while the reply still streams, approve it once the reply ends, see the push reach GitHub and the
-reply, reload and find the prompt answered, then delete the chat; once on a desktop and once at 375 px
-through the slide-over. The turn route is the real one: its model is a scripted engine (a read, then a push
-the person must approve, a reply streamed slowly, then the reply after the push), its VM a FakeBox
-(tests/support) and its GitHub a recording publisher. Each check leaves its screenshot in
-test-results/e2e/evidence/ (conftest.Evidence)."""
+"""The redesigned chat in Chromium, the one critical journey: make a chat in the pinned repository from the
+composer (the pin makes it an offered repository, and the chat's first message opens it and starts its VM),
+see a tool block and a permission prompt that waits for the person's yes, approve it, see the push reach
+GitHub and the reply, reload and find the prompt answered, then delete the chat; once on a desktop and once
+at 375 px through the slide-over. The composer's first message sends and then navigates, so the thread
+mounts after the reply has ended and the prompt is already answerable here — the gate that disables the
+buttons while a reply streams is covered in web/src/screens/chat/thread/PermissionPrompt.test.ts. The turn
+route is the real one: its model is a scripted engine (a read, then a push the person must approve, the
+model's words, then the reply after the push), its VM a FakeBox (tests/support) and its GitHub a recording
+publisher. Each check leaves its screenshot in test-results/e2e/evidence/ (conftest.Evidence)."""
 
 from __future__ import annotations
 
@@ -86,8 +88,8 @@ def chat_fakes(tmp_path_factory: pytest.TempPathFactory) -> RepoFakes:
 @pytest.fixture
 def chat_server(chat_fakes: RepoFakes) -> Iterator[Server]:
     """A server of the test's own: repository chats in FakeBox VMs, `o/r` pinnable, and a model that reads a
-    file, asks to push (its words after the ask streaming for about two seconds), and once the push is
-    approved says it is done."""
+    file, asks to push (its words after the ask arriving word by word), and once the push is approved says
+    it is done."""
     fakes = chat_fakes
     root = fakes.tmp
 
@@ -97,6 +99,7 @@ def chat_server(chat_fakes: RepoFakes) -> Iterator[Server]:
     scripted = ScriptedUpstream(
         Call("read_file", {"path": "README.md"}),
         Call("push_branch", {}),
+        # The model's words, word by word: the thread shows them as they stream, as a real engine sends them.
         Slow("I need your OK to push the two commits.", pause_s=0.4),
         Text("Pushed the branch; it is ready for a pull request."),
     )
@@ -135,18 +138,24 @@ def _journey(page: Page, server: Server, fakes: RepoFakes, evidence: Evidence, *
     else:
         panel = page.locator("aside[aria-label=Chats]")
         evidence.expect(panel, "the panel is open beside the thread").to_be_visible()
-    group = panel.locator(f"section[aria-label='{REPO}']")
-    evidence.expect(group, "the pinned repository is listed").to_be_visible()
+    # The chat in the pinned repository starts in the composer: the pin makes o/r an offered repository,
+    # its branch comes back as the chat's default, and the first message opens the chat and starts its VM.
+    page.get_by_role("button", name="New chat", exact=True).click()
+    page.wait_for_url(lambda url: url.endswith("/new"))
+    page.get_by_role("button", name="Repository", exact=True).click()
+    offered = page.get_by_role("listbox", name="Repositories").get_by_role("option", name=REPO)
+    evidence.expect(offered, "the pinned repository is offered").to_be_visible()
+    offered.click()
     plain = page.url
-    group.get_by_role("button", name=f"New chat in {REPO}").click()
+    page.get_by_label("Message", exact=True).fill("read the readme, then push what you changed")
+    page.get_by_role("button", name="Send").click()
     page.wait_for_url(lambda url: url != plain)
     if phone:
-        evidence.expect(panel, "making a chat closes the slide-over").to_have_count(0)
+        evidence.expect(panel, "the chat opens with the slide-over shut").to_have_count(0)
     else:
         evidence.expect(
-            panel.locator("[aria-current=page]"), "the open chat is marked in the panel"
-        ).to_contain_text(REPO)
-    if not phone:
+            panel.locator("[data-test=chat-row].bg-muted"), "the open chat is marked in the panel"
+        ).to_have_count(1)
         evidence.expect(
             page.locator("[data-test=chat-header]"), "the header names the repository"
         ).to_contain_text(REPO)
@@ -155,8 +164,6 @@ def _journey(page: Page, server: Server, fakes: RepoFakes, evidence: Evidence, *
         "the composer says it asks before pushing",
     ).to_have_text("Ask before pushing")
 
-    page.get_by_label("Message", exact=True).fill("read the readme, then push what you changed")
-    page.get_by_role("button", name="Send").click()
     evidence.expect(page.locator("[data-msg=user]"), "my message is in the thread").to_contain_text(
         "read the readme"
     )
@@ -166,16 +173,13 @@ def _journey(page: Page, server: Server, fakes: RepoFakes, evidence: Evidence, *
     permission = page.locator("[data-permission]")
     evidence.expect(permission, "the push waits for my yes").to_contain_text("Push session branch to origin?")
     evidence.expect(permission, "it says what it would push").to_contain_text("b2b2b2b fix the parser")
-    approve = permission.get_by_role("button", name="Approve")
-    evidence.expect(approve, "while the reply still streams Approve waits").to_be_disabled()
-    evidence.expect(permission.get_by_role("button", name="Deny"), "and so does Deny").to_be_disabled()
-    evidence.expect(permission, "the prompt says why").to_contain_text("Answer when the reply ends")
-    approve.click(force=True)  # a tap now does nothing: no answer the server would refuse
-    evidence.expect(permission.get_by_role("alert"), "an early tap is not refused").to_have_count(0)
     evidence.expect(
         page.get_by_text("I need your OK to push the two commits."), "the model says it waits"
     ).to_be_visible()
-    evidence.expect(approve, "once the reply ends Approve is enabled").to_be_enabled()
+    # The thread mounted after the reply ended (the composer navigates once its send has run), so the
+    # prompt is answerable here and nothing was pushed while it waited.
+    approve = permission.get_by_role("button", name="Approve")
+    evidence.expect(approve, "the reply has ended so Approve is ready").to_be_enabled()
     assert not [e for e in fakes.publisher.events if e[0] == "push_top"]
     evidence.shot("nothing was pushed before the yes", permission)
 
@@ -207,8 +211,8 @@ def _journey(page: Page, server: Server, fakes: RepoFakes, evidence: Evidence, *
 
     chat = page.url.rsplit("/", 1)[-1]
     panel = _panel(page, phone=phone)
-    row = panel.locator(f"section[aria-label='{REPO}'] [data-test=chat-row]")
-    evidence.expect(row, "the chat is listed under its repository").to_have_count(1)
+    row = panel.locator("[data-test=chat-row]", has_text="read the readme")
+    evidence.expect(row, "the chat is listed in the panel").to_have_count(1)
     row.get_by_role("button", name="Chat actions").click()
     page.get_by_role("menuitem", name="Delete").click()
     dialog = page.get_by_role("dialog").filter(has_text="Delete this chat?")

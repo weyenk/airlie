@@ -12,6 +12,7 @@ runs/
 airlie.local.yaml
 .DS_Store
 .env
+deploy/woodpecker/woodpecker.env
 scripts/studio-gen/gen.env.local
 mutants/
 test-results/

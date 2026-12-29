@@ -136,17 +136,27 @@ def test_an_expired_link_shows_the_expired_page(page: Page, server: Server, evid
 
 
 def test_the_sign_in_copy_names_no_machine_and_no_network(
-    page: Page, server: Server, evidence: Evidence
+    page: Page, own_server: Server, evidence: Evidence
 ) -> None:
     """The copy a stranger reads must hold for an install that is nobody's Mac Studio and is not reached over
     a tailnet. The sentences are pinned in `web/src/lib/operatorCopy.test.ts`, which runs against the test
     renderer; this reads the same copy off a real browser against a real server, which is also the only place
     that proves the shipped build carries it (the e2e image builds the web app).
 
+    The invite pointer only renders once somebody has joined — while nobody has, the screen offers to create
+    the first admin instead — so this test's own server gets its first admin through the same POST the sign-in
+    form makes (out of the browser's cookie jar, or the visit below would land signed in), and the shared
+    server keeps its stranger's-eye view for the tests above.
+
     Anchored on the two elements the copy actually renders into. A whole-page check would scan the app chrome
     too, and on `/signin` that includes the Tailscale login field this screen shows when `auth.tailscale` is
     on — a word a stranger may legitimately see, so its absence is out of scope here."""
-    page.goto(f"{server.url}/signin")
+    joined = httpx.post(
+        f"{own_server.url}/v1/auth/setup",
+        json={"name": "Ada", "email": "ada@example.com", "password": "join-the-team-today"},
+    )
+    assert joined.status_code == 201, joined.text
+    page.goto(f"{own_server.url}/signin")
     subtitle = page.locator("h1").locator("xpath=following-sibling::p[1]")
     evidence.expect(subtitle, "the sign-in subtitle is there").to_be_visible()
     evidence.expect(subtitle, "the subtitle names no hardware").not_to_contain_text("Mac Studio")
