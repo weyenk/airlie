@@ -1,8 +1,9 @@
 """Studio Stack: Airlie's opt-in engineering skills, loaded beside the vendored superpowers library.
 
 A pack is a directory with `skills/<name>/SKILL.md` and `airlie-tools.md`. The chat lists the entry
-skills and can load any other skill in the pack by name. A missing pack is skipped; a present pack
-that cannot be read stops chat the same way a damaged superpowers tree does."""
+skills and can load any other skill in the pack by name. A missing pack is skipped; a present pack with
+no loadable skills is skipped too — it has nothing to bootstrap and nothing to list; a pack that cannot
+be read stops chat the same way a damaged superpowers tree does."""
 
 from __future__ import annotations
 
@@ -10,9 +11,10 @@ import logging
 from pathlib import Path
 from typing import Protocol
 
+from airlie.chat.pack_library import PackLibrary
 from airlie.chat.superpowers import SuperpowersLibrary, check_library
 from airlie.config.schema import AirlieConfig
-from airlie.skills.pack import SkillDoc, catalog, load_pack
+from airlie.skills.pack import SkillDoc
 
 log = logging.getLogger("airlie.chat.studio_stack")
 
@@ -27,34 +29,8 @@ class SkillLibrary(Protocol):
     def bootstrap(self) -> str: ...
 
 
-class StudioStackLibrary:
-    def __init__(self, root: Path) -> None:
-        self.root = root
-
-    def skills(self) -> list[SkillDoc]:
-        return load_pack(self.root)[0]
-
-    def problems(self) -> list[str]:
-        """The files in this pack that were skipped, and why. Empty for a sound pack."""
-        return load_pack(self.root)[1]
-
-    def get(self, name: str) -> SkillDoc:
-        known = self.skills()
-        for doc in known:
-            if doc.name == name:
-                return doc
-        raise KeyError(f"no skill {name!r}; the skills are {', '.join(d.name for d in known)}")
-
-    def read_sibling(self, name: str, rel: str) -> str:
-        base = self.get(name).dir.resolve()
-        if Path(rel).is_absolute():
-            raise ValueError(f"{rel!r} is an absolute path; name a file inside the {name} skill")
-        target = (base / rel).resolve()
-        if not target.is_relative_to(base):
-            raise ValueError(f"{rel!r} leaves the {name} skill directory")
-        if not target.is_file():
-            raise FileNotFoundError(f"{name} has no file {rel!r}")
-        return target.read_text()
+class StudioStackLibrary(PackLibrary):
+    pack_name = "studio-stack"
 
     def bootstrap(self) -> str:
         tools = (self.root / TOOLS_FILE).read_text()
@@ -65,9 +41,6 @@ class StudioStackLibrary:
             "Studio Stack skill by name when that skill or Studio Mode asks for it.\n\n"
             f"# How Studio Stack actions map to airlie's tools\n\n{tools}"
         )
-
-    def listing(self) -> str:
-        return catalog(self.skills())
 
 
 class ChatLibrary:
@@ -123,7 +96,9 @@ class ChatLibrary:
     def listing(self) -> str:
         parts: list[str] = []
         if self.superpowers is not None:
-            parts.append(self.superpowers.listing())
+            superpowers = self.superpowers.listing()
+            if superpowers:  # a pack with nothing the model may pick contributes no listing, blank lines and all
+                parts.append(superpowers)
         if self.studio is not None:
             studio = self.studio.listing()
             if studio:  # a pack with nothing the model may pick contributes no section, header or not
@@ -132,20 +107,24 @@ class ChatLibrary:
 
     def bootstrap(self) -> str:
         parts: list[str] = []
-        if self.superpowers is not None:
+        # a pack with no loadable skills contributes no bootstrap: its text would tell the model to
+        # load skills that do not exist
+        if self.superpowers is not None and self.superpowers.skills():
             parts.append(self.superpowers.bootstrap().rstrip())
-        if self.studio is not None:
+        if self.studio is not None and self.studio.skills():
             parts.append(self.studio.bootstrap().rstrip())
         return "\n\n".join(parts)
 
 
 def check_studio_stack(root: Path) -> str | None:
     """Why the Studio Stack pack at `root` cannot serve a chat, or None when it can. As with superpowers, a
-    skill file that cannot serve is skipped and logged rather than fatal."""
+    skill file that cannot serve is skipped and logged rather than fatal — and a pack with no loadable
+    skills at all is skipped outright, before its bootstrap reads anything."""
     try:
         library = StudioStackLibrary(root)
-        for problem in library.problems():
-            log.warning("Studio Stack skill skipped: %s", problem)
+        if not library.skills():
+            log.info("the Studio Stack pack at %s has no skills; chat continues without it", root)
+            return None
         library.bootstrap()
     except Exception as e:
         return f"the Studio Stack pack at {root} cannot be read: {type(e).__name__}: {e}"

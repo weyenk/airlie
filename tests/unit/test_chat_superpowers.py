@@ -91,6 +91,61 @@ def test_bootstrap_is_using_superpowers_then_the_airlie_mapping(tree: Path) -> N
     )
 
 
+def test_a_skipped_bootstrap_skill_omits_its_section_and_the_tree_still_serves(tree: Path) -> None:
+    """One bad file among eighty-four is a smaller loss than a chat that answers nothing: a bootstrap skill
+    that cannot serve has its section omitted, and the mapping and the rest of the catalog still serve."""
+    (tree / "skills" / "using-superpowers" / "SKILL.md").write_text(
+        "---\nname: using-superpowers\n---\nno description\n"
+    )
+    _manifest(tree)  # the tree is byte-for-byte what was pinned; this one file simply cannot serve
+    assert check_library(tree) is None
+
+    bootstrap = SuperpowersLibrary(tree).bootstrap()
+    assert "# using-superpowers" not in bootstrap
+    assert "# How the skills' actions map to airlie's tools" in bootstrap
+    assert "- alpha:" in SuperpowersLibrary(tree).listing()
+
+
+def test_a_skill_that_breaks_after_startup_is_skipped_and_named_once(tree: Path, caplog) -> None:
+    """The scan names a file that cannot serve in the log, once per problem text: a skill that breaks
+    mid-session does not silently vanish from the catalog, and repeated scans do not spam the log."""
+    library = SuperpowersLibrary(tree)
+    assert [d.name for d in library.skills()] == ["alpha", "using-superpowers", "zeta"]  # first scan cached
+
+    (tree / "skills" / "zeta" / "SKILL.md").write_text("---\nname: zeta\n---\nno description\n")
+
+    with caplog.at_level(logging.WARNING):
+        docs = library.skills()
+        again = library.skills()  # an unchanged tree: the cache serves and the log stays quiet
+    assert [d.name for d in docs] == ["alpha", "using-superpowers"]
+    assert caplog.text.count("zeta/SKILL.md has no description") == 1
+
+
+def test_repeated_scans_do_not_reparse_an_unchanged_pack(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chat turn reads the pack through several doors in one turn; the cached snapshot parses it once."""
+    from airlie.chat import pack_library
+
+    calls: list[Path] = []
+    real = pack_library.load_pack
+
+    def counting(root: Path):
+        calls.append(root)
+        return real(root)
+
+    monkeypatch.setattr(pack_library, "load_pack", counting)
+    library = SuperpowersLibrary(tree)
+
+    library.skills()
+    library.problems()
+    library.listing()
+    library.get("alpha")
+    library.bootstrap()
+
+    assert calls == [tree]  # one parse per unchanged snapshot, however many doors read it
+
+
 def test_read_sibling_returns_a_file_in_the_skill_directory(tree: Path) -> None:
     lib = SuperpowersLibrary(tree)
     assert lib.read_sibling("alpha", "prompt.md") == "sibling text\n"

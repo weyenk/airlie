@@ -5,58 +5,33 @@ the manifest check that keeps the vendored tree byte-for-byte what was pinned.""
 from __future__ import annotations
 
 import hashlib
-import logging
 import sys
 from pathlib import Path
 
-from airlie.skills.pack import SkillDoc, catalog, load_pack
-
-log = logging.getLogger("airlie.chat.superpowers")
+from airlie.chat.pack_library import PackLibrary
 
 MANIFEST = "MANIFEST.sha256"
 TOOLS_FILE = "airlie-tools.md"
 BOOTSTRAP_SKILL = "using-superpowers"
 
 
-class SuperpowersLibrary:
-    def __init__(self, root: Path) -> None:
-        self.root = root
-
-    def skills(self) -> list[SkillDoc]:
-        return load_pack(self.root)[0]
-
-    def problems(self) -> list[str]:
-        """The files in this tree that were skipped, and why. Empty for a sound tree."""
-        return load_pack(self.root)[1]
-
-    def get(self, name: str) -> SkillDoc:
-        known = self.skills()
-        for doc in known:
-            if doc.name == name:
-                return doc
-        raise KeyError(f"no skill {name!r}; the skills are {', '.join(d.name for d in known)}")
-
-    def read_sibling(self, name: str, rel: str) -> str:
-        base = self.get(name).dir.resolve()
-        if Path(rel).is_absolute():
-            raise ValueError(f"{rel!r} is an absolute path; name a file inside the {name} skill")
-        target = (base / rel).resolve()
-        if not target.is_relative_to(base):
-            raise ValueError(f"{rel!r} leaves the {name} skill directory")
-        if not target.is_file():
-            raise FileNotFoundError(f"{name} has no file {rel!r}")
-        return target.read_text()
+class SuperpowersLibrary(PackLibrary):
+    pack_name = "superpowers"
 
     def bootstrap(self) -> str:
-        skill = self.get(BOOTSTRAP_SKILL)
+        """The bootstrap skill's text, then the tools mapping. A bootstrap skill that cannot serve is
+        skipped like any other: its section is omitted — the scan already named the file in the log — and
+        the mapping still serves, so one bad file does not cost a chat its whole skill surface."""
+        parts: list[str] = []
+        try:
+            skill = self.get(BOOTSTRAP_SKILL)
+        except KeyError:
+            pass
+        else:
+            parts.append(f"# {BOOTSTRAP_SKILL}\n\n{skill.text.rstrip()}")
         tools = (self.root / TOOLS_FILE).read_text()
-        return (
-            f"# {BOOTSTRAP_SKILL}\n\n{skill.text.rstrip()}\n\n"
-            f"# How the skills' actions map to airlie's tools\n\n{tools}"
-        )
-
-    def listing(self) -> str:
-        return catalog(self.skills())
+        parts.append(f"# How the skills' actions map to airlie's tools\n\n{tools}")
+        return "\n\n".join(parts)
 
 
 def _hash(path: Path) -> str:
@@ -87,15 +62,15 @@ def check_library(root: Path) -> str | None:
     """Why the library at `root` cannot serve a chat, or None when it can: the manifest holds and the
     bootstrap text builds. Run once at startup, so a damaged tree is one clear error.
 
-    A skill file that cannot serve is not this. It is skipped, logged here, and the chat goes on without
-    it: one bad file among eighty-four is a smaller loss than a chat that answers nothing."""
+    A skill file that cannot serve is not this. The scan names it in the log, once per problem text, and
+    the chat goes on without it: one bad file among eighty-four is a smaller loss than a chat that answers
+    nothing."""
     try:
         problems = verify_manifest(root)
         if problems:
             return f"the superpowers tree at {root} does not match its manifest: " + "; ".join(problems[:5])
         library = SuperpowersLibrary(root)
-        for problem in library.problems():
-            log.warning("superpowers skill skipped: %s", problem)
+        library.skills()  # the scan names every skipped file in the log
         library.bootstrap()
     except Exception as e:
         return f"the superpowers library at {root} cannot be read: {type(e).__name__}: {e}"
