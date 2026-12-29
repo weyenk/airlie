@@ -157,3 +157,29 @@ def test_poll_once_triggers_and_records_only_on_success(
     trig.poll_once(state_path)
     assert calls == ["feat/x"]
     assert json.loads(state_path.read_text())["prs"] == {"7": PR_SHA}
+
+
+def test_promote_sha_exists_before_any_pipeline_is_triggered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The prod pipeline reads the file in its first step. record_triggered()
+    # marks main as seen, so a write after the trigger loop has no "main
+    # advanced" signal left on the happy path — pipeline 49 failed on exactly
+    # that: the file was never written and pull-and-tag died on cat.
+    promote = tmp_path / "promote.sha"
+    monkeypatch.setattr(trig, "PROMOTE_SHA_FILE", promote)
+    monkeypatch.setattr(
+        trig,
+        "github_get",
+        lambda path: {"sha": MAIN_SHA} if "commits" in path else [pr(7, "feat/x", PR_SHA)],
+    )
+    existed_at_trigger: list[bool] = []
+
+    def fake_trigger(branch: str) -> bool:
+        existed_at_trigger.append(promote.exists())
+        return True
+
+    monkeypatch.setattr(trig, "woodpecker_trigger", fake_trigger)
+    trig.poll_once(tmp_path / "trigger-state.json")
+    assert existed_at_trigger == [True, True]
+    assert promote.read_text() == PR_SHA[:8]

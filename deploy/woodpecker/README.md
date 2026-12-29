@@ -18,7 +18,9 @@ merge to main       -> trigger polls GitHub -> manual pipeline on main
 The build-once promotion flow: the image is built once during the PR's
 preview pipeline, pushed to GHCR, and then that same image is pulled and
 deployed to prod — no rebuild on main. The trigger.py tracks which PR head
-SHA was last preview-tested and writes it to a file the prod pipeline reads.
+SHA was last preview-tested and writes it to a file the prod pipeline reads:
+`/state/promote.sha` inside the trigger container (the trigger-state bind
+mount), which prod's `pull-and-tag` step mounts read-only at `/promote`.
 
 The branch is the gate, not a variable: the same manual pipeline can be
 started by hand from the Woodpecker UI (pick the branch, leave the workflow
@@ -96,5 +98,7 @@ not in the pipeline, which would skip the gate entirely.
   preview smoke test; until then prod stays on the last known-good image.
 - The build-once promotion flow relies on trigger.py tracking the last
   preview-tested PR head SHA and writing it to a file the prod pipeline reads.
-  If the file is missing or stale, the prod pipeline will fail to pull the
-  image — this is intentional (fail closed, not deploy the wrong image).
+  The file is written before the pipeline is triggered, so the prod step can
+  never start without it. If the file is missing or stale, the prod pipeline
+  will fail to pull the image — this is intentional (fail closed, not deploy
+  the wrong image).

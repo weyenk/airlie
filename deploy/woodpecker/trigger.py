@@ -49,10 +49,12 @@ _repo_id_cache: int | None = None
 POLL_INTERVAL_S = int(os.environ.get("POLL_INTERVAL_S", "60"))
 STATE_DIR = Path(os.environ.get("STATE_DIR", "/state"))
 STATE_FILE = "trigger-state.json"
-# The promote SHA file lives in the Woodpecker data volume, which is
-# bind-mounted into step containers. The prod pipeline reads this to know
-# which PR head SHA to pull from GHCR.
-PROMOTE_SHA_FILE = Path(os.environ.get("PROMOTE_SHA_FILE", "/data/promote.sha"))
+# The promote SHA file lives in the trigger-state bind mount (STATE_DIR), so
+# it survives container recreates; the prod pipeline mounts that same host
+# directory read-only and reads it to know which PR head SHA to pull from
+# GHCR. The env override lets a running stack repoint it without an image
+# rebuild.
+PROMOTE_SHA_FILE = Path(os.environ.get("PROMOTE_SHA_FILE", "/state/promote.sha"))
 
 
 def log(message: str) -> None:
@@ -248,6 +250,13 @@ def poll_once(state_path: Path) -> None:
         if trigger["kind"] == "pr":
             state["last_promote_sha"] = trigger["sha"][:8]
 
+    # Write the promote SHA for the prod pipeline to read BEFORE triggering:
+    # the prod pipeline reads it in its first step, and record_triggered()
+    # below marks main as seen, so once a trigger succeeds there is no
+    # "main advanced" signal left to write on.
+    if main_sha != state.get("main_sha"):
+        write_promote_sha(state)
+
     for trigger in decide_triggers(state, main_sha, prs):
         if woodpecker_trigger(trigger["branch"]):
             state = record_triggered(state, trigger)
@@ -255,10 +264,6 @@ def poll_once(state_path: Path) -> None:
             log(f"triggered {trigger['kind']} pipeline for {trigger['branch']} ({trigger['sha'][:8]})")
         else:
             log(f"trigger failed for {trigger['branch']}; will retry next poll")
-
-    # If main advanced, write the promote SHA for the prod pipeline to read.
-    if main_sha != state.get("main_sha"):
-        write_promote_sha(state)
 
 
 def main() -> int:
