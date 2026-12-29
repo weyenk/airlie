@@ -106,6 +106,26 @@ def test_deploy_workflows_gate_on_branch_not_a_variable() -> None:
         assert "DEPLOY_TARGET" not in (ROOT / ".woodpecker" / name).read_text()
 
 
+def test_prod_publishes_the_built_image_to_the_release_registry() -> None:
+    # The handbuild tag only lives on the NAS daemon; the registry copy is what
+    # Portainer, a customer install or anything else can pull. It pushes exactly
+    # the tag build wrote, both secrets fail closed, and the registry reference
+    # stays a secret so no real endpoint is in git (the old GitHub release
+    # job's split: release_registry variable, REGISTRY_* secrets).
+    steps = {s["name"]: s for s in _steps("prod.yml")}
+    push = steps["push-image"]
+    assert push["depends_on"] == ["build"]
+    assert push["image"] == "docker:cli"
+    assert "/var/run/docker.sock:/var/run/docker.sock" in push["volumes"]
+    assert push["environment"]["RELEASE_REGISTRY"]["from_secret"] == "release_registry"
+    assert push["environment"]["REGISTRY_TOKEN"]["from_secret"] == "registry_token"
+    assert any(".prod-tag" in cmd for cmd in push["commands"])
+    assert 'docker push "$RELEASE_REGISTRY:$SHA8"' in push["commands"]
+    assert 'docker push "$RELEASE_REGISTRY:latest"' in push["commands"]
+    assert any("exit 1" in cmd for cmd in push["commands"])
+    assert "ghcr.io" not in (ROOT / ".woodpecker" / "prod.yml").read_text()
+
+
 def test_no_step_overrides_the_generated_entrypoint() -> None:
     # Woodpecker builds the entrypoint itself ("/bin/sh", "-c", the CI_SCRIPT
     # decoder) and carries the commands in CI_SCRIPT. Setting `entrypoint`
