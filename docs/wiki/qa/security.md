@@ -1,6 +1,8 @@
 ---
+name: qa-security
+description: "Airlie QA guidelines for security tests (Security testing — authn/authz, injection, threat modeling, OWASP WSTG/ASVS, secrets). Use when planning, writing or reviewing tests at this layer."
 summary: Security testing — authn/authz, injection, threat modeling, OWASP WSTG/ASVS, secrets
-version: 1.0.0
+version: 1.0.1
 ---
 # Security Testing Guidelines
 
@@ -212,6 +214,7 @@ run is a floor, not a verdict (`security-08`, `security-12`).
 
 ## Changelog
 
+- **1.0.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices); guideline text unchanged.
 - **1.0.0 (2026-12-28)** — initial portable guideline: OWASP WSTG/ASVS foundation, threat-model-first process,
   twelve keyed rules, layer placement and coverage tables.
 

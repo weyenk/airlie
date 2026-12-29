@@ -1,6 +1,8 @@
 ---
+name: qa-accessibility
+description: "Airlie QA guidelines for accessibility tests (Accessible UI — WCAG 2.2 / ARIA, keyboard, screen readers, automated axe checks). Use when planning, writing or reviewing tests at this layer."
 summary: Accessible UI — WCAG 2.2 / ARIA, keyboard, screen readers, automated axe checks
-version: 1.0.0
+version: 1.0.1
 ---
 # Accessibility Testing Guidelines
 
@@ -215,6 +217,7 @@ Do not push a11y verification only to E2E: by then the failure is expensive to d
 
 ## Changelog
 
+- **1.0.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices); guideline text unchanged.
 - **1.0.0 (2026-12-28)** — initial portable guideline: WCAG 2.2 / WAI-ARIA foundation, twelve keyed rules,
   component-first placement, tooling and coverage tables.
 

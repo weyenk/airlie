@@ -1,6 +1,8 @@
 ---
+name: qa-e2e
+description: "Airlie QA guidelines for end-to-end tests (Full user journeys across the deployed system). Use when planning, writing or reviewing tests at this layer."
 summary: Full user journeys across the deployed system
-version: 1.1.0
+version: 1.1.1
 ---
 # E2E Testing Guidelines
 
@@ -149,6 +151,7 @@ E2E tests find bugs; they rarely prevent them efficiently. Their value is in the
 
 ## Changelog
 
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices); guideline text unchanged.
 - **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
 - **1.0.0 (2026-10-13)** — vendored from ai-mode.
 

@@ -1,6 +1,8 @@
 ---
+name: qa-ai-skill
+description: "Airlie QA guidelines for AI skill / prompt / agent eval tests (Evals for AI skills, prompts, agent behavior). Use when planning, writing or reviewing tests at this layer."
 summary: Evals for AI skills, prompts, agent behavior
-version: 1.1.0
+version: 1.1.1
 ---
 # AI Skill Testing Guidelines
 
@@ -223,6 +225,7 @@ For skills that are used at high frequency or in high-stakes contexts, schedule 
 
 ## Changelog
 
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices) and fixed the cross-file links to this repo's file names; guideline text otherwise unchanged.
 - **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
 - **1.0.0 (2026-10-13)** — vendored from ai-mode.
 
@@ -233,4 +236,4 @@ For skills that are used at high frequency or in high-stakes contexts, schedule 
 - [Anthropic — Evaluating AI Systems](https://www.anthropic.com/research/evaluating-ai-systems)
 - [BIG-Bench: Beyond the Imitation Game](https://arxiv.org/abs/2206.04615) — Jason Wei et al.
 - *Designing Machine Learning Systems* — Chip Huyen (Chapter 6: Model Evaluation)
-- [Unit Testing Guidelines](Unit Testing Guidelines.md) (for the conventional testing principles that inform eval design)
+- [Unit Testing Guidelines](unit.md) (for the conventional testing principles that inform eval design)

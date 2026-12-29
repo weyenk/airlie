@@ -1,12 +1,14 @@
 ---
+name: qa-component
+description: "Airlie QA guidelines for UI component tests (UI components rendered and exercised like a user). Use when planning, writing or reviewing tests at this layer."
 summary: UI components rendered and exercised like a user
-version: 1.1.0
+version: 1.1.1
 ---
 # Component Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** Component tests sit above [Unit Testing](Unit Testing Guidelines.md) (pure logic) and below **Acceptance Testing** (full user flows). This layer is primarily relevant to the React web app and React Native mobile app. Backend/API code should use the [Functional Testing Guidelines](Functional Testing Guidelines.md).
+**Related pages:** Component tests sit above [Unit Testing](unit.md) (pure logic) and below **Acceptance Testing** (full user flows). This layer is primarily relevant to the React web app and React Native mobile app. Backend/API code should use the [Functional Testing Guidelines](functional.md).
 
 ## Table of Contents
 
@@ -242,6 +244,7 @@ describe('OrderSummary — empty state', () => {
 
 ## Changelog
 
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices) and fixed the cross-file links to this repo's file names; guideline text otherwise unchanged.
 - **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
 - **1.0.0 (2026-10-13)** — vendored from ai-mode.
 
@@ -252,5 +255,5 @@ describe('OrderSummary — empty state', () => {
 - [Testing Library Guiding Principles](https://testing-library.com/docs/guiding-principles)
 - [Mock Service Worker (msw) Docs](https://mswjs.io/docs/getting-started)
 - [jest-axe](https://github.com/nicolo-ribaudo/jest-axe) — Axe accessibility assertions for Jest
-- [Unit Testing Guidelines](Unit Testing Guidelines.md)
+- [Unit Testing Guidelines](unit.md)
 - **Acceptance Testing Guidelines**

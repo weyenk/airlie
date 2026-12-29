@@ -1,12 +1,14 @@
 ---
+name: qa-functional
+description: "Airlie QA guidelines for functional tests (Feature or use-case through its public boundary/API). Use when planning, writing or reviewing tests at this layer."
 summary: Feature or use-case through its public boundary/API
-version: 1.1.0
+version: 1.1.1
 ---
 # Functional Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** These guidelines sit one layer above the [Unit Testing Guidelines](Unit Testing Guidelines.md). Read that page first if you are new to the test strategy. For multi-service and end-to-end coverage, see the Integration and Acceptance test guidelines.
+**Related pages:** These guidelines sit one layer above the [Unit Testing Guidelines](unit.md). Read that page first if you are new to the test strategy. For multi-service and end-to-end coverage, see the [Integration](integration.md) and [E2E](e2e.md) test guidelines.
 
 ## Table of Contents
 
@@ -276,7 +278,7 @@ The quality of a functional test depends heavily on the quality of its external 
 
 ### Fakes should be contract-backed
 
-Rainsberger's key insight: a fake for an external service is only valuable if it is tested against the same contract as the real service. An unchecked fake can drift silently from reality. Use **Pact** or documented OpenAPI schemas to keep your fakes honest. See the [Contract Testing Guidelines](Contract Testing Guidelines.md) for the full workflow.
+Rainsberger's key insight: a fake for an external service is only valuable if it is tested against the same contract as the real service. An unchecked fake can drift silently from reality. Use **Pact** or documented OpenAPI schemas to keep your fakes honest. See the [Contract Testing Guidelines](contract.md) for the full workflow.
 
 ## 8. Test Isolation and Environment
 
@@ -386,6 +388,7 @@ Use this when writing or reviewing functional tests for a new feature, endpoint 
 
 ## Changelog
 
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices), fixed the cross-file links, and pointed the related-pages note at this repo's integration and E2E tiers; guideline text otherwise unchanged.
 - **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
 - **1.0.0 (2026-10-13)** — vendored from ai-mode.
 
@@ -397,4 +400,4 @@ Use this when writing or reviewing functional tests for a new feature, endpoint 
 - ["Boundaries"](https://www.destroyallsoftware.com/talks/boundaries) — Gary Bernhardt (2012)
 - *Growing Object-Oriented Software, Guided by Tests* — Steve Freeman & Nat Pryce
 - *Unit Testing: Principles, Practices, and Patterns* — Vladimir Khorikov (Chapter 5: Mocks and test fragility)
-- [Unit Testing Guidelines](Unit Testing Guidelines.md) (companion document)
+- [Unit Testing Guidelines](unit.md) (companion document)

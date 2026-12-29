@@ -75,7 +75,7 @@ sides' evidence, and how it ended.
 
 ## Rules
 
-- Cite a keyed rule and quote it for every finding. An uncited finding is a opinion, not a check result.
+- Cite a keyed rule and quote it for every finding. An uncited finding is an opinion, not a check result.
 - Require evidence for pushback; never drop a finding because it was disputed without evidence.
 - Two turns per finding, then escalate. Do not loop.
 - Never modify code or tests during a check — this skill reports; it does not fix.

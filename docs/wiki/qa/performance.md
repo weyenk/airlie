@@ -1,6 +1,8 @@
 ---
+name: qa-performance
+description: "Airlie QA guidelines for performance tests (Performance and load — Core Web Vitals, budgets, latency percentiles, load/soak tests). Use when planning, writing or reviewing tests at this layer."
 summary: Performance and load — Core Web Vitals, budgets, latency percentiles, load/soak tests
-version: 1.0.0
+version: 1.0.1
 ---
 # Performance Testing Guidelines
 
@@ -228,6 +230,7 @@ maximum bundle size. It is only real if CI enforces it.
 
 ## Changelog
 
+- **1.0.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices); guideline text unchanged.
 - **1.0.0 (2026-12-28)** — initial portable guideline: Core Web Vitals and percentile foundations, twelve
   keyed rules, budget/CI-gate model, tooling and coverage tables.
 

@@ -1,12 +1,14 @@
 ---
+name: qa-integration
+description: "Airlie QA guidelines for integration tests (Modules with real collaborators (db, http, queues)). Use when planning, writing or reviewing tests at this layer."
 summary: Modules with real collaborators (db, http, queues)
-version: 1.1.0
+version: 1.1.1
 ---
 # Integration Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** Integration tests sit above [Functional Tests](Functional Testing Guidelines.md) (single-service, all deps mocked) and below full [E2E Tests](E2E Testing Guidelines.md) (entire stack live). Read the [Contract Testing Guidelines](Contract Testing Guidelines.md) before deciding whether integration tests are needed — strong contract coverage often makes them unnecessary.
+**Related pages:** Integration tests sit above [Functional Tests](functional.md) (single-service, all deps mocked) and below full [E2E Tests](e2e.md) (entire stack live). Read the [Contract Testing Guidelines](contract.md) before deciding whether integration tests are needed — strong contract coverage often makes them unnecessary.
 
 ## Table of Contents
 
@@ -281,6 +283,7 @@ The main reason to choose integration tests over contract tests is to verify err
 
 ## Changelog
 
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices) and fixed the cross-file links to this repo's file names; guideline text otherwise unchanged.
 - **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
 - **1.0.0 (2026-10-13)** — vendored from ai-mode.
 
@@ -292,5 +295,5 @@ The main reason to choose integration tests over contract tests is to verify err
 - [Testcontainers](https://testcontainers.com/) — run real dependencies from your test suite
 - [WireMock](https://wiremock.org/) — stub server for controlling deps-of-deps and simulating error scenarios
 - *Growing Object-Oriented Software, Guided by Tests* — Freeman & Pryce (Chapter 10)
-- [Functional Testing Guidelines](Functional Testing Guidelines.md)
-- [Contract Testing Guidelines](Contract Testing Guidelines.md)
+- [Functional Testing Guidelines](functional.md)
+- [Contract Testing Guidelines](contract.md)

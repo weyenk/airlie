@@ -1,12 +1,14 @@
 ---
+name: qa-contract
+description: "Airlie QA guidelines for contract (consumer/provider) tests (Consumer/provider API compatibility (e.g. Pact)). Use when planning, writing or reviewing tests at this layer."
 summary: Consumer/provider API compatibility (e.g. Pact)
-version: 1.1.0
+version: 1.1.1
 ---
 # Contract Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** Contract tests back the doubles used in [Functional Tests](Functional Testing Guidelines.md) and [Component Tests](Component Testing Guidelines.md). Without contract tests, your fakes and stubs can drift silently from the real services they represent. Contract tests are the mechanism that keeps them honest.
+**Related pages:** Contract tests back the doubles used in [Functional Tests](functional.md) and [Component Tests](component.md). Without contract tests, your fakes and stubs can drift silently from the real services they represent. Contract tests are the mechanism that keeps them honest.
 
 ## Table of Contents
 
@@ -219,6 +221,7 @@ The ideal workflow: write the consumer contract first, use the Pact interaction 
 
 ## Changelog
 
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices) and fixed the cross-file links to this repo's file names; guideline text otherwise unchanged.
 - **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
 - **1.0.0 (2026-10-13)** — vendored from ai-mode.
 
@@ -229,4 +232,4 @@ The ideal workflow: write the consumer contract first, use the Pact interaction 
 - [IntegrationContractTest](https://martinfowler.com/bliki/IntegrationContractTest.html) — Martin Fowler
 - [Consumer-Driven Contracts: A Service Evolution Pattern](https://martinfowler.com/articles/consumerDrivenContracts.html) — Ian Robinson / Martin Fowler
 - ["Integration Tests Are a Scam"](https://www.jbrains.ca/permalink/integrated-tests-are-a-scam-part-1) — J.B. Rainsberger
-- [Functional Testing Guidelines](Functional Testing Guidelines.md)
+- [Functional Testing Guidelines](functional.md)

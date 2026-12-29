@@ -1,12 +1,14 @@
 ---
+name: qa-visual-regression
+description: "Airlie QA guidelines for visual regression tests (Rendered UI pixel or snapshot diffs). Use when planning, writing or reviewing tests at this layer."
 summary: Rendered UI pixel or snapshot diffs
-version: 1.1.0
+version: 1.1.1
 ---
 # Visual Regression Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** Visual regression tests are embedded within **Acceptance Tests** (PR stage: `UIAcceptance_with_embedded_visual_regression_mockedAPI`) and run as a full matrix in the [Nightly Stage](E2E Testing Guidelines.md) (`Acceptance_full_matrix_with_visual_snapshots`). Visual regression is a *complement* to functional tests — it catches a class of regressions that no assertion library can express.
+**Related pages:** Visual regression tests are embedded within **Acceptance Tests** (PR stage: `UIAcceptance_with_embedded_visual_regression_mockedAPI`) and run as a full matrix in the [Nightly Stage](e2e.md) (`Acceptance_full_matrix_with_visual_snapshots`). Visual regression is a *complement* to functional tests — it catches a class of regressions that no assertion library can express.
 
 ## Table of Contents
 
@@ -272,6 +274,7 @@ If the product supports multiple themes (light/dark, brand variations), each the
 
 ## Changelog
 
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices) and fixed the cross-file links to this repo's file names; guideline text otherwise unchanged.
 - **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
 - **1.0.0 (2026-10-13)** — vendored from ai-mode.
 
@@ -285,4 +288,4 @@ If the product supports multiple themes (light/dark, brand variations), each the
 - [Atomic Design](https://bradfrost.com/blog/post/atomic-web-design/) — Brad Frost (the case for component-level visual coverage)
 - [Eradicating Non-Determinism in Tests](https://martinfowler.com/articles/nonDeterminism.html) — Martin Fowler
 - **Acceptance Testing Guidelines**
-- [Component Testing Guidelines](Component Testing Guidelines.md)
+- [Component Testing Guidelines](component.md)

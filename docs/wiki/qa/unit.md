@@ -1,6 +1,8 @@
 ---
+name: qa-unit
+description: "Airlie QA guidelines for unit tests (Pure functions or single units in isolation, fast, no I/O). Use when planning, writing or reviewing tests at this layer."
 summary: Pure functions or single units in isolation, fast, no I/O
-version: 1.1.0
+version: 1.1.1
 ---
 # Unit Testing Guidelines
 
@@ -234,6 +236,7 @@ Use this when writing or reviewing tests for a new feature or bug fix:
 
 ## Changelog
 
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices); guideline text unchanged.
 - **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
 - **1.0.0 (2026-10-13)** — vendored from ai-mode.
 

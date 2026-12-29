@@ -1,12 +1,14 @@
 ---
-summary: Mutation testing: would the tests catch real bugs? Assertion strength, surviving mutants
-version: 1.1.0
+name: qa-mutation
+description: "Airlie QA guidelines for mutation tests (Mutation testing: would the tests catch real bugs? Assertion strength, surviving mutants). Use when planning, writing or reviewing tests at this layer."
+summary: "Mutation testing: would the tests catch real bugs? Assertion strength, surviving mutants"
+version: 1.1.1
 ---
 # Mutation Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** These guidelines sit alongside the [Unit Testing Guidelines](Unit Testing Guidelines.md) — read that page first if you are new to the test strategy. For broader test-pyramid context, see the guidelines index in [`README.md`](README.md).
+**Related pages:** These guidelines sit alongside the [Unit Testing Guidelines](unit.md) — read that page first if you are new to the test strategy. For broader test-pyramid context, see the guidelines index in [`README.md`](README.md).
 
 ## Table of Contents
 
@@ -193,7 +195,7 @@ When running mutation testing outside CI, follow this playbook:
 4. Triage surviving mutants using the §7 template.
 5. Apply the chosen post-run action from §9.
 
-**Guidelines source:** Read this page from `presets/agents/qa/guidelines/mutation.md`. In ai-mode / Qwen Code, load layer guides (including mutation) via the local `skills/testing-guidelines/` skill — see `skills/README.md` for symlink install.
+**Guidelines source:** this page is `docs/wiki/qa/mutation.md` in the airlie repo; in Qwen Code the same content is installed as the `qa-mutation` skill.
 
 **Example request (human or agent):**
 
@@ -211,5 +213,6 @@ Do not modify product code without approval. Do not run mutation when the unit s
 
 ## Changelog
 
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices), fixed the cross-file link and the §10 guidelines-source pointer to this repo's paths, and quoted the `summary:` value; guideline text otherwise unchanged.
 - **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
 - **1.0.0 (2026-10-13)** — vendored from ai-mode.

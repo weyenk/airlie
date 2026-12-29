@@ -14,6 +14,26 @@ Two kinds of file live here:
   `create-<tier>-tests` writers, and `basic-kickoff-check` (the alignment check with pushback and escalation).
   They are tool-agnostic: no issue tracker or wiki is assumed.
 
+## Standards
+
+Every skill here is authored to the Agent Skills specification and best practices —
+[agentskills.io/specification](https://agentskills.io/specification) and
+[agentskills.io/skill-creation/best-practices](https://agentskills.io/skill-creation/best-practices) — which
+are this repo's standard for skill authoring unless a file states otherwise. In practice: every file carries a
+valid `name` and `description` (what it does and when to reach for it), bodies stay under 500 lines with the
+detail loaded progressively through explicit pointers rather than inline, instructions give defaults and
+procedures instead of menus and declarations, and each guideline's gotchas are its keyed rules.
+
+Deliberate deviations, stated here so they are not "fixed" away:
+
+- **Flat files, not `<name>/SKILL.md` directories.** airlie's `load_skills` globs `*.md` in this directory;
+  the Qwen Code mirrors below are the deployed skill directories, and each file's `name` matches its mirror's.
+- **`summary:` is an airlie key, not a spec field.** The studio router reads `summary:` (stage B); the spec
+  knows only `name`/`description`. The `version:` + `## Changelog` discipline is this library's own.
+- **The nine vendored tiers keep their ai-mode text.** They are portable reference documents with their
+  provenance recorded below; only frontmatter, links and changelog entries have been touched here. The three
+  2026-12-28 tiers and the workflow skills are authored to the best practices from the start.
+
 ## Keyed rules
 
 Every guideline has a **Keyed rules** table near the top. Each rule has a stable key (`unit-01`,
@@ -26,8 +46,9 @@ requirement and every finding is auditable back to the standard.
 
 Each guideline carries a semver `version:` in its frontmatter and a `## Changelog` at the end. Adding rules is a
 minor bump; rewording is a patch; removing or renumbering a key is a major bump. The nine original tiers are
-v1.1.0 (keyed-rule index added 2026-12-28 over the vendored v1.0.0); `accessibility`, `performance` and
-`security` are v1.0.0 (authored 2026-12-28).
+v1.1.1 (keyed-rule index added 2026-12-28 over the vendored v1.0.0, then the agentskills.io frontmatter and
+link pass); `accessibility`, `performance` and `security` are v1.0.1 (authored 2026-12-28, same-day
+frontmatter pass).
 
 ## Provenance
 
@@ -39,10 +60,11 @@ v1.1.0 (keyed-rule index added 2026-12-28 over the vendored v1.0.0); `accessibil
 
 ## Qwen Code mirrors
 
-The same content is installed as Qwen Code skills so the flow works outside airlie too:
+The same content is installed as Qwen Code skills so the flow works outside airlie too. Every mirror is a byte
+copy of its source file here — the sources carry the `name`/`description` the mirrors need:
 
-- Tier guidelines → `~/.qwen/skills/qa-<tier>/SKILL.md` (`name`/`description` frontmatter, body identical).
-- Workflow skills → `~/.qwen/skills/<name>/SKILL.md` — these files already carry `name`/`description`, so the
-  mirror is a byte copy.
+- Tier guidelines → `~/.qwen/skills/qa-<tier>/SKILL.md`
+- Workflow skills → `~/.qwen/skills/<name>/SKILL.md`
 
-When a guideline body changes here, regenerate its mirror so the two cannot drift.
+Regeneration is a copy (`cp docs/wiki/qa/<file>.md ~/.qwen/skills/<mirror-dir>/SKILL.md`). When a file changes
+here, regenerate its mirror and `diff` it so the two cannot drift.
