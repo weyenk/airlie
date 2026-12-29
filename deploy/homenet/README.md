@@ -23,17 +23,23 @@ reads `image.pull_digest` from it and deploys that digest.
 
 ## One-time setup on the NAS
 
-1. **Create the stack directory** (already exists if airlie has been running here):
-   `/volume1/Docker/airlie/`. Put `docker-compose.yml` and `airlie.yaml` there, **and a copy of the
-   release's `prompts/` directory beside them** — the wheel carries neither config nor prompts, both
-   services bind-mount `./prompts`, and config load refuses a role whose prompt file is missing.
-   Also create `airlie.local.yaml` beside them: both services bind-mount it read-only, and config
-   load deep-merges it over `airlie.yaml`. It carries the per-box values that never go in git —
-   today, `companion.embeddings.base_url`, the engine's LAN address. Create it before the first
-   `up`; if it is missing, Docker bind-mounts the path as a directory and the loader skips it, so
-   the override simply is not there.
-2. **Register the stack in Portainer** as a standalone stack pointing at that directory, or load it
-   with `docker compose up -d` from a host shell.
+1. **Register the stack in Portainer** as a standalone stack. Portainer creates the stack's project
+   directory under its app data — on homenet, `/volume1/Docker/PortainerCE/data/compose/<stack-id>/`
+   (prod is stack `16`). That directory is the stack directory: it is where
+   `scripts/deploy_prod.py` looks for `docker-compose.yml` by default, and `--stack-dir` overrides
+   it for any other box or stack. The old hand-made `/volume1/Docker/airlie/` is no longer the
+   stack directory — on the prod box it survives as the config and state directories the running
+   stack mounts.
+2. **Put the stack's files in that directory**: `docker-compose.yml` and `airlie.yaml`, **and a copy
+   of the release's `prompts/` directory beside them** — the wheel carries neither config nor
+   prompts, both services bind-mount `./prompts`, and config load refuses a role whose prompt file
+   is missing. Also create `airlie.local.yaml` beside them: both services bind-mount it read-only,
+   and config load deep-merges it over `airlie.yaml`. It carries the per-box values that never go
+   in git — today, `companion.embeddings.base_url`, the engine's LAN address. Create it before the
+   first `up`; if it is missing, Docker bind-mounts the path as a directory and the loader skips
+   it, so the override simply is not there. Without Portainer, load the stack with
+   `docker compose up -d` from a host shell instead — any directory works, and `--stack-dir` points
+   the deploy script at it.
 3. **Set the stack Env entries** in Portainer. Portainer CE writes them to `stack.env` beside the
    stack's compose file but does **not** inject them into the container, so the compose body reads
    them with `env_file: [stack.env]` — measured on this box 2026-12-21, a stack without that line
