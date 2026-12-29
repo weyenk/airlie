@@ -258,6 +258,27 @@ def test_superpowers_disabled_leaves_the_bootstrap_and_listing_out(
     assert "## Skills" not in prompt
 
 
+def test_a_hidden_only_pack_discloses_its_bootstrap_without_a_catalog_section(
+    cfg: AirlieConfig, tmp_path: Path
+) -> None:
+    """Nothing model-invocable means no catalog section, but a hidden skill is still addressable by name:
+    the bootstrap discloses it and the skills listing stays empty."""
+    pack = tmp_path / "pack"
+    for name in ("using-superpowers", "quiet"):
+        d = pack / "skills" / name
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Use when {name}.\ndisable-model-invocation: true\n---\n{name} body.\n"
+        )
+    (pack / "airlie-tools.md").write_text("TOOLS MAPPING\n")
+    library = SuperpowersLibrary(pack)
+
+    prompt = build_system_prompt(cfg, "plain", library, {})
+
+    assert "# using-superpowers" in prompt  # the bootstrap still discloses the hidden skill
+    assert "## Skills" not in prompt  # nothing the model may pick: no catalog section
+
+
 def test_the_prompt_lists_every_skills_description(cfg: AirlieConfig, library: SuperpowersLibrary) -> None:
     prompt = build_system_prompt(cfg, "plain", library, {})
 

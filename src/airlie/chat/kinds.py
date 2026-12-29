@@ -109,8 +109,9 @@ def registry_for(
                 tools.append(web[name])
         elif name == "skill":
             skills_on = cfg.chat.superpowers.enabled or cfg.chat.studio_stack.enabled
-            # a tool with nothing valid to load only invites a call that fails
-            if skills_on and library is not None and (library.listing() or skills_extra):
+            # a tool with nothing loadable only invites a call that fails; a hidden skill stays out of
+            # the catalog but is still loadable by name, so loadability — not visibility — is the gate
+            if skills_on and library is not None and (library.skills() or skills_extra):
                 tools.append(SkillTool(library, skills_extra))
         elif name == "todo":
             tools.append(TodoTool(todos))

@@ -99,11 +99,14 @@ Both packs are read as [Agent Skills](https://agentskills.io/specification) pack
 `skills/<name>/SKILL.md`, frontmatter parsed as real YAML, and a catalog of name and description only, so a pack
 costs tokens per skill at rest rather than per skill in use. A skill whose frontmatter says
 `disable-model-invocation: true` is out of the catalog outright — the person can still run it by name and another
-skill can still load it, but the model will not pick it for itself. With nothing left to disclose, the catalog and
-the bootstrap are both omitted, and `skill` is registered only when something is left for it to load. A file that
-cannot be read, or carries no `description`, is skipped and logged at startup instead of failing the chat. An
-activated skill's instructions outlive context compaction: the trim drops whole exchanges, never one that loaded
-a skill, so a compacted history can run past the trim's own budget rather than lose them.
+skill can still load it, but the model will not pick it for itself. A hidden skill is still loadable, so the
+`skill` tool is registered — and the bootstrap disclosed — whenever a pack holds any loadable skill; the
+`## Skills` section appears only when something is model-invocable, and a pack with no loadable skills
+contributes neither bootstrap nor listing section. A file that cannot be read, carries no `description`, or sits
+in a directory whose name no skill reference can carry is skipped and logged instead of failing the chat, and a
+skip is named once per problem text, so a skill that breaks after startup is caught too. An activated skill's
+instructions outlive context compaction: the trim keeps every exchange that loaded a skill and counts them
+against the budget first, so a compacted history can run past the trim's own budget rather than lose them.
 
 ### Board
 
