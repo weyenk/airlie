@@ -10,7 +10,7 @@ restarts its own runtime — a human or CI runs `scripts/deploy_prod.py` against
 
 | File | What it is |
 | --- | --- |
-| `docker-compose.yml` | the Portainer stack: an `airlie` service and a `telegram` service on one digest-pinned image, a `companion` Postgres on `postgres:16`, one state volume per service, a health check on serve |
+| `docker-compose.yml` | the Portainer stack: an `airlie` service and a `telegram` service on one digest-pinned image, a `companion` Postgres on `pgvector/pgvector:pg16`, one state volume per service, a health check on serve |
 | `airlie.yaml` | the config both containers read (mounted at `/etc/airlie/airlie.yaml`) |
 | `../../scripts/deploy_prod.py` | the deploy script: pull → swap → recreate → health-check → rollback |
 | `../../.github/workflows/deploy-prod.yml` | the prod-only CI deploy, run after the pipeline's release job |
@@ -131,7 +131,8 @@ python3 scripts/deploy_prod.py --digest sha256:<pull-digest> --host homenet
 
 The script pulls the digest, points the two airlie `image:` lines in the compose file at it, recreates
 companion, recreates serve and checks its `/health`, then recreates the adapter. The `companion`
-service's `postgres:16` line is outside the script's scope — it never takes a release digest. Before
+service's `pgvector/pgvector:pg16` line is outside the script's scope — it never takes a release
+digest, and it is edited by hand when the database itself changes (the pgvector swap, 2026-12-29). Before
 recreating anything, the script verifies that both airlie lines name the new reference: on a box whose
 image lines it does not recognise (a handbuild, a quoted value, a foreign registry) the deploy fails
 loudly instead of printing ok while the box runs the previous release. When serve does not come up —

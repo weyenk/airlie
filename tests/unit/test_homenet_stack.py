@@ -52,14 +52,14 @@ def test_the_stack_runs_serve_the_adapter_and_companion_side_by_side() -> None:
 
 
 def test_companion_is_postgres_not_an_airlie_image_and_serves_serve() -> None:
-    """The companion store replaces the old qwen-telegram stack's apple-db. It keeps postgres:16
-    (never a release digest) and publishes no host port. Serve does not gate on it: nothing opens
-    the store in this release, so a healthy-dependency would make one unhealthy database a
-    whole-product outage. Slice 2 wires the first consumer and revisits the gate."""
+    """The companion store replaces the old qwen-telegram stack's apple-db. It keeps a hand-edited
+    Postgres line (never a release digest) — pgvector, because the knowledge table's DDL creates
+    the vector extension and plain postgres:16 refuses it — and publishes no host port. Serve does
+    not gate on it: a healthy-dependency would make one unhealthy database a whole-product outage."""
     services = compose()["services"]
     companion = services["companion"]
 
-    assert companion["image"] == "postgres:16"
+    assert companion["image"] == "pgvector/pgvector:pg16"
     assert "ports" not in companion
     assert "healthcheck" in companion
     assert "depends_on" not in services["airlie"]

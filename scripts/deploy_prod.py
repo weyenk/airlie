@@ -74,9 +74,10 @@ def current_image(host: str, key: str, stack_dir: str) -> str | None:
     """The image reference the compose file currently names for the airlie services (the digest
     running now), or None when the file carries no airlie-image line — a box still on a handbuild.
 
-    Scoped to the airlie prefix: the stack also carries `postgres:16`, which `set_image` never
-    rewrites, so an unscoped first-image-line read answers with a database reference the moment the
-    file's service order changes — and the rollback would then pin serve to the Postgres image.
+    Scoped to the airlie prefix: the stack also carries the companion's `pgvector/pgvector:pg16`
+    line, which `set_image` never rewrites, so an unscoped first-image-line read answers with a
+    database reference the moment the file's service order changes — and the rollback would then
+    pin serve to the Postgres image.
     """
     line = ssh(
         f"grep -E '^[[:space:]]*image: {re.escape(IMAGE_PREFIX)}' {stack_dir}/{COMPOSE_FILE} | head -1",
@@ -94,8 +95,8 @@ def set_image(host: str, key: str, stack_dir: str, reference: str) -> None:
 
     Only airlie-image lines are rewritten: serve and the Telegram adapter are the same wheel in the
     same image, and a stack that mixed a new serve with a stale adapter would have deployed half a
-    release. The `companion` service's `postgres:16` line is not an airlie image and must keep its
-    own tag — an unscoped rewrite would pin Postgres to a release digest it never had. The pattern
+    release. The `companion` service's pgvector line is not an airlie image and must keep its own
+    tag — an unscoped rewrite would pin Postgres to a release digest it never had. The pattern
     is anchored to the key at the start of a line — the file explains its own image choices in
     comments, and prose must not be swept up with the pin.
 

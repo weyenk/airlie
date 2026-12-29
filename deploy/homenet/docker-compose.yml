@@ -5,12 +5,13 @@
 #
 # Three services, two on one image: `airlie` runs serve, `telegram` runs the Telegram adapter — the
 # same wheel, pinned to the same digest on every release — and `companion` runs the Postgres the
-# companion store lives in, on postgres:16, which never takes a release digest.
+# companion store lives in, on pgvector/pgvector:pg16 (Postgres 16 plus the vector extension the
+# knowledge table's hybrid search needs), which never takes a release digest.
 #
 # The image is the release image the pipeline's release job builds (ops/release/Containerfile),
 # published to the release_registry variable. The two airlie image lines below are pinned by
 # scripts/deploy_prod.py on each deploy — do not edit them by hand; the deploy script is the only
-# writer of them. The companion service's postgres:16 line is outside the script's scope and is
+# writer of them. The companion service's pgvector line is outside the script's scope and is
 # edited by hand. The image runs `airlie serve --host 0.0.0.0` on 8090 (its CMD); a container has its
 # own network namespace, so the loopback default of the CLI would refuse every connection from
 # outside.
@@ -148,14 +149,17 @@ services:
     # deploy whether it stayed up without restarting, and the log is `docker logs airlie-telegram`.
 
   # The companion store: one Postgres database for the companion (identities + per-owner
-  # memory — src/airlie/companion), replacing the qwen-telegram stack's apple-db, whose per-person
-  # databases (health_noah, health_ashley) collapse into owner-keyed rows here. This service is
-  # deliberately NOT an airlie image: scripts/deploy_prod.py rewrites only ghcr.io/weyenk/airlie
-  # lines, so `postgres:16` rides out every release untouched. It is recreated before serve on every
-  # deploy, so the database is up before the first turn opens the store. No host port: nothing but
-  # the stack's own network reaches it.
+  # memory + knowledge — src/airlie/companion), replacing the qwen-telegram stack's apple-db, whose
+  # per-person databases (health_noah, health_ashley) collapse into owner-keyed rows here. This
+  # service is deliberately NOT an airlie image: scripts/deploy_prod.py rewrites only
+  # ghcr.io/weyenk/airlie lines, so the pgvector line rides out every release untouched. It is
+  # recreated before serve on every deploy, so the database is up before the first turn opens the
+  # store. The image is Postgres 16 plus pgvector: the store's DDL creates the vector extension
+  # for the knowledge table's hybrid search, and plain postgres:16 refuses it — a wrong image
+  # here is a loud startup failure, not a quiet degradation. No host port: nothing but the stack's
+  # own network reaches it.
   companion:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     container_name: airlie-companion
     restart: unless-stopped
     environment:
