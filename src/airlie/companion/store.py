@@ -328,18 +328,21 @@ class CompanionStore:
             )
         # The trigram operator is written `%%`: psycopg's client-side binding raises on a bare
         # `% ` in a parameterised query and unescapes `%%` to a literal `%` before it goes out.
+        # Every branch carries the point's columns: the fused derived table has no primary key
+        # for Postgres to reason about, so the outer group names them all.
+        carried = "id, text, kind, source, trust, "
         branches = [
-            "select id, 1.0 as weight, row_number() over ("
+            "select " + carried + "1.0 as weight, row_number() over ("
             "order by ts_rank(tsv, websearch_to_tsquery('english', %s)) desc, id) as rank "
             "from knowledge where owner = %s and tsv @@ websearch_to_tsquery('english', %s)",
-            "select id, 0.5 as weight, row_number() over ("
+            "select " + carried + "0.5 as weight, row_number() over ("
             "order by similarity(text, %s) desc, id) as rank "
             "from knowledge where owner = %s and text %% %s",
         ]
         params: list[Any] = [query, actor.owner, query, query, actor.owner, query]
         if vector is not None:
             branches.append(
-                "select id, 1.0 as weight, row_number() over ("
+                "select " + carried + "1.0 as weight, row_number() over ("
                 "order by embedding <=> %s::vector, id) as rank "
                 "from knowledge where owner = %s and embedding is not null"
             )
@@ -347,10 +350,11 @@ class CompanionStore:
             params += [literal, actor.owner]
         params.append(k)
         sql = (
-            "select id, text, kind, source, trust, "
-            "coalesce(sum(weight / (rank + 60.0)), 0.0) as score from ("
+            "select "
+            + carried
+            + "coalesce(sum(weight / (rank + 60.0)), 0.0) as score from ("
             + " union all ".join(branches)
-            + ") fused group by id order by score desc, id limit %s"
+            + ") fused group by id, text, kind, source, trust order by score desc, id limit %s"
         )
         rows = self._execute(sql, tuple(params)).fetchall()
         return [
