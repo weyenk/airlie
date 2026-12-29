@@ -79,6 +79,15 @@ def test_e2e_builds_its_own_image_and_needs_the_docker_socket() -> None:
     ]
 
 
+def test_deploy_prod_step_runs_on_the_host_network() -> None:
+    # deploy.py's default PORTAINER_URL is the host loopback (127.0.0.1:19900).
+    # On the Woodpecker bridge that loopback is the step container's own, so the
+    # stack GET was refused (pipeline 26). Host networking makes the default
+    # reachable; the docker-socket mount is unaffected.
+    deploy = next(s for s in _steps("prod.yml") if s["name"] == "deploy-prod")
+    assert deploy["network_mode"] == "host"
+
+
 def test_preview_and_prod_wait_for_ci() -> None:
     for name in ("preview.yml", "prod.yml"):
         assert _load(name)["depends_on"] == ["ci"]
