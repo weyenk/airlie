@@ -31,15 +31,16 @@ steps:
   - name: deploy-prod
     image: docker:cli
     depends_on: [build]
-    # deploy.py talks to Portainer at http://127.0.0.1:19900 (its default
-    # PORTAINER_URL). On the Woodpecker bridge that loopback is the step
-    # container's own, so the stack GET was refused (pipeline 26). Host
-    # networking puts the step on the host loopback, where Portainer listens;
-    # the docker-socket mount is unaffected.
-    network_mode: host
     environment:
+      # deploy.py's default PORTAINER_URL is the host loopback (127.0.0.1:19900);
+      # on the Woodpecker bridge that loopback is the step container's own, so the
+      # stack GET was refused (pipeline 26). The repo secret carries the NAS
+      # address instead: the workflow linter gates network_mode: host behind a
+      # trusted repo, and a real endpoint never goes in git anyway.
       PORTAINER_API_KEY:
         from_secret: portainer_api_key
+      PORTAINER_URL:
+        from_secret: portainer_url
     commands:
       # The homenet NAS kernel SIGKILLs apk's trigger scripts; python3 needs none of them.
       - apk add --no-cache --no-scripts python3 >/dev/null
