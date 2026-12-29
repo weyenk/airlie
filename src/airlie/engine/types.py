@@ -54,6 +54,9 @@ class Message:
     tool_call_id: str | None = None
     parts: tuple[ContentPart, ...] | None = None
     """When set, the wire content is this list (text + image_url parts); `content` stays the text."""
+    ok: bool | None = None
+    """For a tool-result message: whether the call succeeded. A failure loaded nothing, so compaction may
+    drop it; None everywhere else, and for a result whose state is no longer known. Never sent on the wire."""
 
 
 @dataclass

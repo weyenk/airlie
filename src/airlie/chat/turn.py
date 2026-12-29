@@ -214,14 +214,15 @@ def _prune_orphaned_tool_calls(messages: list[Message]) -> list[Message]:
 
 
 def _skill_exchanges(body: list[Message], heads: list[int]) -> set[int]:
-    """The index of every exchange that activated a skill. Those instructions are durable behavioral
+    """The index of every exchange whose skill call succeeded. Those instructions are durable behavioral
     guidance, not conversation: dropping them mid-session leaves the model working without the skill it was
-    told to follow, and nothing says so."""
+    told to follow, and nothing says so. A call that failed loaded nothing, so its exchange stays
+    droppable."""
     stops = heads[1:] + [len(body)]
     return {
         head
         for head, stop in zip(heads, stops, strict=True)
-        if any(m.role == "tool" and m.name == SKILL_TOOL for m in body[head:stop])
+        if any(m.role == "tool" and m.name == SKILL_TOOL and m.ok is not False for m in body[head:stop])
     }
 
 
@@ -231,10 +232,14 @@ def _compact_messages(messages: list[Message], *, keep: int) -> list[Message] | 
     an assistant reply, its tool calls and their results.
 
     What survives is the newest exchanges that fit `keep`, plus every exchange that activated a skill, whose
-    instructions outlive the turns around them — so the result can run past `keep` when a session loaded a
-    great many skills, and that is the point: a shorter history that lost the instructions is worse than a
-    longer one that kept them. The system prompt is always kept. The result carries a note, as the person,
-    that the dropped ones are gone; None when the history already fits or nothing can go."""
+    instructions outlive the turns around them. A mandatory skill exchange is kept and counted against the
+    budget first — durable instructions outrank recent conversation — and it never stops the backward walk:
+    the walk skips past it instead of breaking there, so an ordinary exchange older than the budget still
+    goes. The result can therefore run past `keep` when a session loaded a great many skills; that is the
+    documented tradeoff — a shorter history that lost the instructions is worse than a longer one that kept
+    them — and it is bounded: a second compaction can shed the note, never a skill's instructions. The system
+    prompt is always kept. The result carries a note, as the person, that the dropped ones are gone; None when
+    the history already fits or nothing droppable remains."""
     if len(messages) <= keep:
         return None
     system = messages[0] if messages and messages[0].role == "system" else None
@@ -244,8 +249,12 @@ def _compact_messages(messages: list[Message], *, keep: int) -> list[Message] | 
         return None  # one exchange: the newest one cannot be dropped
     pairs = list(zip(heads, heads[1:] + [len(body)], strict=True))
     kept = _skill_exchanges(body, heads) | {pairs[-1][0]}  # the newest exchange is always kept
-    used = pairs[-1][1] - pairs[-1][0]
+    # skill exchanges count against the budget first: durable instructions outrank recent conversation
+    used = sum(stop - head for head, stop in pairs if head in kept)
     for head, stop in reversed(pairs[:-1]):
+        if head in kept:
+            # a mandatory skill exchange: kept and counted, it neither consumes the walk nor stops it
+            continue
         if used + (stop - head) > keep:
             break
         used += stop - head
@@ -295,6 +304,7 @@ def history_messages(
                         content=INTERRUPTED_RESULT if result is None else str(result),
                         tool_call_id=call.id,
                         name=call.name,
+                        ok=state == "output-available",
                     )
                 )
                 buffer = ""
@@ -600,7 +610,7 @@ class _Run:
                 self.emit(self.w.data("image", payload, part_id=call.id))
                 self.parts.append({"type": "data-image", "id": call.id, "data": payload})
         self.messages.append(
-            Message(role="tool", content=result.output, tool_call_id=call.id, name=call.name)
+            Message(role="tool", content=result.output, tool_call_id=call.id, name=call.name, ok=result.ok)
         )
 
     def _review_guard(self, call: ToolCall) -> ToolResult | None:

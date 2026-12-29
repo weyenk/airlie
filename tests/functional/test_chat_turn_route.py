@@ -308,6 +308,22 @@ def test_a_skill_that_cannot_serve_is_skipped_and_the_chat_still_answers(
     assert c.get("/v1/airlie/chat/threads").json() != []
 
 
+def test_a_skipped_bootstrap_skill_does_not_make_every_turn_503(tmp_path: Path) -> None:
+    """The bootstrap skill is skipped like any other: its section is out of the prompt, the tools mapping
+    still serves, and the skills that can serve are untouched."""
+    cfg = chat_cfg(tmp_path)
+    up = ScriptedUpstream()
+    c = TestClient(create_app(cfg, transport=httpx.MockTransport(up)))  # sound at startup ...
+    skill = cfg.chat.superpowers.path / "skills" / "using-superpowers" / "SKILL.md"
+    skill.write_text("---\nname: using-superpowers\n---\nno description\n")  # ... broken before the turn
+    r = post(c)
+    assert r.status_code == 200 and up.calls > 0
+    prompt = up.bodies[0]["messages"][0]["content"]
+    assert "# using-superpowers" not in prompt  # the bootstrap section is omitted
+    assert "TOOLS MAPPING" in prompt  # the tools mapping still serves
+    assert "- brainstorming:" in prompt  # and the skills that can serve are untouched
+
+
 def test_too_many_attachments_is_400(tmp_path: Path) -> None:
     c, up = client_for(tmp_path)
     limit = c.get("/v1/airlie/chat/attachments").json()["max_per_message"]

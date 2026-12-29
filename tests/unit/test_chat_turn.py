@@ -924,12 +924,16 @@ def test_history_is_replayed_with_tool_calls_and_without_reasoning() -> None:
     assert got == [
         Message(role="user", content="hi"),
         Message(role="assistant", content="Checking.", tool_calls=(ToolCall("c1", "echo", '{"word": "x"}'),)),
-        Message(role="tool", content="echoed x", tool_call_id="c1", name="echo"),
+        Message(role="tool", content="echoed x", tool_call_id="c1", name="echo", ok=True),
         Message(role="assistant", content="", tool_calls=(ToolCall("c2", "echo", "{}"),)),
-        Message(role="tool", content="no", tool_call_id="c2", name="echo"),
+        Message(role="tool", content="no", tool_call_id="c2", name="echo", ok=False),
         Message(role="assistant", content="", tool_calls=(ToolCall("c3", "echo", '{"word": "y"}'),)),
         Message(
-            role="tool", content="error: the turn ended before this call ran", tool_call_id="c3", name="echo"
+            role="tool",
+            content="error: the turn ended before this call ran",
+            tool_call_id="c3",
+            name="echo",
+            ok=False,
         ),
         Message(role="assistant", content="Done."),
     ]
@@ -1170,21 +1174,29 @@ def test_compact_keeps_the_newest_whole_exchanges_with_a_note():
 
 
 def test_compact_keeps_tool_pairs_intact():
-    """The newest exchange carries a tool call and its result; the trim keeps both whole."""
-    call = ToolCall("call-9", "echo", '{"word": "x"}')
+    """Two exchanges carry tool calls; the trim drops the oldest whole exchange and keeps both kept
+    exchanges' tool pairs whole — a half-dropped pair would be orphaned, and the prune would say so."""
+    call_a = ToolCall("call-8", "echo", '{"word": "a"}')
+    call_b = ToolCall("call-9", "echo", '{"word": "x"}')
     messages = (
         _exchange(1)
-        + _exchange(2)
         + [
-            Message(role="user", content="do the thing"),
-            Message(role="assistant", content="", tool_calls=(call,)),
+            Message(role="user", content="do the first thing"),
+            Message(role="assistant", content="", tool_calls=(call_a,)),
+            Message(role="tool", content="echoed a", tool_call_id="call-8", name="echo"),
+        ]
+        + [
+            Message(role="user", content="do the second thing"),
+            Message(role="assistant", content="", tool_calls=(call_b,)),
             Message(role="tool", content="echoed x", tool_call_id="call-9", name="echo"),
         ]
     )
-    out = _compact_messages(messages, keep=4)
+    out = _compact_messages(messages, keep=7)
     assert out is not None
+    assert not any(m.content == "question 1" for m in out)  # the oldest exchange really did go
     assert _prune_orphaned_tool_calls(out) == out  # nothing orphaned by the trim
-    assert any(m.tool_call_id == "call-9" for m in out)  # the kept exchange's tool pair survived whole
+    assert any(m.tool_call_id == "call-8" for m in out)  # both kept exchanges' pairs survived whole
+    assert any(m.tool_call_id == "call-9" for m in out)
 
 
 def test_compact_never_drops_an_exchange_that_activated_a_skill():
@@ -1204,8 +1216,123 @@ def test_compact_never_drops_an_exchange_that_activated_a_skill():
     assert not any(m.content == "question 2" for m in out)  # and the exchange between them did not
 
 
+def test_compaction_drops_the_removable_exchange_even_with_an_older_skill_exchange():
+    """A mandatory skill exchange neither triggers the backward break nor blocks the drop of an ordinary
+    exchange that no longer fits: the trim keeps dropping what it can around the skill."""
+    call = ToolCall("call-1", "skill", '{"name": "tdd"}')
+    skill_exchange = [
+        Message(role="user", content="use tdd"),
+        Message(role="assistant", content="", tool_calls=(call,)),
+        Message(role="tool", content="the tdd instructions", tool_call_id="call-1", name="skill"),
+    ]
+    messages = skill_exchange + _exchange(2) + _exchange(3)
+
+    out = _compact_messages(messages, keep=4)
+
+    assert out is not None
+    assert any(m.content == "the tdd instructions" for m in out)  # the skill survives
+    assert any(m.content == "question 3" for m in out)  # and so does the newest exchange
+    assert not any(m.content == "question 2" for m in out)  # the removable exchange between them goes
+
+
+def test_history_messages_marks_a_failed_tool_call_as_not_ok():
+    """A failed call's result is reconstructed like a successful one; the ok flag is what tells a later
+    compaction that a call which loaded nothing must not hold the history hostage."""
+    failed = StoredMessage(
+        "a1",
+        "assistant",
+        [
+            {
+                "type": "tool-skill",
+                "toolCallId": "call-1",
+                "input": {"name": "nope"},
+                "state": "output-error",
+                "errorText": "error: no skill 'nope'",
+            }
+        ],
+        2.0,
+    )
+    succeeded = StoredMessage(
+        "a2",
+        "assistant",
+        [
+            {
+                "type": "tool-skill",
+                "toolCallId": "call-2",
+                "input": {"name": "tdd"},
+                "state": "output-available",
+                "output": "the tdd instructions",
+            }
+        ],
+        3.0,
+    )
+
+    out = history_messages([failed, succeeded])
+
+    tools = [m for m in out if m.role == "tool"]
+    assert [m.ok for m in tools] == [False, True]
+
+
+def test_compaction_drops_a_failed_skill_call_but_keeps_a_successful_one():
+    """A skill call that failed loaded no instructions, so its exchange stays droppable; the successful
+    activation beside it is still mandatory."""
+    failed = [
+        Message(role="user", content="use nope"),
+        Message(role="assistant", content="", tool_calls=(ToolCall("call-1", "skill", '{"name": "nope"}'),)),
+        Message(role="tool", content="error: no skill 'nope'", tool_call_id="call-1", name="skill", ok=False),
+    ]
+    succeeded = [
+        Message(role="user", content="use tdd"),
+        Message(role="assistant", content="", tool_calls=(ToolCall("call-2", "skill", '{"name": "tdd"}'),)),
+        Message(role="tool", content="the tdd instructions", tool_call_id="call-2", name="skill", ok=True),
+    ]
+    messages = failed + succeeded + _exchange(3)
+
+    out = _compact_messages(messages, keep=5)
+
+    assert out is not None
+    assert any(m.content == "the tdd instructions" for m in out)  # the successful activation survives
+    assert not any(m.content == "error: no skill 'nope'" for m in out)  # the failed call went
+    assert any(m.content == "question 3" for m in out)  # and so does the newest exchange
+
+
+def test_a_second_compaction_can_shed_only_the_note_never_a_skill():
+    """The documented tradeoff, pinned: every activated skill survives a compaction that runs past the
+    budget, and a second overflow's compaction sheds only the note — the retry cannot shrink the history
+    without losing skill instructions."""
+
+    def skill_exchange(n: int) -> list[Message]:
+        call = ToolCall(f"call-{n}", "skill", f'{{"name": "skill{n}"}}')
+        return [
+            Message(role="user", content=f"use skill{n}"),
+            Message(role="assistant", content="", tool_calls=(call,)),
+            Message(role="tool", content=f"instructions {n}", tool_call_id=f"call-{n}", name="skill"),
+        ]
+
+    messages = skill_exchange(1) + _exchange(2) + skill_exchange(3) + _exchange(4) + _exchange(5)
+
+    out = _compact_messages(messages, keep=4)
+
+    assert out is not None
+    assert any(m.content == "instructions 1" for m in out)  # every skill survives, past the budget
+    assert any(m.content == "instructions 3" for m in out)
+    assert not any(m.content == "question 2" for m in out)  # the ordinary exchanges go
+    assert not any(m.content == "question 4" for m in out)
+    assert any(m.content == "question 5" for m in out)  # the newest stays
+    assert len(out) > 4  # the result runs past keep: that is the documented tradeoff
+
+    again = _compact_messages(out, keep=4)
+
+    assert again is not None
+    assert not any("2 oldest" in m.content for m in again)  # the note is what a second compaction sheds
+    assert any("1 oldest" in m.content for m in again)  # and its own note takes its place
+    assert any(m.content == "instructions 1" for m in again)  # a skill's instructions never go
+    assert any(m.content == "instructions 3" for m in again)
+
+
 def test_compact_returns_none_when_only_a_skill_stands_in_the_way():
-    """Nothing else can go, so the turn keeps the history rather than quietly losing the skill."""
+    """The skill exchange and the newest exchange are all there is: dropping either loses durable
+    instructions or the question being answered, so the turn keeps the history."""
     call = ToolCall("call-1", "skill", '{"name": "tdd"}')
     messages = [
         Message(role="user", content="use tdd"),
@@ -1213,7 +1340,7 @@ def test_compact_returns_none_when_only_a_skill_stands_in_the_way():
         Message(role="tool", content="the tdd instructions", tool_call_id="call-1", name="skill"),
         *_exchange(2),
     ]
-    assert _compact_messages(messages, keep=8) is None
+    assert _compact_messages(messages, keep=2) is None
 
 
 def test_compact_returns_none_when_short_enough():
@@ -1259,8 +1386,11 @@ async def test_an_overflow_error_compacts_and_retries_the_turn(tmp_path: Path, r
     assert not rig.finished[0].failed
 
 
-async def test_an_overflow_with_nothing_to_compact_fails_as_before(tmp_path: Path, role: RoleSpec) -> None:
-    """With no stored history the trim cannot drop anything: the error reaches the client unchanged."""
+async def test_an_overflow_with_only_the_current_question_fails_without_a_retry(
+    tmp_path: Path, role: RoleSpec
+) -> None:
+    """A thread carrying nothing older than the current question has no exchange the trim could drop: the
+    error reaches the client unchanged."""
     rig = Rig(tmp_path, role, [Step(error=EngineError("maximum context length is 131072 tokens"))])
 
     events = await collect(rig.turn("hello"))
