@@ -71,7 +71,23 @@ def test_e2e_builds_its_own_image_and_needs_the_docker_socket() -> None:
     assert e2e["image"] == "docker:cli"
     assert "/var/run/docker.sock:/var/run/docker.sock" in e2e["volumes"]
     assert any("ops/e2e/Containerfile" in cmd for cmd in e2e["commands"])
-    assert "docker run --rm airlie-e2e" in e2e["commands"]
+    # Woodpecker has no per-step retry, so the step carries its own: one retry, only
+    # after a failure, so a flake costs minutes instead of a pipeline re-run.
+    assert e2e["commands"] == [
+        "docker buildx build --load -t airlie-e2e -f ops/e2e/Containerfile .",
+        "docker run --rm airlie-e2e || docker run --rm airlie-e2e",
+    ]
+
+
+def test_deploy_prod_step_gets_the_portainer_url_from_a_secret() -> None:
+    # deploy.py's default PORTAINER_URL is the host loopback (127.0.0.1:19900);
+    # on the Woodpecker bridge that loopback is the step container's own, so the
+    # stack GET was refused (pipeline 26). The NAS address comes from a repo
+    # secret (a real endpoint never goes in git); network_mode: host is gated
+    # behind a trusted repo by the workflow linter, so it is not an option.
+    deploy = next(s for s in _steps("prod.yml") if s["name"] == "deploy-prod")
+    assert deploy["environment"]["PORTAINER_URL"] == {"from_secret": "portainer_url"}
+    assert "network_mode" not in deploy
 
 
 def test_preview_and_prod_wait_for_ci() -> None:
@@ -88,6 +104,42 @@ def test_deploy_workflows_gate_on_branch_not_a_variable() -> None:
     assert _load("prod.yml")["when"] == [{"event": "manual", "evaluate": 'CI_COMMIT_BRANCH == "main"'}]
     for name in ("preview.yml", "prod.yml"):
         assert "DEPLOY_TARGET" not in (ROOT / ".woodpecker" / name).read_text()
+
+
+def test_prod_pulls_the_promoted_image_from_the_release_registry() -> None:
+    # The build-once promotion flow: the PR's preview pipeline builds and pushes
+    # the image to GHCR; prod pulls that same image instead of rebuilding. The
+    # promote SHA is passed from trigger.py via the promote.sha file. Both
+    # secrets fail closed, and the registry reference stays a secret so no real
+    # endpoint is in git.
+    steps = {s["name"]: s for s in _steps("prod.yml")}
+    pull = steps["pull-and-tag"]
+    assert pull["image"] == "docker:cli"
+    assert "/var/run/docker.sock:/var/run/docker.sock" in pull["volumes"]
+    assert pull["environment"]["RELEASE_REGISTRY"]["from_secret"] == "release_registry"
+    assert pull["environment"]["REGISTRY_TOKEN"]["from_secret"] == "registry_token"
+    assert any("promote.sha" in cmd for cmd in pull["commands"])
+    assert any(".prod-tag" in cmd for cmd in pull["commands"])
+    assert any('docker pull "$RELEASE_REGISTRY:$PROMOTE_SHA"' in cmd for cmd in pull["commands"])
+    assert any("docker tag" in cmd for cmd in pull["commands"])
+    assert "ghcr.io" not in (ROOT / ".woodpecker" / "prod.yml").read_text()
+
+
+def test_preview_pushes_the_built_image_to_the_release_registry() -> None:
+    # The build-once promotion flow: preview builds the image, deploys it to
+    # airlie-preview, then pushes it to GHCR tagged with the PR head SHA. This
+    # is the image that will be promoted to prod. Both secrets fail closed.
+    steps = {s["name"]: s for s in _steps("preview.yml")}
+    push = steps["push-image"]
+    assert push["depends_on"] == ["deploy-preview"]
+    assert push["image"] == "docker:cli"
+    assert "/var/run/docker.sock:/var/run/docker.sock" in push["volumes"]
+    assert push["environment"]["RELEASE_REGISTRY"]["from_secret"] == "release_registry"
+    assert push["environment"]["REGISTRY_TOKEN"]["from_secret"] == "registry_token"
+    assert any(".preview-tag" in cmd for cmd in push["commands"])
+    assert any('docker push "$RELEASE_REGISTRY:$SHA8"' in cmd for cmd in push["commands"])
+    assert any("exit 1" in cmd for cmd in push["commands"])
+    assert "ghcr.io" not in (ROOT / ".woodpecker" / "preview.yml").read_text()
 
 
 def test_no_step_overrides_the_generated_entrypoint() -> None:

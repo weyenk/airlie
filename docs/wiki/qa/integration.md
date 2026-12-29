@@ -1,14 +1,18 @@
 ---
+name: qa-integration
+description: "Airlie QA guidelines for integration tests (Modules with real collaborators (db, http, queues)). Use when planning, writing or reviewing tests at this layer."
 summary: Modules with real collaborators (db, http, queues)
+version: 1.1.1
 ---
 # Integration Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** Integration tests sit above [Functional Tests](Functional Testing Guidelines.md) (single-service, all deps mocked) and below full [E2E Tests](E2E Testing Guidelines.md) (entire stack live). Read the [Contract Testing Guidelines](Contract Testing Guidelines.md) before deciding whether integration tests are needed — strong contract coverage often makes them unnecessary.
+**Related pages:** Integration tests sit above [Functional Tests](functional.md) (single-service, all deps mocked) and below full [E2E Tests](e2e.md) (entire stack live). Read the [Contract Testing Guidelines](contract.md) before deciding whether integration tests are needed — strong contract coverage often makes them unnecessary.
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is an Integration Test?](#1-what-is-an-integration-test)
 - [2. Do You Actually Need Integration Tests?](#2-do-you-actually-need-integration-tests)
 - [3. The Decision: Do You Need Integration Tests?](#3-the-decision-do-you-need-integration-tests)
@@ -22,6 +26,23 @@ summary: Modules with real collaborators (db, http, queues)
 - [11. Coverage Expectations](#11-coverage-expectations)
 - [12. Quick Reference Checklist](#12-quick-reference-checklist)
 - [Further Reading](#further-reading)
+
+## Keyed rules
+
+Cite these when planning, writing or reviewing integration tests. Keys are stable: never reused, never renumbered. The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `integration-01` | Before writing integration tests, confirm functional + contract coverage cannot already provide the confidence. | §2, §3 |
+| `integration-02` | At least one real collaborator runs (not a whole-service stub); its own downstream dependencies are controlled. | §5 |
+| `integration-03` | Control the collaborator's dependencies via WireMock/testcontainers at the environment level, not from the test file. | §5 |
+| `integration-04` | Calibrate breadth to risk: start narrow, broaden only for cascading financial or regulated flows. | §4 |
+| `integration-05` | Cover collaborator error paths explicitly — 404, 5xx, timeout, malformed schema, auth error. | §8 |
+| `integration-06` | Reset WireMock state between tests; start services once per run (`beforeAll`), not per test. | §9 |
+| `integration-07` | No real third-party calls — external APIs are always stubbed via WireMock. | §5, §12 |
+| `integration-08` | Broad integration tests run nightly or on merge, never on every PR. | §6, §9 |
+| `integration-09` | Recorded WireMock mappings are committed, re-recorded rather than hand-edited, and Pact-backed for org-owned providers. | §7 |
+| `integration-10` | Separate naming (`*.integration.test.*`), a dedicated script, and a CI step after functional. | §10 |
 
 ## 1. What Is an Integration Test?
 
@@ -260,6 +281,12 @@ The main reason to choose integration tests over contract tests is to verify err
 * [ ] Files use `*.integration.test.ts` naming and a dedicated `test:integration` script
 * [ ] If WireMock recordings are used as a fallback, stub mappings are backed by Pact contracts for organization-owned providers
 
+## Changelog
+
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices) and fixed the cross-file links to this repo's file names; guideline text otherwise unchanged.
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.
+
 ## Further Reading
 
 - [IntegrationTest](https://martinfowler.com/bliki/IntegrationTest.html) — Martin Fowler (narrow vs broad, the definitive framing)
@@ -268,5 +295,5 @@ The main reason to choose integration tests over contract tests is to verify err
 - [Testcontainers](https://testcontainers.com/) — run real dependencies from your test suite
 - [WireMock](https://wiremock.org/) — stub server for controlling deps-of-deps and simulating error scenarios
 - *Growing Object-Oriented Software, Guided by Tests* — Freeman & Pryce (Chapter 10)
-- [Functional Testing Guidelines](Functional Testing Guidelines.md)
-- [Contract Testing Guidelines](Contract Testing Guidelines.md)
+- [Functional Testing Guidelines](functional.md)
+- [Contract Testing Guidelines](contract.md)

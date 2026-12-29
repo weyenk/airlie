@@ -1,14 +1,18 @@
 ---
+name: qa-visual-regression
+description: "Airlie QA guidelines for visual regression tests (Rendered UI pixel or snapshot diffs). Use when planning, writing or reviewing tests at this layer."
 summary: Rendered UI pixel or snapshot diffs
+version: 1.1.1
 ---
 # Visual Regression Testing Guidelines
 
 *Portable QA reference. Last reviewed June 2026.*
 
-**Related pages:** Visual regression tests are embedded within **Acceptance Tests** (PR stage: `UIAcceptance_with_embedded_visual_regression_mockedAPI`) and run as a full matrix in the [Nightly Stage](E2E Testing Guidelines.md) (`Acceptance_full_matrix_with_visual_snapshots`). Visual regression is a *complement* to functional tests — it catches a class of regressions that no assertion library can express.
+**Related pages:** Visual regression tests are embedded within **Acceptance Tests** (PR stage: `UIAcceptance_with_embedded_visual_regression_mockedAPI`) and run as a full matrix in the [Nightly Stage](e2e.md) (`Acceptance_full_matrix_with_visual_snapshots`). Visual regression is a *complement* to functional tests — it catches a class of regressions that no assertion library can express.
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is Visual Regression Testing?](#1-what-is-visual-regression-testing)
 - [2. The Intellectual Foundation](#2-the-intellectual-foundation)
 - [3. Where Visual Regression Sits in the Pipeline](#3-where-visual-regression-sits-in-the-pipeline)
@@ -24,6 +28,23 @@ summary: Rendered UI pixel or snapshot diffs
 - [13. Legacy and Incremental Adoption](#13-legacy-and-incremental-adoption)
 - [14. Quick Reference Checklist](#14-quick-reference-checklist)
 - [Further Reading](#further-reading)
+
+## Keyed rules
+
+Cite these when planning, writing or reviewing visual regression tests. Keys are stable: never reused, never renumbered. The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `visual-regression-01` | Stabilise before snapshotting: disable animations, freeze time, seed IDs, await async, block third parties. | §5 |
+| `visual-regression-02` | Never auto-approve diffs; every diff is a human review decision. | §4, §8 |
+| `visual-regression-03` | Snapshot each significant state separately (default, hover, active, disabled, loading, error, empty, focused), named explicitly. | §6, §12 |
+| `visual-regression-04` | Cover the viewport matrix — at minimum 375px, 768px and 1280px. | §6, §9 |
+| `visual-regression-05` | Prefer component-level snapshots; reserve page-level for critical composed flows. | §7 |
+| `visual-regression-06` | Unresolved diffs block merge. | §8 |
+| `visual-regression-07` | Baselines update only by explicit human approval on the default branch. | §4 |
+| `visual-regression-08` | Configure viewports and stabilisation centrally, not per snapshot. | §9 |
+| `visual-regression-09` | Theme and dark mode are separate named snapshot concerns where the product supports themes. | §10 |
+| `visual-regression-10` | Do not add snapshots to unstable components; start with design-system components. | §13 |
 
 ## 1. What Is Visual Regression Testing?
 
@@ -251,6 +272,12 @@ If the product supports multiple themes (light/dark, brand variations), each the
 * [ ] No diffs have been auto-approved or approved without being viewed
 * [ ] New components have snapshots for all states and viewports before shipping
 
+## Changelog
+
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices) and fixed the cross-file links to this repo's file names; guideline text otherwise unchanged.
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.
+
 ## Further Reading
 
 - [Percy Documentation](https://percy.io/docs) — BrowserStack Visual
@@ -261,4 +288,4 @@ If the product supports multiple themes (light/dark, brand variations), each the
 - [Atomic Design](https://bradfrost.com/blog/post/atomic-web-design/) — Brad Frost (the case for component-level visual coverage)
 - [Eradicating Non-Determinism in Tests](https://martinfowler.com/articles/nonDeterminism.html) — Martin Fowler
 - **Acceptance Testing Guidelines**
-- [Component Testing Guidelines](Component Testing Guidelines.md)
+- [Component Testing Guidelines](component.md)

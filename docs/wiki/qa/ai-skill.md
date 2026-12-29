@@ -1,5 +1,8 @@
 ---
+name: qa-ai-skill
+description: "Airlie QA guidelines for AI skill / prompt / agent eval tests (Evals for AI skills, prompts, agent behavior). Use when planning, writing or reviewing tests at this layer."
 summary: Evals for AI skills, prompts, agent behavior
+version: 1.1.1
 ---
 # AI Skill Testing Guidelines
 
@@ -9,6 +12,7 @@ summary: Evals for AI skills, prompts, agent behavior
 
 ## Table of Contents
 
+- [Keyed rules](#keyed-rules)
 - [1. What Is AI Skill Testing?](#1-what-is-ai-skill-testing)
 - [2. The Intellectual Foundation](#2-the-intellectual-foundation)
 - [3. Layers of AI Skill Quality](#3-layers-of-ai-skill-quality)
@@ -22,6 +26,25 @@ summary: Evals for AI skills, prompts, agent behavior
 - [11. Quality Metrics for AI Skills](#11-quality-metrics-for-ai-skills)
 - [12. Quick Reference Checklist](#12-quick-reference-checklist)
 - [Further Reading](#further-reading)
+
+## Keyed rules
+
+Cite these when planning, writing or reviewing AI skill evals. Keys are stable: never reused, never renumbered. The § reference names the section that elaborates the rule.
+
+| Key | Rule | Elaborated in |
+| --- | --- | --- |
+| `ai-skill-01` | AI skills are verified with evals, not `assertEqual`: structured cases judged by automated checks, a second AI, or human review. | §1 |
+| `ai-skill-02` | Eval cases live in `evals/evals.json` with id, description, input and typed criteria. | §4 |
+| `ai-skill-03` | Include structural, content, semantic and safety criteria; safety criteria are always present for skills with write access. | §4 |
+| `ai-skill-04` | Evals cover the happy path, at least two edge cases and at least one adversarial input. | §5, §12 |
+| `ai-skill-05` | Run each eval case at least 2–3 times; set pass thresholds by the skill's risk. | §6 |
+| `ai-skill-06` | Run evals on every SKILL.md change; a change without eval results is not merged. | §6, §7 |
+| `ai-skill-07` | Write the eval first (red), update the skill, re-run (green) — the eval is the regression gate. | §7 |
+| `ai-skill-08` | Safety evals cover scope containment, no secret exposure, graceful refusal, idempotency and no silent failure. | §8 |
+| `ai-skill-09` | Track eval pass rate, regression rate and scope-violation rate; regressions block merge. | §11 |
+| `ai-skill-10` | Every production skill bug gets a new eval case before the fix is merged. | §5, §12 |
+| `ai-skill-11` | High-frequency or high-stakes skills get periodic human review sampling. | §9 |
+| `ai-skill-12` | Breaking skill changes are communicated to consumers before merging; keep a changelog. | §10 |
 
 ## 1. What Is AI Skill Testing?
 
@@ -200,6 +223,12 @@ For skills that are used at high frequency or in high-stakes contexts, schedule 
 * [ ] Breaking changes communicated to skill consumers before merging
 * [ ] Any bug found in production has a corresponding new eval case before the fix is merged
 
+## Changelog
+
+- **1.1.1 (2026-12-28)** — added the spec `name`/`description` frontmatter (agentskills.io best practices) and fixed the cross-file links to this repo's file names; guideline text otherwise unchanged.
+- **1.1.0 (2026-12-28)** — added the keyed-rule index and `version:` metadata; guideline text unchanged from the vendored 1.0.0.
+- **1.0.0 (2026-10-13)** — vendored from ai-mode.
+
 ## Further Reading
 
 - ["Your AI Product Needs Evals"](https://hamel.dev/blog/posts/evals/) — Hamel Husain
@@ -207,4 +236,4 @@ For skills that are used at high frequency or in high-stakes contexts, schedule 
 - [Anthropic — Evaluating AI Systems](https://www.anthropic.com/research/evaluating-ai-systems)
 - [BIG-Bench: Beyond the Imitation Game](https://arxiv.org/abs/2206.04615) — Jason Wei et al.
 - *Designing Machine Learning Systems* — Chip Huyen (Chapter 6: Model Evaluation)
-- [Unit Testing Guidelines](Unit Testing Guidelines.md) (for the conventional testing principles that inform eval design)
+- [Unit Testing Guidelines](unit.md) (for the conventional testing principles that inform eval design)

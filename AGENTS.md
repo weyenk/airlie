@@ -143,6 +143,19 @@ wording change, regenerate the golden snapshot:
 after writing; rerun without the flag and review the JSON diff). Details: [`README.dev.md`](README.dev.md),
 *Prompts*.
 
+## Skills (when you touch a skill file)
+
+The QA skill library (`docs/wiki/qa/` — the `architect` role's `skills:` and what the studio router folds into
+a test brief) is authored to the Agent Skills best practices,
+<https://agentskills.io/skill-creation/best-practices>, and its
+[specification](https://agentskills.io/specification), as this repo's standard for skill authoring unless a
+file states otherwise: valid `name`/`description` frontmatter (what it does and when), under 500 lines,
+progressive disclosure through explicit pointers, defaults and procedures over menus and declarations, gotchas
+as keyed rules. The stated deviations are in [`docs/wiki/qa/README.md`](docs/wiki/qa/README.md) (*Standards*):
+flat files (the loader globs `*.md`), the `summary:` router key, and the `version:`/changelog discipline.
+`skills/chat/` slash commands are airlie's own mechanism (`summary:`/`action:`), not agentskills-format skills.
+After changing a `docs/wiki/qa/` file, regenerate its Qwen Code mirror — a byte copy — so the two cannot drift.
+
 ## When you change code
 
 1. Read the code and the tests that cover it. If none cover it, the change is not safe — say so.

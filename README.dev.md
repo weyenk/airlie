@@ -361,7 +361,9 @@ the guideline to inject; specialists are prompts over the catalog (generalist fo
 the `reviewer`) and run as single agents on one worktree, writers one at a time, readers in parallel; after a
 code subtask the reviewer (Gemma, a different lab than the coder's Qwen, on purpose: judges favour their own family's text) returns
 a JSON verdict and blocking findings give the coder one fix round; the chief synthesises. Run experimental studio topology jobs through serve (`POST /v1/airlie/runs`); the committed `workflow` engine serves every model the studio's roles name (see *Engines*). Every routing decision is logged
-(`runs/<id>/routing.jsonl`) and scorable with `task route:eval`.
+(`runs/<id>/routing.jsonl`) and scorable with `task route:eval`. The skill library itself is authored to the
+Agent Skills best practices (agentskills.io) as this repo's standard unless a file states otherwise — see
+[`docs/wiki/qa/README.md`](docs/wiki/qa/README.md), *Standards*.
 
 Every topology injects a deterministic repository map (tree, sizes, Python signatures; `repo_map.*`, cached under
 `<state_dir>/repo_maps/`) before the goal, so no branch re-discovers the layout.

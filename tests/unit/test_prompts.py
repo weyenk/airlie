@@ -26,11 +26,18 @@ def test_studio_prompts_have_summaries_and_the_right_routability() -> None:
         assert meta.get("routable") == "false", name
 
 
-def test_qa_skill_library_has_nine_guides_with_summaries() -> None:
+def test_qa_skill_library_has_the_guides_and_workflow_skills_with_summaries() -> None:
     skills = load_skills(ROOT / "docs/wiki/qa")
     assert {s.name for s in skills} == {
+        # twelve tier guidelines
         "unit", "functional", "integration", "component", "contract", "e2e", "visual-regression",
-        "mutation", "ai-skill",
+        "mutation", "ai-skill", "accessibility", "performance", "security",
+        # fourteen workflow skills
+        "create-qa-kickoff-notes", "create-unit-tests", "create-functional-tests",
+        "create-integration-tests", "create-contract-tests", "create-e2e-tests",
+        "create-component-tests", "create-visual-regression-tests", "create-mutation-tests",
+        "create-ai-skill-tests", "create-accessibility-tests", "create-performance-tests",
+        "create-security-tests", "basic-kickoff-check",
     }  # fmt: skip
 
 
