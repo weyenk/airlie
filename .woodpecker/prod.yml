@@ -1,7 +1,7 @@
 # Prod pipeline: triggered by deploy/woodpecker/trigger.py as a manual
 # pipeline for main. The merge to main is the gate — this never runs for
-# PRs. Builds the release image locally, publishes it to the release
-# registry as :<sha8> and :latest, and deploys it to prod (Portainer
+# PRs. Pulls the image that was built and pushed to GHCR by the PR's
+# preview pipeline (no rebuild), then deploys it to prod (Portainer
 # stack 16) via deploy/woodpecker/deploy.py.
 #
 # The branch is the gate, not a variable: only a manual run on main matches,
@@ -13,57 +13,34 @@ when:
     evaluate: 'CI_COMMIT_BRANCH == "main"'
 
 steps:
-  - name: build
+  # Pull the image that was built and pushed to GHCR by the PR's preview
+  # pipeline, then re-tag it locally for Portainer to deploy. No rebuild —
+  # the same image that passed preview testing is what ships to prod.
+  # The PR head SHA is passed from trigger.py via the promote_sha file.
+  - name: pull-and-tag
     image: docker:cli
     commands:
-      # The homenet NAS kernel SIGKILLs apk's trigger scripts; --no-scripts skips them (same fix as the deploy step).
+      # The homenet NAS kernel SIGKILLs apk's trigger scripts; --no-scripts skips them.
       - apk add --no-cache --no-scripts curl >/dev/null
-      - curl -fsSL https://astral.sh/uv/install.sh | sh
-      - export PATH="$HOME/.local/bin:$PATH"
-      - uv build
-      - export TAG="airlie-handbuild-$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-8):latest"
-      # Each step is a fresh container; only the per-workflow volume persists, so
-      # the tag crosses to deploy-prod in a file in the checkout, not /tmp.
-      - echo "$TAG" > .prod-tag
-      - docker buildx build --load -f ops/release/Containerfile --build-arg "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" --build-arg "REVISION=$CI_COMMIT_SHA" -t "$TAG" .
+      - REG_HOST=$(printf '%s' "$RELEASE_REGISTRY" | cut -d/ -f1)
+      - printf '%s' "$REGISTRY_TOKEN" | docker login "$REG_HOST" -u "$CI_REPO_OWNER" --password-stdin
+      - PROMOTE_SHA=$(cat promote.sha)
+      - LOCAL_TAG="airlie-handbuild-$PROMOTE_SHA:latest"
+      - echo "$LOCAL_TAG" > .prod-tag
+      - docker pull "$RELEASE_REGISTRY:$PROMOTE_SHA"
+      - docker tag "$RELEASE_REGISTRY:$PROMOTE_SHA" "$LOCAL_TAG"
+      - echo "pulled $RELEASE_REGISTRY:$PROMOTE_SHA, tagged $LOCAL_TAG for prod"
     volumes:
       - &docker-sock /var/run/docker.sock:/var/run/docker.sock
-
-  # The handbuild tag only lives on the NAS daemon; this is the copy Portainer,
-  # a customer install or anything else can pull. Publishes exactly what build
-  # loaded, as the immutable <sha8> tag and the convenience :latest tag. The
-  # registry name and token are secrets so no real endpoint sits in git — the
-  # same split the old GitHub release job used (release_registry variable,
-  # REGISTRY_* secrets). A sibling of deploy-prod, not a gate on it: a registry
-  # outage must not hold a green main back from deploying.
-  - name: push-image
-    image: docker:cli
-    depends_on: [build]
     environment:
       RELEASE_REGISTRY:
         from_secret: release_registry
       REGISTRY_TOKEN:
         from_secret: registry_token
-    commands:
-      # Fail closed on a missing secret: publishing nothing silently is the worst outcome.
-      # Quoted as one YAML scalar: a bare ": " mid-scalar would split the command into a mapping.
-      - 'test -n "$RELEASE_REGISTRY" && test -n "$REGISTRY_TOKEN" || { echo "push-image: release_registry / registry_token secrets missing; image not published" >&2; exit 1; }'
-      # Bare $NAME and $(...) only: brace-form variables are envsubst'd away at compile time (ci.yml's web-hub step).
-      - SRC_TAG=$(cat .prod-tag)
-      - SHA8=$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-8)
-      - REG_HOST=$(printf '%s' "$RELEASE_REGISTRY" | cut -d/ -f1)
-      - printf '%s' "$REGISTRY_TOKEN" | docker login "$REG_HOST" -u "$CI_REPO_OWNER" --password-stdin
-      - docker tag "$SRC_TAG" "$RELEASE_REGISTRY:$SHA8"
-      - docker tag "$SRC_TAG" "$RELEASE_REGISTRY:latest"
-      - docker push "$RELEASE_REGISTRY:$SHA8"
-      - docker push "$RELEASE_REGISTRY:latest"
-      - echo "published $RELEASE_REGISTRY:$SHA8 and $RELEASE_REGISTRY:latest"
-    volumes:
-      - *docker-sock
 
   - name: deploy-prod
     image: docker:cli
-    depends_on: [build]
+    depends_on: [pull-and-tag]
     environment:
       # deploy.py's default PORTAINER_URL is the host loopback (127.0.0.1:19900);
       # on the Woodpecker bridge that loopback is the step container's own, so the
