@@ -371,6 +371,12 @@ def test_a_reply_to_the_bots_own_message_is_an_address() -> None:
     assert group_address(replace(GROUP, reply_to_sender_username="ashley"), "airlie_bot") is None
 
 
+def test_a_reply_sender_username_match_is_case_insensitive() -> None:
+    replied = replace(GROUP, reply_to_sender_username="Airlie_Bot")
+
+    assert group_address(replied, "airlie_bot") == replied
+
+
 def test_a_command_a_tap_a_service_message_and_a_bot_pass_through_untouched() -> None:
     command = replace(GROUP, text="/help")
     tap = replace(GROUP, callback_data="approve:tok")
@@ -399,6 +405,21 @@ def test_a_name_with_no_words_is_not_a_question_but_a_photo_still_is() -> None:
     silent = replace(GROUP, text="", reply_to_sender_username="airlie_bot")
     assert group_address(silent, "airlie_bot") is None
     assert group_address(replace(silent, photo_file_id="p1"), "airlie_bot") is not None
+
+
+@pytest.mark.parametrize(
+    "attachment",
+    [
+        {"photo_file_id": "p1"},
+        {"voice_file_id": "v1"},
+        {"document_file_id": "d1"},
+    ],
+    ids=["photo", "voice", "document"],
+)
+def test_an_addressed_attachment_without_words_is_a_question(attachment: dict[str, str]) -> None:
+    addressed = replace(GROUP, text="@airlie_bot", **attachment)
+
+    assert group_address(addressed, "airlie_bot") == replace(addressed, text="")
 
 
 def test_an_unknown_username_answers_nothing_in_a_group() -> None:

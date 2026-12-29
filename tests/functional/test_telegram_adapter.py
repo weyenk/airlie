@@ -1749,10 +1749,25 @@ class TestDispatchedByKind:
         )
         assert bot.sent[0][1].startswith("airlie over telegram")
 
-    def test_a_mention_prefix_does_not_smuggle_a_private_command_into_a_group(self, tmp_path: Path) -> None:
-        # `@airlie_bot /where` is addressed, but once the mention is stripped it is a private-only
-        # command, so the group gets the refusal — not the locations listing.
+    @pytest.mark.parametrize("command", ["/link", "/where", "/repo", "/repos"])
+    def test_a_mention_prefix_does_not_smuggle_a_private_command_into_a_group(
+        self, tmp_path: Path, command: str
+    ) -> None:
+        class NoAirlie(TestDispatchedByKind._Airlie):
+            def __init__(self) -> None:
+                self.requests: list[tuple[str, str]] = []
+                self.turns: list[Any] = []
+
+            async def request(self, method, path, token, body=None):
+                self.requests.append((method, path))
+                return {}
+
+            async def stream(self, path, token, body):
+                self.turns.append(body)
+                yield {"type": "text-delta", "delta": "unexpected"}
+
         bot = TestDispatchedByKind._Bot()
+        airlie = NoAirlie()
         self._run(
             tmp_path,
             bot,
@@ -1760,11 +1775,14 @@ class TestDispatchedByKind:
                 "message": {
                     "from": {"id": 111},
                     "chat": {"id": -5, "type": "group"},
-                    "text": "@airlie_bot /where",
+                    "text": f"@airlie_bot {command}",
                 }
             },
+            airlie=airlie,
         )
         assert [text for _, text, _ in bot.sent] == ["That only works in a private chat with the bot."]
+        assert airlie.requests == []
+        assert airlie.turns == []
 
     def test_a_command_addressed_to_another_bot_is_left_alone(self, tmp_path: Path) -> None:
         bot = TestDispatchedByKind._Bot()
@@ -1779,6 +1797,34 @@ class TestDispatchedByKind:
                 }
             },
         )
+        assert bot.sent == []
+
+    def test_an_unknown_bot_username_drops_an_addressed_group_message(self, tmp_path: Path) -> None:
+        asked: list[str] = []
+
+        class RecordingAirlie(TestDispatchedByKind._Airlie):
+            async def stream(self, path, token, body):
+                asked.append(body["messages"][0]["parts"][0]["text"])
+                yield {"type": "text-delta", "delta": "hi"}
+
+        class UnknownNameBot(TestDispatchedByKind._Bot):
+            async def get_me(self):
+                return {"username": ""}
+
+        bot = UnknownNameBot()
+        self._run(
+            tmp_path,
+            bot,
+            {
+                "message": {
+                    "from": {"id": 111},
+                    "chat": {"id": -5, "type": "group"},
+                    "text": "@airlie_bot what's for dinner",
+                }
+            },
+            airlie=RecordingAirlie(),
+        )
+        assert asked == []
         assert bot.sent == []
 
     def test_a_repository_task_has_no_preview(self, tmp_path: Path) -> None:
@@ -1882,6 +1928,50 @@ class TestDispatchedByKind:
         finally:
             state.close()
         assert account is not None and account.airlie_user_id == "u-peer"
+
+    def test_an_allowed_bot_cannot_link_through_another_bots_suffix(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from airlie.config.schema import TelegramBot2BotSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        class LinkAirlie(TestDispatchedByKind._Airlie):
+            def __init__(self) -> None:
+                self.requests: list[tuple[str, str]] = []
+
+            async def request(self, method, path, token, body=None):
+                self.requests.append((method, path))
+                return {"user": {"id": "u-peer", "name": "peer"}, "token": "peer-token"}
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        airlie = LinkAirlie()
+        handler = Handler(
+            bot=TestDispatchedByKind._Bot(),
+            airlie=airlie,
+            store=state,
+            provisioned={"333": "u-peer"},
+            telegram_cfg=PLAIN.model_copy(update={"bot2bot": TelegramBot2BotSpec(allowed_bots=["peer_bot"])}),
+        )
+        parsed = parse_update(
+            {
+                "message": {
+                    "from": {"id": 333, "is_bot": True, "username": "peer_bot"},
+                    "chat": {"id": -5, "type": "group"},
+                    "text": "/link@other_bot code",
+                    "message_id": 1,
+                }
+            }
+        )
+        assert parsed is not None
+        try:
+            asyncio.run(handler.handle(parsed))
+            account = state.account("333")
+        finally:
+            state.close()
+        assert account is None
+        assert airlie.requests == []
 
     @pytest.mark.parametrize("topic", [0, 9, 4242])
     def test_an_approval_tap_resumes_the_turn_it_was_asked_in(self, tmp_path: Path, topic: int) -> None:
