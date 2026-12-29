@@ -39,6 +39,33 @@ steps:
       # The step edits this compose file and recreates only the airlie service.
       - /volume1/Docker/airlie-preview:/volume1/Docker/airlie-preview
 
+  # Push the exact image that was built and deployed to preview to GHCR, tagged
+  # with the PR head SHA. This is the image that will be promoted to prod — the
+  # prod pipeline pulls this tag instead of rebuilding. The registry name and
+  # token are secrets so no real endpoint sits in git.
+  - name: push-image
+    image: docker:cli
+    depends_on: [deploy-preview]
+    environment:
+      RELEASE_REGISTRY:
+        from_secret: release_registry
+      REGISTRY_TOKEN:
+        from_secret: registry_token
+    commands:
+      # Fail closed on a missing secret: publishing nothing silently is the worst outcome.
+      # Quoted as one YAML scalar: a bare ": " mid-scalar would split the command into a mapping.
+      - 'test -n "$RELEASE_REGISTRY" && test -n "$REGISTRY_TOKEN" || { echo "push-image: release_registry / registry_token secrets missing; image not published" >&2; exit 1; }'
+      # Bare $NAME and $(...) only: brace-form variables are envsubst'd away at compile time.
+      - SRC_TAG=$(cat .preview-tag)
+      - SHA8=$(printf '%s' "$CI_COMMIT_SHA" | cut -c1-8)
+      - REG_HOST=$(printf '%s' "$RELEASE_REGISTRY" | cut -d/ -f1)
+      - printf '%s' "$REGISTRY_TOKEN" | docker login "$REG_HOST" -u "$CI_REPO_OWNER" --password-stdin
+      - docker tag "$SRC_TAG" "$RELEASE_REGISTRY:$SHA8"
+      - docker push "$RELEASE_REGISTRY:$SHA8"
+      - echo "published $RELEASE_REGISTRY:$SHA8 for promotion to prod"
+    volumes:
+      - *docker-sock
+
 depends_on:
   - ci
 
