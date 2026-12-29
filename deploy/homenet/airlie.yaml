@@ -201,15 +201,19 @@ chat:
 # The Postgres service in this stack's docker-compose.yml holds it; the DSN arrives as the
 # AIRLIE_COMPANION_DSN stack Env entry, never a value in this file. Telegram is one front end
 # for it — identity rows bind (channel, external id) to an airlie person; memory rows are each
-# person's own opaque payloads. Disabled (the default) until a DSN exists, so this enables it only
-# because the stack guarantees one.
+# person's own opaque payloads; knowledge rows are their durable facts, which the digest writes
+# after each plain turn and recall searches (docs/integrations/companion-memory.md). Disabled
+# (the default) until a DSN exists, so this enables it only because the stack guarantees one.
 companion:
   enabled: true
   # The model name is deployment-specific but not a secret, so it lives here rather than as a code
   # default. base_url is an endpoint and never belongs in git: set it on the box in the local config
-  # override (airlie.local.yaml), pointing at the Studio's oMLX.
+  # override (airlie.local.yaml), pointing at the Studio's oMLX. The key is the engine's: oMLX wants
+  # the same Bearer as the chat endpoint (probed 2026-12-28), so api_key_env names the env the stack
+  # Env already carries.
   embeddings:
     model: Embedded
+    api_key_env: AIRLIE_WORKFLOW_API_KEY
 
 # ---- Telegram -------------------------------------------------------------------------------------------------------
 # Read by the stack's `telegram` service (docs/integrations/telegram.md), which is a separate container

@@ -65,7 +65,12 @@ An account that is not listed is told it is not provisioned and goes no further.
 the companion store (`identities`, `channel="telegram"`), and from then on the store answers who
 the account acts as — so the row can be removed from `telegram.users` without breaking re-links.
 The 0600 SQLite file still holds the per-user credential, turns, approvals and chat rows; only
-identity (and later, memory) lives in Postgres. `/unlink` removes the identity row too.
+identity (and memory) lives in Postgres. `/unlink` removes the identity row too.
+
+The same store carries the memory surface: a linked person's plain-chat turns — Telegram DMs
+included, they run through serve's chat — are digested into their durable knowledge after each
+turn, and the chat's `recall`/`remember` tools read and write it. See
+[`companion-memory.md`](companion-memory.md).
 
 ### 3. Link the account to its person
 
