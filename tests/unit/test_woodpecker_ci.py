@@ -106,24 +106,40 @@ def test_deploy_workflows_gate_on_branch_not_a_variable() -> None:
         assert "DEPLOY_TARGET" not in (ROOT / ".woodpecker" / name).read_text()
 
 
-def test_prod_publishes_the_built_image_to_the_release_registry() -> None:
-    # The handbuild tag only lives on the NAS daemon; the registry copy is what
-    # Portainer, a customer install or anything else can pull. It pushes exactly
-    # the tag build wrote, both secrets fail closed, and the registry reference
-    # stays a secret so no real endpoint is in git (the old GitHub release
-    # job's split: release_registry variable, REGISTRY_* secrets).
+def test_prod_pulls_the_promoted_image_from_the_release_registry() -> None:
+    # The build-once promotion flow: the PR's preview pipeline builds and pushes
+    # the image to GHCR; prod pulls that same image instead of rebuilding. The
+    # promote SHA is passed from trigger.py via the promote.sha file. Both
+    # secrets fail closed, and the registry reference stays a secret so no real
+    # endpoint is in git.
     steps = {s["name"]: s for s in _steps("prod.yml")}
+    pull = steps["pull-and-tag"]
+    assert pull["image"] == "docker:cli"
+    assert "/var/run/docker.sock:/var/run/docker.sock" in pull["volumes"]
+    assert pull["environment"]["RELEASE_REGISTRY"]["from_secret"] == "release_registry"
+    assert pull["environment"]["REGISTRY_TOKEN"]["from_secret"] == "registry_token"
+    assert any("promote.sha" in cmd for cmd in pull["commands"])
+    assert any(".prod-tag" in cmd for cmd in pull["commands"])
+    assert any('docker pull "$RELEASE_REGISTRY:$PROMOTE_SHA"' in cmd for cmd in pull["commands"])
+    assert any("docker tag" in cmd for cmd in pull["commands"])
+    assert "ghcr.io" not in (ROOT / ".woodpecker" / "prod.yml").read_text()
+
+
+def test_preview_pushes_the_built_image_to_the_release_registry() -> None:
+    # The build-once promotion flow: preview builds the image, deploys it to
+    # airlie-preview, then pushes it to GHCR tagged with the PR head SHA. This
+    # is the image that will be promoted to prod. Both secrets fail closed.
+    steps = {s["name"]: s for s in _steps("preview.yml")}
     push = steps["push-image"]
-    assert push["depends_on"] == ["build"]
+    assert push["depends_on"] == ["deploy-preview"]
     assert push["image"] == "docker:cli"
     assert "/var/run/docker.sock:/var/run/docker.sock" in push["volumes"]
     assert push["environment"]["RELEASE_REGISTRY"]["from_secret"] == "release_registry"
     assert push["environment"]["REGISTRY_TOKEN"]["from_secret"] == "registry_token"
-    assert any(".prod-tag" in cmd for cmd in push["commands"])
-    assert 'docker push "$RELEASE_REGISTRY:$SHA8"' in push["commands"]
-    assert 'docker push "$RELEASE_REGISTRY:latest"' in push["commands"]
+    assert any(".preview-tag" in cmd for cmd in push["commands"])
+    assert any('docker push "$RELEASE_REGISTRY:$SHA8"' in cmd for cmd in push["commands"])
     assert any("exit 1" in cmd for cmd in push["commands"])
-    assert "ghcr.io" not in (ROOT / ".woodpecker" / "prod.yml").read_text()
+    assert "ghcr.io" not in (ROOT / ".woodpecker" / "preview.yml").read_text()
 
 
 def test_no_step_overrides_the_generated_entrypoint() -> None:

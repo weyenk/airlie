@@ -8,11 +8,17 @@ a small outbound trigger starts Woodpecker manual pipelines.
 push to a PR branch -> trigger polls GitHub -> manual pipeline on the branch
   -> preview.yml matches (CI_COMMIT_BRANCH != "main")
   -> build airlie-handbuild-<sha8> -> deploy to airlie-preview (:18091)
+     -> push <registry>:<sha8> to GHCR (for promotion)
 merge to main       -> trigger polls GitHub -> manual pipeline on main
   -> prod.yml matches (CI_COMMIT_BRANCH == "main")
-  -> build airlie-handbuild-<sha8> -> publish <registry>:<sha8> + :latest
+  -> pull <registry>:<sha8> from GHCR (no rebuild)
      -> deploy Portainer stack 16 (:18090)
 ```
+
+The build-once promotion flow: the image is built once during the PR's
+preview pipeline, pushed to GHCR, and then that same image is pulled and
+deployed to prod — no rebuild on main. The trigger.py tracks which PR head
+SHA was last preview-tested and writes it to a file the prod pipeline reads.
 
 The branch is the gate, not a variable: the same manual pipeline can be
 started by hand from the Woodpecker UI (pick the branch, leave the workflow
@@ -31,7 +37,7 @@ not in the pipeline, which would skip the gate entirely.
 | `trigger.Dockerfile` | Python image for the trigger. |
 | `deploy.py` | Preview/prod deploy steps used by `.woodpecker/*.yml` (Portainer API for prod, compose swap for preview). |
 | `.woodpecker/ci.yml` | The test gate, migrated from `.github/workflows/pipeline.yml`: static checks, web/hub gates, test-image layers, and e2e. |
-| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + branch (`!= "main"` / `== "main"` via `CI_COMMIT_BRANCH`), and `depends_on: [ci]` so a deploy starts only after the gate is green. Prod additionally publishes its built image to the release registry (`:<sha8>` + `:latest`, secrets `release_registry` + `registry_token`) beside deploying it. |
+| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + branch (`!= "main"` / `== "main"` via `CI_COMMIT_BRANCH`), and `depends_on: [ci]` so a deploy starts only after the gate is green. Preview builds the image, deploys to airlie-preview, then pushes it to GHCR (`:<sha8>`, secrets `release_registry` + `registry_token`). Prod pulls that same image from GHCR (no rebuild) and deploys it to Portainer stack 16. |
 
 ## One-time setup (operator)
 
@@ -67,14 +73,16 @@ not in the pipeline, which would skip the gate entirely.
    prod deploy step. The agent also needs the Docker socket — root-equivalent,
    same trade-off as the old poller.
 5. Create repo secrets `release_registry` and `registry_token` the same way
-   (`--event manual`), used by the prod `push-image` step. `release_registry`
-   is the full image reference operators pull (the GHCR path for this repo —
-   a secret on purpose, so no real endpoint sits in git); `registry_token` is
-   a GitHub token with `write:packages` (a classic PAT, or a fine-grained one
-   with Packages write on this repo). The step logs in as `CI_REPO_OWNER`.
-   GHCR creates the package **private** on the first push: make it public
-   afterwards (package page -> Package Settings -> Change visibility) if it
-   should be pullable without credentials.
+   (`--event manual`), used by both the preview `push-image` step (which
+   publishes the built image to GHCR) and the prod `pull-and-tag` step (which
+   pulls that same image for deployment). `release_registry` is the full image
+   reference operators pull (the GHCR path for this repo — a secret on purpose,
+   so no real endpoint sits in git); `registry_token` is a GitHub token with
+   `write:packages` (a classic PAT, or a fine-grained one with Packages write
+   on this repo). The steps log in as `CI_REPO_OWNER`. GHCR creates the package
+   **private** on the first push: make it public afterwards (package page ->
+   Package Settings -> Change visibility) if it should be pullable without
+   credentials.
 
 ## Safety
 
@@ -86,9 +94,7 @@ not in the pipeline, which would skip the gate entirely.
   triggers retry on the next poll. It never deploys anything itself.
 - The old `deploy/nas-poller/` flow is retired once Woodpecker passes a
   preview smoke test; until then prod stays on the last known-good image.
-- The GitHub release-publishing job in `.github/workflows/pipeline.yml` is
-  not migrated: prod.yml builds the handbuild image, publishes it to the
-  release registry (`:<sha8>` + `:latest`), and deploys it via Portainer.
-  The feed documents and the two-push digest bake stay behind — the image
-  self-reports no digest, which is what every handbuild already does. The
-  test gate is.
+- The build-once promotion flow relies on trigger.py tracking the last
+  preview-tested PR head SHA and writing it to a file the prod pipeline reads.
+  If the file is missing or stale, the prod pipeline will fail to pull the
+  image — this is intentional (fail closed, not deploy the wrong image).

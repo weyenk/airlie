@@ -12,6 +12,12 @@ The branch alone picks the deploy workflow: ``.woodpecker/prod.yml`` matches
 only ``CI_COMMIT_BRANCH == "main"`` and ``preview.yml`` only non-main branches,
 so no variable needs to be sent (and none can spoof a prod deploy).
 
+For the build-once promotion flow, the trigger also tracks which PR head SHA
+was last triggered for each branch. When main advances, the trigger writes the
+promote SHA (the PR head SHA that was preview-tested) to a file that the prod
+pipeline can read. This lets prod pull the exact image that passed preview
+testing instead of rebuilding.
+
 The Woodpecker server still needs a GitHub OAuth app (user-created) and the
 repo synced once via the UI; the trigger only needs a Woodpecker personal
 access token. It resolves Woodpecker's internal repo id from the GitHub
@@ -43,6 +49,10 @@ _repo_id_cache: int | None = None
 POLL_INTERVAL_S = int(os.environ.get("POLL_INTERVAL_S", "60"))
 STATE_DIR = Path(os.environ.get("STATE_DIR", "/state"))
 STATE_FILE = "trigger-state.json"
+# The promote SHA file lives in the Woodpecker data volume, which is
+# bind-mounted into step containers. The prod pipeline reads this to know
+# which PR head SHA to pull from GHCR.
+PROMOTE_SHA_FILE = Path(os.environ.get("PROMOTE_SHA_FILE", "/data/promote.sha"))
 
 
 def log(message: str) -> None:
@@ -50,7 +60,7 @@ def log(message: str) -> None:
 
 
 def default_state() -> dict[str, Any]:
-    return {"main_sha": None, "prs": {}}
+    return {"main_sha": None, "prs": {}, "last_promote_sha": None}
 
 
 def load_state(path: Path) -> dict[str, Any]:
@@ -213,10 +223,31 @@ def woodpecker_trigger(branch: str) -> bool:
     return True
 
 
+def write_promote_sha(state: dict[str, Any]) -> None:
+    """Write the promote SHA (the PR head SHA that was preview-tested) to the file
+    that the prod pipeline reads. This is the SHA8 of the image in GHCR."""
+    promote_sha = state.get("last_promote_sha")
+    if not promote_sha:
+        return
+    try:
+        PROMOTE_SHA_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PROMOTE_SHA_FILE.write_text(promote_sha, encoding="utf-8")
+        log(f"wrote promote SHA {promote_sha} to {PROMOTE_SHA_FILE}")
+    except OSError as error:
+        log(f"failed to write promote SHA file: {error}")
+
+
 def poll_once(state_path: Path) -> None:
     state = load_state(state_path)
     main_sha = parse_main_sha(github_get("/commits/main"))
     prs = parse_pr_heads(github_get("/pulls?state=open&per_page=30"))
+
+    # Track the last PR head SHA that was triggered. When a PR is merged and
+    # main advances, this is the image the prod pipeline should pull from GHCR.
+    for trigger in decide_triggers(state, main_sha, prs):
+        if trigger["kind"] == "pr":
+            state["last_promote_sha"] = trigger["sha"][:8]
+
     for trigger in decide_triggers(state, main_sha, prs):
         if woodpecker_trigger(trigger["branch"]):
             state = record_triggered(state, trigger)
@@ -224,6 +255,10 @@ def poll_once(state_path: Path) -> None:
             log(f"triggered {trigger['kind']} pipeline for {trigger['branch']} ({trigger['sha'][:8]})")
         else:
             log(f"trigger failed for {trigger['branch']}; will retry next poll")
+
+    # If main advanced, write the promote SHA for the prod pipeline to read.
+    if main_sha != state.get("main_sha"):
+        write_promote_sha(state)
 
 
 def main() -> int:
