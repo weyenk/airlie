@@ -73,6 +73,7 @@ def _message_fields(message: dict[str, Any]) -> dict[str, Any]:
         "reply_to_message_id": int(replied.get("message_id", 0) or 0),
         "via_bot": str((message.get("via_bot") or {}).get("username", "")),
         "reply_to_text": str(replied.get("text") or replied.get("caption") or ""),
+        "reply_to_sender_username": str((replied.get("from") or {}).get("username", "")),
         "message_id": int(message.get("message_id") or 0),
         "business_connection_id": str(message.get("business_connection_id", "")),
     }

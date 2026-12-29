@@ -170,6 +170,16 @@ class EmbeddingRequest:
     input: str | list[str]
     model: str
     encoding_format: Literal["float", "base64"] = "float"
+
+    base_url: str = ""
+    """The engine's OpenAI-compatible root, e.g. ``http://engine:8000/v1``. It travels on the
+    request for the same reason ``TranscriptionRequest.base_url`` does: ``airlie.media.providers``
+    registers one adapter per provider name at import time, so an instance cannot carry a
+    per-deployment endpoint."""
+
+    api_key: str = ""
+    """Bearer credential for ``base_url``; empty sends no Authorization header."""
+
     request_id: str = field(default_factory=lambda: "")
 
 

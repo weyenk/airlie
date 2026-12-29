@@ -1110,6 +1110,141 @@ def bench_models(
     print(render_table(all_results))
 
 
+@bench_app.command("skill-eval")
+def bench_skill_eval(
+    skill_dir: Annotated[Path, typer.Argument(help="skill directory (SKILL.md + evals/evals.json)")],
+    workspace: Annotated[
+        Path | None, typer.Option(help="workspace root (default docs/bench/skill-evals/<skill>)")
+    ] = None,
+    iteration: Annotated[
+        int | None, typer.Option(help="iteration number (default: the next free one)")
+    ] = None,
+    only: Annotated[str | None, typer.Option(help="comma-separated eval ids to run (default: all)")] = None,
+    role: Annotated[str, typer.Option(help="role whose model/sampling runs the eval")] = "architect",
+    judge_role: Annotated[str, typer.Option(help="role that grades the assertions")] = "judge",
+    no_run: Annotated[
+        bool, typer.Option(help="grade and aggregate an existing iteration without running")
+    ] = False,
+    no_grade: Annotated[
+        bool, typer.Option(help="run only; grade after the assertions are written (--no-run to regrade)")
+    ] = False,
+    force: Annotated[bool, typer.Option(help="redo runs and grading that already exist")] = False,
+    config: ConfigOpt = None,
+) -> None:
+    """One eval iteration through the seam: with/without runs, graded assertions, benchmark delta."""
+    import asyncio
+    import json
+
+    from airlie.bench.skill_eval import (
+        SkillEvalError,
+        aggregate,
+        grade_iteration,
+        latest_iteration,
+        load_evals,
+        load_skill,
+        next_iteration,
+        render,
+        run_iteration,
+        slugify,
+    )
+    from airlie.engine.types import EngineError
+
+    cfg = _load(config)
+    for name in (role, judge_role):
+        if name not in cfg.roles:
+            err.print(f"[red]unknown role '{name}'[/red]")
+            raise typer.Exit(1)
+        try:
+            cfg.engine_for_role(name)
+        except KeyError as e:
+            err.print(f"[red]role '{name}': model {e.args[0]} is served by no engine[/red]")
+            raise typer.Exit(1) from None
+    try:
+        skill = load_skill(skill_dir.resolve())
+        cases = load_evals(skill.dir)
+    except SkillEvalError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
+    if only:
+        try:
+            wanted = {int(x.strip()) for x in only.split(",") if x.strip()}
+        except ValueError:
+            err.print(f"[red]--only takes eval ids, e.g. 1,2 (got '{only}')[/red]")
+            raise typer.Exit(1) from None
+        cases = [c for c in cases if c.id in wanted]
+        if unknown := sorted(wanted - {c.id for c in cases}):
+            err.print(f"[red]no eval with id {unknown}[/red]")
+            raise typer.Exit(1)
+    if not cases:
+        err.print("[red]no evals to run[/red]")
+        raise typer.Exit(1)
+    if no_run and no_grade:
+        err.print("[red]--no-run and --no-grade together do nothing[/red]")
+        raise typer.Exit(1)
+    ws = (workspace or Path("docs/bench/skill-evals") / slugify(skill.name)).resolve()
+    if iteration is not None:
+        iter_n = iteration
+    elif no_run:
+        # grading an existing iteration means the latest one, not the next free number
+        if (latest := latest_iteration(ws)) is None:
+            err.print(f"[red]no iteration to grade in {ws}[/red]")
+            raise typer.Exit(1)
+        iter_n = latest
+    else:
+        iter_n = next_iteration(ws)
+    iter_dir = ws / f"iteration-{iter_n}"
+    if no_run and not iter_dir.is_dir():
+        err.print(f"[red]no iteration at {iter_dir}[/red]")
+        raise typer.Exit(1)
+    run_spec, judge_spec = cfg.roles[role], cfg.roles[judge_role]
+    run_engine, judge_engine = cfg.engine_for_role(role), cfg.engine_for_role(judge_role)
+    console.print(
+        f"skill eval [bold]{skill.name}[/bold] → {iter_dir} "
+        f"(role={role}, judge={judge_role}, {len(cases)} evals)"
+    )
+    try:
+        if not no_run:
+            ran = asyncio.run(
+                run_iteration(
+                    _http_engine(cfg, run_engine),
+                    skill,
+                    cases,
+                    iter_dir=iter_dir,
+                    role=role,
+                    sampling=run_spec.sampling,
+                    max_tokens=run_spec.max_tokens,
+                    force=force,
+                )
+            )
+            console.print(f"ran {len(ran)} arm(s)")
+        if no_grade:
+            # nothing was graded: a benchmark written now would claim pass 0.00 for ungraded assertions
+            console.print("[yellow]no grading — benchmark.json comes with --no-run[/yellow]")
+            return
+        graded = asyncio.run(
+            grade_iteration(
+                _http_engine(cfg, judge_engine),
+                cases,
+                iter_dir=iter_dir,
+                judge_role=judge_role,
+                sampling=judge_spec.sampling,
+                force=force,
+            )
+        )
+        console.print(f"graded {len(graded)} arm(s)")
+    except (EngineError, SkillEvalError) as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
+    try:
+        benchmark = aggregate(iter_dir, cases)
+    except SkillEvalError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
+    iter_dir.mkdir(parents=True, exist_ok=True)
+    (iter_dir / "benchmark.json").write_text(json.dumps(benchmark, indent=1))
+    print(render(skill, iter_n, benchmark, iter_dir))
+
+
 # ---- run / eval ----
 
 

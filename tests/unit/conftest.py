@@ -33,17 +33,19 @@ collect_ignore = [] if HAS_MLX else list(MAC_ONLY)
 
 QUARANTINE_FILE = Path(__file__).with_name("quarantine.toml")
 """The unit tests kept out of the default run until someone reviews them: each one took over 500 ms
-(`slow: <ms>`) or depends on the real clock (`clock: <why>`). An entry is a node id without its parameters
-(every case of it), one parametrized case, or a whole file. `task test:quarantine` runs only them;
+(`slow: <ms>`), is only over budget under `-n auto` contention (`flaky: <why>`), or depends on
+the real clock (`clock: <why>`). An entry is a node id without its parameters (every case of it), one
+parametrized case, or a whole file. `task test:quarantine` runs only them;
 `--quarantined include` (or AIRLIE_RUN_QUARANTINED=1) runs them with the rest. mutmut runs pytest with this
 conftest, so its stats run and its mutants skip them too: code only a quarantined test reaches has no mutation
 coverage until it is released. To release one, make it fast and clock-free, then delete its line."""
-QUARANTINE_TAGS = ("slow:", "clock:", "unknown:")
+QUARANTINE_TAGS = ("slow:", "flaky:", "clock:", "unknown:")
 
 
 def load_quarantine(path: Path = QUARANTINE_FILE) -> dict[str, str]:
     """{node id or file: reason};
     a reason that is not `slow: ...`,
+    `flaky: ...`,
     `unknown: ...`
     or `clock: ...` is an error."""
     import tomllib
@@ -52,7 +54,7 @@ def load_quarantine(path: Path = QUARANTINE_FILE) -> dict[str, str]:
     bad = [k for k, why in entries.items() if not str(why).startswith(QUARANTINE_TAGS)]
     if bad:
         raise pytest.UsageError(
-            f"{path.name}: a reason must start with slow:, unknown: or clock: ({', '.join(bad)})"
+            f"{path.name}: a reason must start with slow:, flaky:, unknown: or clock: ({', '.join(bad)})"
         )
     return entries
 
@@ -236,7 +238,8 @@ def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pyte
         for nodeid, seconds in slow:
             terminalreporter.write_line(f"{seconds * 1000:8.0f} ms  {nodeid}")
         terminalreporter.write_line(
-            "make each one faster, or quarantine it in tests/unit/quarantine.toml with a `slow: <ms>` reason"
+            "make each one faster, or quarantine it in tests/unit/quarantine.toml with a `slow: <ms>` "
+            "reason — `flaky:` if it is only over under `-n auto` contention"
         )
 
 

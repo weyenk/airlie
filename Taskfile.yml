@@ -452,6 +452,11 @@ tasks:
     cmds:
       - '{{.RUN}} airlie bench trace-diff {{.CLI_ARGS}}'
 
+  bench:skill-eval:
+    desc: "One eval iteration for a SKILL.md skill through the Engine seam: with/without runs, LLM-graded assertions, benchmark delta (task bench:skill-eval -- <skill-dir> [--only 1,2] [--no-grade] [--no-run] [--force]); needs the engine; docs/bench/README.md, Skill evals"
+    cmds:
+      - '{{.RUN}} airlie bench skill-eval {{.CLI_ARGS}}'
+
   bench:compare:
     desc: "Per-cell deltas between two saved bench JSON files (task bench:compare -- a.json b.json)"
     cmds:

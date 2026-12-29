@@ -172,10 +172,39 @@ every message. A 5xx keeps the pick, since that refusal is serve's to retry.
 
 A person links, chooses a repository and answers approvals only in a private chat with the bot. In a
 group those commands and buttons are refused, and a tool that needs approval there says so without
-naming the command. Plain chat, topics, guest and inline answers, and allowed peer bots (which link
-themselves where they speak) work in groups as described below. A repository task has no streamed
-preview, because a preview would show its output. Choosing another repository or place, or `/chat`,
-leaves the repository chat; the next message starts a new one.
+naming the command. A repository task has no streamed preview, because a preview would show its output.
+Choosing another repository or place, or `/chat`, leaves the repository chat; the next message starts
+a new one.
+
+## What a group hears
+
+A group is a room where people talk to each other, so a group message is answered only when it is aimed
+at the bot: an **@mention** of its username, or a **reply to one of its own messages**. The mention is
+taken out of the text before the turn runs, so `@airlie_bot what's for dinner` asks about dinner.
+Everything else is dropped **in silence** — a refusal would itself be a reply into the conversation.
+`group_address` in `handler.py` is the whole rule.
+
+These still get through with no address, because a route of their own already decides for each: a
+**command** (`/help`, `/agents`, …), a **callback tap**, a forum **topic service message**, and a
+message from an **allowed peer bot** (bot-to-bot links itself where it speaks). Guest and inline
+answers are separate paths and are untouched by this. A message that only names the bot, carrying no
+words and no photo, voice note or document, is not a question and gets no answer.
+
+This is the adapter's own rule, applied to whatever Telegram delivers. BotFather's privacy mode is a
+separate filter applied before delivery, so the two compose rather than compete: with it on, Telegram
+withholds most group messages and the adapter's rule rarely matters; with it off — or with the bot an
+admin of the group — the adapter's rule is the only thing keeping it out of the conversation. A group
+whose `getMe` username cannot be read is answered with nothing at all, since no message can then be
+told as addressed to the bot; the warning is in the adapter log.
+
+**The adapter keeps no archive of what it hears.** `telegram.sqlite` holds accounts, the chat→thread
+mapping, pending approvals and confirmations, in-flight turn locks, topic rows and the bot-to-bot
+guards; the only per-message row is `bot2bot_seen`, which stores a chat id, a message id and a
+timestamp and no text. A message the gate drops is written down nowhere, and a message it answers
+enters only the airlie thread that answered it. There is therefore no way for the bot to search a
+group's older messages, and the gate does not change that — the text was never stored. One thing the
+gate does not touch: a human message still breaks any bot-to-bot chain running in the chat, addressed
+or not, because the chain is about the room and not the reply.
 
 ## Streaming replies
 
