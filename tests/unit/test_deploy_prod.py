@@ -380,3 +380,23 @@ def test_an_adapter_that_cannot_be_recreated_does_not_undo_a_healthy_serve(
 
     assert box.image == NEW
     assert "airlie-telegram is not running" in capsys.readouterr().err
+
+
+def test_the_default_stack_directory_is_the_portainer_project_directory() -> None:
+    assert dp.STACK_DIR == "/volume1/Docker/PortainerCE/data/compose/16"
+
+
+def test_stack_dir_override_is_used_for_compose_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    box = Box()
+    monkeypatch.setattr(dp, "ssh", box)
+    monkeypatch.setattr(dp, "wait_healthy", lambda host, key: dp.health_ok(host, key))
+    monkeypatch.setattr(dp.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        dp.sys,
+        "argv",
+        ["deploy_prod.py", "--digest", GOOD, "--stack-dir", "/custom"],
+    )
+
+    assert dp.main() == 0
+    assert box.commands[0] == "cd /custom && docker compose config --services"
+    assert "cd /custom && docker compose up -d --no-deps airlie" in box.commands

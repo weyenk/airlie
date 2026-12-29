@@ -16,6 +16,8 @@ equidistant from everything else, so hybrid search would silently rank by noise.
 from __future__ import annotations
 
 import base64
+import binascii
+import math
 import struct
 from typing import Any
 
@@ -53,19 +55,26 @@ def _embeddings_url(base_url: str) -> str:
 
 def _decode_base64(raw: str) -> list[float]:
     """One ``base64`` embedding: OpenAI packs each as little-endian float32."""
-    data = base64.b64decode(raw)
+    try:
+        data = base64.b64decode(raw)
+    except binascii.Error as e:
+        raise UnusableReply(f"a base64 embedding is not valid base64: {e}") from e
     if len(data) % 4:
         raise UnusableReply(f"a base64 embedding decoded to {len(data)} bytes, not a whole number of floats")
-    return list(struct.unpack(f"<{len(data) // 4}f", data))
+    vector = list(struct.unpack(f"<{len(data) // 4}f", data))
+    if not all(math.isfinite(x) for x in vector):
+        raise UnusableReply("a base64 embedding carries a non-finite value")
+    return vector
 
 
 def _result_of(response: httpx.Response, req: EmbeddingRequest) -> EmbeddingResult:
     """The vectors out of the reply, in input order.
 
     ``data`` is not ordered by the server, so each row's ``index`` decides placement: trusting arrival
-    order would pair a vector with the wrong input and no error would surface. A row that is not a list
-    of numbers is refused rather than coerced — a truncated vector stored as memory is worse than a
-    refused call."""
+    order would pair a vector with the wrong input and no error would surface. The reply must carry
+    exactly one row per input — a truncated or extra row is refused, and a row that is not a list of
+    finite numbers is refused rather than coerced, because a truncated or NaN vector stored as memory
+    is worse than a refused call."""
     body: Any
     try:
         body = response.json()
@@ -76,12 +85,13 @@ def _result_of(response: httpx.Response, req: EmbeddingRequest) -> EmbeddingResu
     rows = body.get("data")
     if not isinstance(rows, list) or not rows:
         raise UnusableReply("the engine returned no embeddings")
-    ordered: list[list[float]] = [[] for _ in rows]
+    n_inputs = len(req.input) if isinstance(req.input, list) else 1
+    ordered: list[list[float]] = [[] for _ in range(n_inputs)]
     for row in rows:
         if not isinstance(row, dict):
             raise UnusableReply("an embeddings row is not an object")
         index = row.get("index")
-        if not isinstance(index, int) or not 0 <= index < len(ordered):
+        if not isinstance(index, int) or not 0 <= index < n_inputs:
             raise UnusableReply(f"an embeddings row carries an unusable index: {index!r}")
         value = row.get("embedding")
         if req.encoding_format == "base64":
@@ -91,7 +101,10 @@ def _result_of(response: httpx.Response, req: EmbeddingRequest) -> EmbeddingResu
         else:
             if not isinstance(value, list) or not all(isinstance(x, (int, float)) for x in value):
                 raise UnusableReply("an embedding row is not a list of numbers")
-            ordered[index] = [float(x) for x in value]
+            vector = [float(x) for x in value]
+            if not all(math.isfinite(x) for x in vector):
+                raise UnusableReply("an embedding row carries a non-finite value")
+            ordered[index] = vector
     if any(not vector for vector in ordered):
         raise UnusableReply("the engine returned fewer embeddings than inputs")
     usage = body.get("usage")

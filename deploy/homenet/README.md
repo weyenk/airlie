@@ -27,6 +27,11 @@ reads `image.pull_digest` from it and deploys that digest.
    `/volume1/Docker/airlie/`. Put `docker-compose.yml` and `airlie.yaml` there, **and a copy of the
    release's `prompts/` directory beside them** — the wheel carries neither config nor prompts, both
    services bind-mount `./prompts`, and config load refuses a role whose prompt file is missing.
+   Also create `airlie.local.yaml` beside them: both services bind-mount it read-only, and config
+   load deep-merges it over `airlie.yaml`. It carries the per-box values that never go in git —
+   today, `companion.embeddings.base_url`, the engine's LAN address. Create it before the first
+   `up`; if it is missing, Docker bind-mounts the path as a directory and the loader skips it, so
+   the override simply is not there.
 2. **Register the stack in Portainer** as a standalone stack pointing at that directory, or load it
    with `docker compose up -d` from a host shell.
 3. **Set the stack Env entries** in Portainer. Portainer CE writes them to `stack.env` beside the
@@ -61,13 +66,18 @@ reads `image.pull_digest` from it and deploys that digest.
      `postgresql://airlie:<password>@companion:5432/airlie_companion`. The password in the URI must
      be percent-encoded if it contains URI-special characters — a raw `@`, `/` or `%` makes libpq
      misparse the host; an alphanumeric password pastes as-is. Unset or empty with
-     `companion.enabled: true` is a startup error for whatever opens the store.
+     `companion.enabled: true` is a startup error for whatever opens the store. The stack reads it
+     from `stack.env` through `env_file`; there is deliberately **no** `${AIRLIE_COMPANION_DSN}`
+     passthrough under `environment:` — compose would interpolate that blank when `.env` lacks the
+     variable, and `environment` overrides `env_file`, blanking the real DSN.
 
    **Keep a `.env` beside the compose file with the same entries** (`chmod 600`).
    `scripts/deploy_prod.py` runs `docker compose` over SSH in the stack's directory, and compose
    interpolates `${VAR}` from `.env` and the shell — never from Portainer's `stack.env`: a variable
    set only in Portainer is blank in every container the script recreates. Portainer's own copy is
-   `stack.env`, which the compose body reads through `env_file`.
+   `stack.env`, which the compose body reads through `env_file`. `AIRLIE_COMPANION_DSN` is the one
+   entry that needs no `.env` copy: with no passthrough to interpolate, `stack.env` reaches the
+   container whatever `.env` holds.
 
    The two `AIRLIE_WORKFLOW_*` entries are needed by the adapter container too, even though it never
    calls the engine: both containers load the same `airlie.yaml`, and an unexpanded `${VAR}` in an

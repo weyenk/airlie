@@ -39,6 +39,12 @@ def stack_config() -> dict[str, Any]:
     return yaml.safe_load((STACK / "airlie.yaml").read_text())  # type: ignore[no-any-return]
 
 
+def _has_dsn_source(service: dict[str, Any]) -> bool:
+    return "AIRLIE_COMPANION_DSN" in service.get("environment", {}) or "stack.env" in service.get(
+        "env_file", []
+    )
+
+
 def test_the_stack_runs_serve_the_adapter_and_companion_side_by_side() -> None:
     services = compose()["services"]
 
@@ -59,7 +65,7 @@ def test_companion_is_postgres_not_an_airlie_image_and_serves_serve() -> None:
     assert "depends_on" not in services["airlie"]
     # The password is a stack Env entry, never a literal in git.
     assert companion["environment"]["POSTGRES_PASSWORD"].startswith("${AIRLIE_COMPANION_PASSWORD:?")
-    assert "AIRLIE_COMPANION_DSN" in services["airlie"]["environment"]
+    assert _has_dsn_source(services["airlie"])
 
 
 def test_both_services_come_from_one_image_and_the_adapter_only_changes_the_command() -> None:
@@ -113,7 +119,7 @@ def test_the_stack_gives_the_adapter_its_own_bot_token_and_the_engine_vars_it_lo
 
     assert "AIRLIE_TELEGRAM_BOT_TOKEN" in adapter
     assert "AIRLIE_WORKFLOW_BASE_URL" in adapter
-    assert "AIRLIE_COMPANION_DSN" in adapter
+    assert _has_dsn_source(compose()["services"]["telegram"])
 
 
 def test_the_config_shipped_to_the_only_prod_environment_loads(
@@ -144,3 +150,36 @@ def test_voice_notes_ship_switched_off_because_no_endpoint_belongs_in_git() -> N
     # api_key_env is deliberately absent, which is how the documented default — the
     # AIRLIE_TELEGRAM_AUDIO_API_KEY Env entry — stays the thing that names the key.
     assert set(audio) == {"provider", "model", "base_url"}
+
+
+@pytest.mark.parametrize("service_name", ["airlie", "telegram"])
+def test_service_reads_stack_env_for_the_dsn(service_name: str) -> None:
+    service = compose()["services"][service_name]
+
+    assert service["env_file"] == ["stack.env"]
+    assert _has_dsn_source(service)
+
+
+@pytest.mark.parametrize("service_name", ["airlie", "telegram"])
+def test_stack_env_dsn_is_not_replaced_by_a_blank_environment_entry(service_name: str) -> None:
+    environment = compose()["services"][service_name].get("environment", {})
+
+    assert environment.get("AIRLIE_COMPANION_DSN") not in (
+        "",
+        "${AIRLIE_COMPANION_DSN}",
+        "${AIRLIE_COMPANION_DSN:-}",
+    )
+
+
+@pytest.mark.parametrize("service_name", ["airlie", "telegram"])
+def test_service_mounts_the_local_config_override(service_name: str) -> None:
+    service = compose()["services"][service_name]
+    expected = "./airlie.local.yaml:/etc/airlie/airlie.local.yaml:ro"
+
+    assert expected in service["volumes"]
+
+
+def test_homenet_embeddings_endpoint_is_left_to_the_local_override() -> None:
+    embeddings = stack_config()["companion"]["embeddings"]
+
+    assert embeddings == {"model": "Embedded"}
