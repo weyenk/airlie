@@ -109,3 +109,18 @@ async def test_base64_vectors_decode_as_little_endian_floats() -> None:
 
     result = await _engine(handler).embed(_request(input=["pasta"], encoding_format="base64"))
     assert result.embeddings == [[0.5, -0.25]]
+
+
+async def test_an_unconfigured_model_is_refused_before_any_call() -> None:
+    """The model is deployment config, not a code default: an empty one must not reach the wire, where
+    the engine's 400 would name models nobody configured."""
+    called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.1]}]})
+
+    with pytest.raises(UnusableReply, match="no embedding model configured"):
+        await _engine(handler).embed(_request(model=""))
+    assert not called

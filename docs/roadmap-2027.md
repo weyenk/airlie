@@ -336,6 +336,20 @@ the competitive scan: the owner asked for it on 2026-12-24.
 
 **Sizing:** L (8–12 days) once a preview channel exists; the channel is extra on top of that.
 
+### 3.8 Encrypt traffic between the NAS and the inference box
+
+**What:** today the NAS containers reach the Mac Studio's inference endpoint over plain HTTP on the LAN, so
+health exports, recalled memory and every stored note's text cross that segment unencrypted. The owner's
+decision on 2026-12-28 is to leave it open for now and revisit; the options then are Tailscale (WireGuard
+encrypts end to end — the containers would use the Studio's tailnet address, because they cannot resolve
+MagicDNS names) or TLS at the Studio with a pinned certificate. A host firewall restricting NAS→Studio to
+that one port is worth adding regardless of which is chosen.
+
+**Why it's Phase 3:** transport hardening, not a feature. The companion memory that makes it matter ships in
+the 2026-12 work, and the open-LAN risk was accepted knowingly for a home network.
+
+**Sizing:** S (1–2 days) once the choice is made.
+
 ---
 
 ## Recommended sequence

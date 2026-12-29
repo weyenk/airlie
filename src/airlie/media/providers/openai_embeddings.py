@@ -142,6 +142,10 @@ class OpenAIEmbeddingsEngine:
 
         A transport failure or a non-2xx answer raises as httpx raised it: the caller names the endpoint
         in its own message, so nothing is dressed up here."""
+        if not req.model.strip():
+            # The model is deployment-specific config, not a code default; posting an empty one would
+            # only earn an engine 400 that names models nobody configured.
+            raise UnusableReply("no embedding model configured: set companion.embeddings.model")
         data: dict[str, Any] = {
             "model": req.model,
             "input": req.input,

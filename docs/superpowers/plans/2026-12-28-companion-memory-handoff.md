@@ -53,7 +53,7 @@ authorized** (see §4).
 | 4 | Coverage = **all of a person's plain threads** (Telegram DMs and web plain chats). Repository chats excluded | user |
 | 5 | Embedding model = **EmbeddingGemma 2 at 768 dims**; fallback **BGE-M3**. Confirmed by research, not assumed | airlie-research, 2026-12-28 |
 | 6 | oMLX reachable from the NAS at a **stable LAN address** (router reservations on both homenet and the Mac Studio). The address goes in stack Env, **never in git** | user |
-| 7 | `apple-db`: **take it down**. Re-run the conversion/ingest against the new DB. The single `memory` row is *not* reproducible from the export — `scripts/migrate_apple_memory.py` copies those rows byte-for-byte; copy-or-drop is a separate call | user + airlie-architect nuance |
+| 7 | `apple-db`: **take it down**. Re-run the conversion/ingest against the new DB. The single `memory` row is **discarded** — owner's call 2026-12-28 ("nuke it"). It is not reproducible from the export, so `scripts/migrate_apple_memory.py` is **not** run | user |
 | 8 | **Groups deferred** to a follow-up. The recovered mention gate is group *routing*, not group memory | user |
 | 9 | **Portainer stays.** Kubernetes rejected: one NAS, three containers, one operator. Revisit only at multi-node/multi-tenant | user question; both agents agreed |
 | 10 | Deploy source of truth: **the repo leads, the box follows** | user |
@@ -133,6 +133,9 @@ depends on them.
   give the Studio a stable LAN IP every device on the segment can reach. **Pick one:** Tailscale on both ends, TLS at
   the Studio with a pinned CA, or a host firewall restricting NAS→Studio to one IP:port. If the risk is accepted,
   **write it down** — the current comment implies LAN-only is safe, and for medical data it is not.
+  **Owner's decision 2026-12-28: no Tailscale, leave the comms open for now, revisit in 2027.** The item is on
+  `docs/roadmap-2027.md` §3.8; until then the cleartext path is accepted, and a host firewall is the one
+  mitigation worth taking early because it costs nothing.
 - **F8 — the operator sees both identities.** `telegram.sqlite` holds every linked person's raw credential and is
   mounted read-write into two containers. This is a floor, not a bug: "I can't see Ashley's data" cannot extend to
   the operator. Make operator access **auditable and notified** instead of pretending it's impossible.
@@ -235,8 +238,9 @@ on the volume today are `identities` + `memory`.
 
 ### Phase 7 — apple-db
 - Re-run the health conversion/ingest against the new companion DB.
-- The single `memory` row is a learned memory, not reproducible from the export: run `scripts/migrate_apple_memory.py`
-  to copy it, or let it go — **ask the user which** before deleting anything.
+- The single `memory` row is a learned memory, not reproducible from the export. Owner's call 2026-12-28:
+  **discard it** — do not run `scripts/migrate_apple_memory.py`. The new companion starts with no memory of
+  what the old bot knew.
 - Only after the new DB is verified: take `apple-db` down. `docker ps` proves a container is not running, not that it
   does not exist — pair with `docker ps -a`.
 
@@ -280,9 +284,10 @@ Per `docs/wiki/qa/` (the authoritative tier catalogue):
    beside the compose file (`chmod 600`). Generate alphanumeric (`openssl rand -hex 32`). **Never paste a password
    into a chat.** `POSTGRES_PASSWORD` applies only on the volume's first initialization; rotating later means
    `docker exec airlie-companion psql -U airlie -c "ALTER USER airlie PASSWORD …"` and matching the DSN.
-4. **Box swap approval** for the pgvector image (Phase 3 step 4).
-5. **Copy or drop** the one `apple-db` memory row (Phase 7).
-6. **F7 decision**: Tailscale, TLS with a pinned CA, host firewall, or accept-and-document.
+4. **Box swap approval** for the pgvector image (Phase 3 step 4) — granted 2026-12-28; still gated on the backup
+   and the staging test running first.
+5. ~~Copy or drop the one `apple-db` memory row~~ — decided 2026-12-28: **drop it**.
+6. ~~F7 decision~~ — decided 2026-12-28: **no encryption now, revisit in 2027** (`docs/roadmap-2027.md` §3.8).
 
 ---
 

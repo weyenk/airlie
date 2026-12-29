@@ -186,6 +186,11 @@ chat:
 # because the stack guarantees one.
 companion:
   enabled: true
+  # The model name is deployment-specific but not a secret, so it lives here rather than as a code
+  # default. base_url is an endpoint and never belongs in git: set it on the box in the local config
+  # override (airlie.local.yaml), pointing at the Studio's oMLX.
+  embeddings:
+    model: Embedded
 
 # ---- Telegram -------------------------------------------------------------------------------------------------------
 # Read by the stack's `telegram` service (docs/integrations/telegram.md), which is a separate container
