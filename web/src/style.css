@@ -74,3 +74,11 @@
   0% { margin-left: -35%; }
   100% { margin-left: 100%; }
 }
+
+/* A new chat's composer glides from the centred new-chat box down into the chat screen's bottom
+   bar. The default view transition is a 250ms ease, which reads as a snap that zooms past the
+   stop; a longer, strongly decelerating move lands it on the bar instead. */
+::view-transition-group(chat-composer) {
+  animation-duration: 450ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
