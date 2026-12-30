@@ -35,6 +35,9 @@ test("settings offers pairing and Telegram as separate features, and no local-ch
   await w.get('[aria-label="Integrations"] button').trigger("click");
   await flushPromises();
   expect(w.text()).toContain("Linking code: link-me");
+  // F9: the code is a bearer credential — the screen says so in plain words, once.
+  expect(w.text()).toContain("grants full access to your airlie account");
+  expect(w.text()).toContain("never use a code you did not ask for");
   await w.get('[aria-label="Pairing"] button').trigger("click");
   await flushPromises();
   expect(w.text()).toContain("Pairing code: pair-me");

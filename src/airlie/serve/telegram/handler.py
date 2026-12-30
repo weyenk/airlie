@@ -21,7 +21,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from airlie.chat.repo_session import valid_repo
-from airlie.companion.store import CompanionStore
+from airlie.companion.store import CompanionStore, RebindRefused
 from airlie.config.schema import TelegramSpec
 from airlie.models.resolve import resolve_model
 from airlie.serve.telegram import bot2bot, business, managed, miniapp, rich, summon, topics
@@ -158,10 +158,13 @@ PRIVATE_TAPS = frozenset({"approve", "deny", "where"})
 
 
 def needs_private_chat(update: Update) -> bool:
-    """Whether a person asked for something a group must not see or steer: linking an account, choosing
-    where a repository task runs, or answering a tool approval. An allowed peer bot still links itself
-    where it speaks, because bots have no private chat with each other."""
-    if update.chat_type == "private" or update.sender_is_bot or update.kind != "message":
+    """Whether a message asked for something a group must not see or steer: linking an account, choosing
+    where a repository task runs, or answering a tool approval. Private means private for every sender
+    (F9, security review 2026-12-28): the link code is a bearer credential that travels through the chat
+    message, and a group is a room — so a peer bot links itself in a private chat with this bot, never in
+    a group. Where Telegram gives two bots no private chat at all, a peer bot cannot link: that is the
+    constraint's trade, taken deliberately."""
+    if update.chat_type == "private" or update.kind != "message":
         return False
     if update.callback_data:
         return update.callback_data.partition(":")[0] in PRIVATE_TAPS
@@ -352,8 +355,9 @@ class Handler:
         elif update.kind == "message" and update.sender_is_bot:
             command, _, suffix = update.text.partition(" ")[0].partition("@")
             if command == "/link" and self._allowed_bot(update) and not suffix:
-                # The one command a peer bot may run: without it no bot could ever be linked. In a
-                # group a bot has to address it, as /link@this_bot.
+                # The one command a peer bot may run, and only where the private-chat gate lets it
+                # through: a private chat with this bot (F9). A group refuses /link whatever the
+                # sender — the code is a bearer credential and a group is a room.
                 await self._command(update, account)
             elif (
                 command == "/link"
@@ -503,25 +507,41 @@ class Handler:
         assert isinstance(result, dict)
         owner = str(result["user"]["id"])
         self.store.save_account(update.telegram_user_id, owner, str(result["token"]))
-        await self._bind_companion(update.telegram_user_id, owner)
-        await self._send(
-            update,
-            f"Linked as {result['user']['name']}. Send a message to talk to your airlie chat.",
-        )
+        bound = await self._bind_companion(update.telegram_user_id, owner)
+        if bound:
+            await self._send(
+                update,
+                f"Linked as {result['user']['name']}. Send a message to talk to your airlie chat.",
+            )
+        else:
+            # F6: the identity belonged to another person and bind refuses to re-point it silently.
+            # The auth link itself succeeded — say so, and say what is missing.
+            await self._send(
+                update,
+                f"Linked as {result['user']['name']}, but this Telegram account's companion identity "
+                "still belongs to another person. Ask the operator to rebind it before your memory "
+                "follows you.",
+            )
 
-    async def _bind_companion(self, telegram_user_id: str, owner: str) -> None:
+    async def _bind_companion(self, telegram_user_id: str, owner: str) -> bool:
         """Record the identity in Postgres (off the event loop: the store is synchronous).
 
         A failure here must not undo a link serve already accepted — the SQLite account
-        still works — it only logs, so the cutover waits for a logged successful bind."""
+        still works — it only logs, so the cutover waits for a logged successful bind. A rebind
+        refusal (F6) is reported through the return value, not swallowed: the identity belongs to
+        another person until an operator rebinds it explicitly."""
         if self.companion is None:
-            return
+            return True  # no store in play: nothing to bind and nothing to refuse
         try:
             await asyncio.to_thread(self.companion.bind, "telegram", telegram_user_id, owner)
+        except RebindRefused as e:
+            log.warning("companion rebind refused for telegram %s: %s", telegram_user_id, e)
+            return False
         except Exception:
             log.exception("companion bind failed for telegram %s", telegram_user_id)
-        else:
-            log.info("companion bind telegram=%s owner=%s", telegram_user_id, owner)
+            return False
+        log.info("companion bind telegram=%s owner=%s", telegram_user_id, owner)
+        return True
 
     async def _unbind_companion(self, telegram_user_id: str) -> None:
         if self.companion is None:

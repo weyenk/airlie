@@ -20,6 +20,7 @@ from airlie.companion.store import (
     Actor,
     CompanionError,
     CompanionStore,
+    RebindRefused,
     dsn_from_config,
     open_companion,
 )
@@ -45,12 +46,15 @@ class FakeConnection:
         self.identities: dict[tuple[str, str], str] = {}
         self.memory: dict[tuple[str, str], bytes] = {}
         self.knowledge: dict[str, dict[str, object]] = {}
+        self.rebinds: list[dict[str, object]] = []
         self.statements: list[str] = []
         self.closed = False
 
     def execute(self, sql: str, params: tuple = ()) -> FakeCursor:
         self.statements.append(sql)
         if sql.startswith(("create table", "create extension", "create index")):
+            return FakeCursor()
+        if sql in ("begin", "commit", "rollback"):  # rebind's point+audit transaction
             return FakeCursor()
         if "from identities where channel" in sql and sql.startswith("select"):
             owner = self.identities.get((params[0], params[1]))
@@ -71,6 +75,20 @@ class FakeConnection:
         if "select key from memory" in sql:
             keys = sorted(k for (owner, k) in self.memory if owner == params[0])
             return FakeCursor([(key,) for key in keys])
+        if "select count(*) from memory" in sql:
+            count = sum(1 for (owner, _) in self.memory if owner == params[0])
+            return FakeCursor([(count,)])
+        if sql.startswith("insert into identity_rebinds"):
+            self.rebinds.append(
+                dict(
+                    zip(
+                        ("channel", "external_id", "old_owner", "new_owner", "reason", "forced"),
+                        params,
+                        strict=True,
+                    )
+                )
+            )
+            return FakeCursor(rowcount=1)
         if sql.startswith("insert into knowledge"):
             row = dict(
                 zip(
@@ -146,7 +164,8 @@ def store() -> tuple[CompanionStore, FakeConnection]:
 
 def test_init_creates_the_tables_and_their_extensions() -> None:
     _, conn = store()
-    assert len([s for s in conn.statements if s.startswith("create table")]) == 3
+    # identities, identity_rebinds (the F6 audit), memory, knowledge
+    assert len([s for s in conn.statements if s.startswith("create table")]) == 4
     # The hybrid search's two extensions: pgvector for the vector column, pg_trgm for the trigram
     # index. Plain postgres:16 refuses the first — the loud failure a store without its schema
     # must have.
@@ -163,14 +182,18 @@ def test_resolve_is_none_until_bound_and_channels_stay_separate() -> None:
     assert s.resolve("web", "123") is None
 
 
-def test_rebind_is_a_fresh_identity_and_unbind_drops_it() -> None:
+def test_unbind_drops_the_identity_wherever_it_points() -> None:
+    """F6 made the move explicit (its own tests above); unbind still drops the identity — and a
+    rebind then a fresh bind to yet another owner is the path an operator takes after a drop."""
     s, _ = store()
     s.bind("telegram", "123", "noah")
-    s.bind("telegram", "123", "ashley")
+    s.rebind("telegram", "123", "ashley", reason="test")
     assert s.resolve("telegram", "123") == "ashley"
     assert s.unbind("telegram", "123") is True
     assert s.resolve("telegram", "123") is None
     assert s.unbind("telegram", "123") is False
+    s.bind("telegram", "123", "noah")  # a dropped identity binds fresh again
+    assert s.resolve("telegram", "123") == "noah"
 
 
 def test_bind_refuses_empty_parts() -> None:
@@ -380,3 +403,54 @@ def test_the_knowledge_sql_carries_what_real_postgres_needs() -> None:
     assert "sum(weight / (rank + 60.0))" in joined
     assert "gin (text gin_trgm_ops)" in joined
     assert "hnsw (embedding vector_cosine_ops)" in joined
+
+
+def test_bind_refuses_to_re_point_an_identity_silently() -> None:
+    """F6: bind is a first bind. An identity that already belongs to someone else is a rebind —
+    refused here, never silent."""
+    s, _ = store()
+    s.bind("telegram", "111", "noah")
+    s.bind("telegram", "111", "noah")  # a same-owner bind is the harmless upsert it always was
+    with pytest.raises(RebindRefused):
+        s.bind("telegram", "111", "ashley")
+    assert s.resolve("telegram", "111") == "noah"  # still the first owner
+
+
+def test_rebind_moves_an_identity_and_writes_the_audit_row() -> None:
+    s, conn = store()
+    s.bind("telegram", "111", "noah")
+    s.rebind("telegram", "111", "ashley", reason="account handed over")
+    assert s.resolve("telegram", "111") == "ashley"
+    assert conn.rebinds == [
+        {
+            "channel": "telegram",
+            "external_id": "111",
+            "old_owner": "noah",
+            "new_owner": "ashley",
+            "reason": "account handed over",
+            "forced": False,
+        }
+    ]
+
+
+def test_rebind_refuses_while_the_old_owner_has_memory_unless_forced() -> None:
+    """The move would strand the old owner's memory under an identity that no longer resolves to
+    them — overriding that is an operator's decision, and a recorded one."""
+    s, conn = store()
+    s.bind("telegram", "111", "noah")
+    s.put_memory(Actor("noah"), "health:34", b"export")
+    with pytest.raises(RebindRefused, match="memory rows"):
+        s.rebind("telegram", "111", "ashley", reason="guessing")
+    assert s.resolve("telegram", "111") == "noah"  # refused: nothing moved
+    s.rebind("telegram", "111", "ashley", reason="operator decided", forced=True)
+    assert s.resolve("telegram", "111") == "ashley"
+    assert conn.rebinds[0]["forced"] is True
+
+
+def test_rebind_of_an_unbound_identity_is_refused_and_a_no_op_writes_no_row() -> None:
+    s, conn = store()
+    with pytest.raises(RebindRefused):
+        s.rebind("telegram", "999", "noah", reason="nothing to move")
+    s.bind("telegram", "111", "noah")
+    s.rebind("telegram", "111", "noah", reason="same owner")
+    assert conn.rebinds == []  # not a move: no audit row

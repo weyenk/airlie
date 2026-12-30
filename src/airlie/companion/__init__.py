@@ -7,6 +7,12 @@ interface binds to an owner without touching this package. SQLite keeps the fast
 state (threads, auth, adapter turns); Postgres is only for what must survive every surface.
 """
 
-from airlie.companion.store import Actor, CompanionError, CompanionStore, open_companion
+from airlie.companion.store import (
+    Actor,
+    CompanionError,
+    CompanionStore,
+    RebindRefused,
+    open_companion,
+)
 
-__all__ = ["Actor", "CompanionError", "CompanionStore", "open_companion"]
+__all__ = ["Actor", "CompanionError", "CompanionStore", "RebindRefused", "open_companion"]
