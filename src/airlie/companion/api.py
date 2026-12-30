@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from airlie.auth.principal import Principal
-from airlie.companion.store import CompanionStore
+from airlie.companion.store import Actor, CompanionStore
 
 log = logging.getLogger("airlie.companion")
 HEALTH_PREFIX = "health:"
@@ -68,7 +68,9 @@ def companion_router(store: CompanionStore | None) -> APIRouter:
         if not body:
             raise HTTPException(400, "empty health sample")
         await _bind_web(dest, principal.user_id)
-        await asyncio.to_thread(dest.put_memory, principal.user_id, f"{HEALTH_PREFIX}{export_id}", body)
+        await asyncio.to_thread(
+            dest.put_memory, Actor(principal.user_id), f"{HEALTH_PREFIX}{export_id}", body
+        )
         return {"owner": principal.user_id, "key": f"{HEALTH_PREFIX}{export_id}", "bytes": len(body)}
 
     @router.get("/v1/airlie/health/samples")
@@ -76,7 +78,7 @@ def companion_router(store: CompanionStore | None) -> APIRouter:
         """The export ids this person has ingested, in key order."""
         principal = _person(request)
         dest = _require_store(store)
-        keys = await asyncio.to_thread(dest.memory_keys, principal.user_id)
+        keys = await asyncio.to_thread(dest.memory_keys, Actor(principal.user_id))
         return {"samples": [key[len(HEALTH_PREFIX) :] for key in keys if key.startswith(HEALTH_PREFIX)]}
 
     @router.get("/v1/airlie/companion/identity")

@@ -43,6 +43,8 @@ from airlie.chat.threads import (
 )
 from airlie.chat.tools import TodoList
 from airlie.chat.turn import TurnHandle, TurnRequest, answered_calls, run_turn
+from airlie.companion.digest import Distiller
+from airlie.companion.store import Actor, CompanionStore
 from airlie.config import AirlieConfig
 from airlie.engine.protocol import Engine
 from airlie.engine.types import ContentPart, EngineError
@@ -415,6 +417,7 @@ def chat_router(
     devices: Callable[[str], list[dict[str, Any]]] | None = None,
     device_online: Callable[[str], bool] | None = None,
     device_repos: Callable[[str], list[dict[str, str]]] | None = None,
+    companion: CompanionStore | None = None,
 ) -> APIRouter:
     """`publish` is the live feed's: each change to a thread (made, a turn's end, an answer, deleted) sends
     the `chat` hint with no key (the feed reaches every signed-in client: it names no one's chat; each
@@ -438,6 +441,12 @@ def chat_router(
     # Off unless a probe is given: a turn refuses with 502 rather than open a stream a dead engine can only
     # answer with silence.
     probe = engine_probe
+    # The digest rides the turn's end (decision 2): a background pass over a plain thread's undigested
+    # messages, on the set serve's shutdown waits for. Off without an open companion store or the
+    # distiller role: there is then nothing to distill into.
+    digest: Distiller | None = None
+    if companion is not None and "distiller" in cfg.roles:
+        digest = Distiller(companion, cfg, transport=transport)
 
     async def drop_empty(thread: Thread, principal: Principal) -> None:
         """A thread this request opened and could not start leaves no empty row (nor VM) behind."""
@@ -597,6 +606,24 @@ def chat_router(
             if not used[0]:  # the turn ended before it used its answers: they still wait for it
                 confirmations.reopen(thread.id, answered)
             confirmations.end_turn(thread.id)  # a yes lasts as long as the turn it came with
+            if digest is not None and thread.kind == "plain":
+                # The in-memory thread is the request's opening view: the turn persisted its
+                # messages as it streamed, so the digest reads what was actually saved. A refused
+                # or interrupted turn leaves no assistant reply and distills nothing. The pass
+                # never raises (module docstring), so the task needs no error handling here.
+                try:
+                    saved = threads.get(thread.id, thread.owner)
+                except ThreadNotFound:
+                    saved = None
+                if saved is not None and saved.messages and saved.messages[-1].role == "assistant":
+                    active = digest  # narrowed to Distiller: the closure keeps the type, not the check
+
+                    async def distill() -> None:  # the written count is for tests; the turn needs no report
+                        await active.digest_thread(thread.owner, saved)
+
+                    task = asyncio.create_task(distill())
+                    background.add(task)
+                    task.add_done_callback(partial(background.discard, task))
             try:
                 for engine in engines:
                     await engine.stop()
@@ -766,6 +793,23 @@ def chat_router(
                 )
                 if image.usable:
                     registry.add(image)
+        if companion is not None:
+            # The companion's memory tools ride the kind's tool list too: a chat offers them only
+            # when listed and a companion store is open. The Actor is the principal's — the tools
+            # take no owner argument (F3), so the model cannot name another person's owner.
+            listed_mem = (
+                cfg.chat.kinds.plain.tools if thread.kind == "plain" else cfg.chat.kinds.repository.tools
+            )
+            if "recall" in listed_mem or "remember" in listed_mem:
+                from airlie.companion.embeddings import Embedder
+                from airlie.companion.tools import Recall, Remember
+
+                embedder = Embedder(cfg.companion.embeddings, transport=transport)
+                actor = Actor(str(principal.user_id))
+                if "recall" in listed_mem:
+                    registry.add(Recall(companion, embedder, actor))
+                if "remember" in listed_mem:
+                    registry.add(Remember(companion, embedder, actor))
         guard(registry, confirmations, thread.id, thread.kind)  # a listed tool cannot run without a yes
         around: Callable[[], Any] | None = None
         if chat is not None and repo_sessions is not None:  # the VM is held for the turn, inside the stream

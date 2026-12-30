@@ -15,7 +15,7 @@ import pytest
 
 from airlie.auth.principal import SESSION_COOKIE
 from airlie.auth.store import AuthStore
-from airlie.companion.store import CompanionStore
+from airlie.companion.store import Actor, CompanionStore
 from airlie.serve.app import create_app
 from tests.support.serve import FakeUpstream
 from tests.support.serve_chat import chat_cfg
@@ -41,7 +41,7 @@ class FakeConnection:
         self.closed = False
 
     def execute(self, sql: str, params: tuple = ()) -> FakeCursor:
-        if sql.startswith("create table"):
+        if sql.startswith(("create table", "create extension", "create index")):
             return FakeCursor()
         if "from identities where channel" in sql and sql.startswith("select"):
             owner = self.identities.get((params[0], params[1]))
@@ -124,10 +124,10 @@ def test_ingest_is_scoped_to_the_caller_and_replaces_by_export_id(world: dict[st
     noah.post("/v1/airlie/health/samples?export_id=exp-1", content=b"noah-v2")
     ashley.post("/v1/airlie/health/samples?export_id=exp-1", content=b"ashley-v1")
     assert noah.get("/v1/airlie/health/samples").json() == {"samples": ["exp-1"]}
-    assert world["store"].get_memory(world["noah"].id, "health:exp-1") == b"noah-v2"
-    assert world["store"].get_memory(world["ashley"].id, "health:exp-1") == b"ashley-v1"
+    assert world["store"].get_memory(Actor(world["noah"].id), "health:exp-1") == b"noah-v2"
+    assert world["store"].get_memory(Actor(world["ashley"].id), "health:exp-1") == b"ashley-v1"
     # A non-health memory key is never listed as a sample.
-    world["store"].put_memory(world["noah"].id, "apple:1", b"old")
+    world["store"].put_memory(Actor(world["noah"].id), "apple:1", b"old")
     assert noah.get("/v1/airlie/health/samples").json() == {"samples": ["exp-1"]}
 
 

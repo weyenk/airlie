@@ -1018,7 +1018,8 @@ class TestPolling:
         assert calls == [(dsn, {"autocommit": True, "connect_timeout": 5})]
         assert len(connections) == 1
         assert connections[0].closed
-        assert len([sql for sql in connections[0].statements if sql.startswith("create table")]) == 2
+        # identities, memory and knowledge — the store's DDL, extensions and indexes included
+        assert len([sql for sql in connections[0].statements if sql.startswith("create table")]) == 3
 
     def test_run_polling_refuses_a_missing_companion_dsn_before_polling(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
