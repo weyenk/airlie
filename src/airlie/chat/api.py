@@ -623,7 +623,10 @@ def chat_router(
 
                     task = asyncio.create_task(distill())
                     background.add(task)
-                    task.add_done_callback(partial(background.discard, task))
+                    # The loop calls the callback WITH the task — passing discard directly is the
+                    # pattern the prewarm tasks use; pre-binding the task made the callback call
+                    # discard(task, task) and threw on every finished pass (caught in prod logs).
+                    task.add_done_callback(background.discard)
             try:
                 for engine in engines:
                     await engine.stop()
