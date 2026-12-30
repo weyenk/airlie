@@ -163,8 +163,24 @@ async def test_the_pass_reads_only_messages_after_the_watermark(tmp_path: Path) 
     )
     await distiller.digest_thread("noah", t)
     said = transcript_of(engine)
-    assert "message 2" in said and "message 3" in said
+    assert "message 2" in said  # the person's message after the watermark
+    assert "message 3" not in said  # the assistant's voice is not input to the distiller
     assert "message 0" not in said and "message 1" not in said
+
+
+async def test_the_transcript_carries_the_persons_messages_only(tmp_path: Path) -> None:
+    """The first real-person run stored Bubbles's own suggestions as the person's preferences —
+    the transcript now carries the person's messages and nothing else, so the failure mode is
+    removed rather than prompted around."""
+    engine = FakeEngine("")
+    distiller, _, t = world(tmp_path, engine)
+    await distiller.digest_thread("noah", t)
+    said = transcript_of(engine)
+    for i in range(len(t.messages)):
+        if i % 2 == 0:
+            assert f"message {i}" in said
+        else:
+            assert f"message {i}" not in said
 
 
 async def test_a_secret_shaped_point_is_refused_and_the_clean_one_still_stands(tmp_path: Path) -> None:
@@ -235,8 +251,8 @@ async def test_the_window_is_the_newest_capped_batch(tmp_path: Path) -> None:
     )
     await distiller.digest_thread("noah", long)
     said = transcript_of(engine)  # the whole formatted message: the prompt preamble, then the transcript
-    assert "Conversation:\nuser: message 6\n" in said  # the oldest six are left for the next pass
-    assert "\nuser: message 5\n" not in said
+    assert "The person's messages:\nmessage 6\n" in said  # the oldest six are left for the next pass
+    assert "\nmessage 5\n" not in said
 
 
 async def test_a_long_message_is_capped_in_the_transcript(tmp_path: Path) -> None:

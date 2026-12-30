@@ -135,6 +135,12 @@ def test_a_completed_plain_turn_distills_into_the_owners_knowledge(tmp_path: Pat
     assert rows[0]["owner"] == w["noah"].id  # the owner is the principal's, never a request field
     assert rows[0]["source_thread"] == made["id"]
     assert rows[0]["source_seq"] == 1  # the user message and the assistant reply are both covered
+    # The background set drains when the pass completes: a done-callback that fails to discard
+    # would leave every finished task in the set serve's shutdown waits on, and throw per turn.
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and w["app"].state.chat_prewarms:
+        time.sleep(0.02)
+    assert not w["app"].state.chat_prewarms, "the digest task never left the background set"
 
 
 def test_recall_returns_what_the_digest_stored(tmp_path: Path) -> None:
