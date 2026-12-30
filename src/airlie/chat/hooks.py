@@ -208,9 +208,14 @@ def build_system_prompt(
     inputs give the same bytes."""
     parts: list[str] = []
     skills_on = cfg.chat.superpowers.enabled or cfg.chat.studio_stack.enabled
-    if library is not None and skills_on and not subagent:
+    # a pack with loadable skills discloses its bootstrap even when the catalog hides them all: a
+    # hidden skill is still addressable by name. The catalog section appears only when something is
+    # model-invocable.
+    if library is not None and skills_on and not subagent and library.skills():
         parts.append(library.bootstrap().rstrip())
-        parts.append(f"## Skills\n\n{library.listing()}")
+        disclosed = library.listing()
+        if disclosed:
+            parts.append(f"## Skills\n\n{disclosed}")
     if kind == "plain":
         parts.append(PLAIN_NOTE)
     else:

@@ -95,6 +95,19 @@ of its skills (`brainstorming`, `writing-plans`, …) on demand. They are vendor
 there is airlie's own tool mapping. `vendor/superpowers/PIN.md` records the pin. `task superpowers:verify` checks
 the tree against `MANIFEST.sha256`; to update, re-copy a newer release, edit `PIN.md` and regenerate the manifest.
 
+Both packs are read as [Agent Skills](https://agentskills.io/specification) packs (`src/airlie/skills/pack.py`):
+`skills/<name>/SKILL.md`, frontmatter parsed as real YAML, and a catalog of name and description only, so a pack
+costs tokens per skill at rest rather than per skill in use. A skill whose frontmatter says
+`disable-model-invocation: true` is out of the catalog outright — the person can still run it by name and another
+skill can still load it, but the model will not pick it for itself. A hidden skill is still loadable, so the
+`skill` tool is registered — and the bootstrap disclosed — whenever a pack holds any loadable skill; the
+`## Skills` section appears only when something is model-invocable, and a pack with no loadable skills
+contributes neither bootstrap nor listing section. A file that cannot be read, carries no `description`, or sits
+in a directory whose name no skill reference can carry is skipped and logged instead of failing the chat, and a
+skip is named once per problem text, so a skill that breaks after startup is caught too. An activated skill's
+instructions outlive context compaction: the trim keeps every exchange that loaded a skill and counts them
+against the budget first, so a compacted history can run past the trim's own budget rather than lose them.
+
 ### Board
 
 The local board (initiative → epic → story → subtask) with columns from To do through Done. Create a card when you want something on the line; open one for its acceptance criteria, the layer that ran, and the comments the agents leave. Move a card to **Approved** with a `workflow:<name>` label and `task serve` starts that workflow in **Doing** (Review on success, Blocked on failure or when the label is missing). At most `runs.max_concurrent` board runs go at once; extra Approved cards wait in order. Chat turns can take a run slot ahead of queued board work.

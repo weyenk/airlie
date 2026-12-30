@@ -110,6 +110,22 @@ def test_plain_registry_leaves_out_skill_when_superpowers_is_disabled(
     assert no_library.names() == ["web_search", "web_fetch", "todo", "offer_repository", "review"]
 
 
+def test_a_pack_with_only_hidden_skills_still_gets_the_skill_tool(cfg: AirlieConfig, tmp_path: Path) -> None:
+    """Hidden skills stay out of the catalog but remain loadable by name, so the tool that loads them by
+    name must still be registered."""
+    pack = tmp_path / "pack"
+    d = pack / "skills" / "quiet"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(
+        "---\nname: quiet\ndescription: Use when quiet.\ndisable-model-invocation: true\n---\nQuiet body.\n"
+    )
+    library = SuperpowersLibrary(pack)
+
+    reg = registry_for("plain", cfg, library=library, todos=TodoList(), ctx=CTX, web={})
+
+    assert "skill" in reg.names()
+
+
 def test_the_todo_tool_of_a_registry_writes_the_list_it_was_given(
     cfg: AirlieConfig, library: SuperpowersLibrary
 ) -> None:

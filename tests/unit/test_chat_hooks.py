@@ -258,6 +258,28 @@ def test_superpowers_disabled_leaves_the_bootstrap_and_listing_out(
     assert "## Skills" not in prompt
 
 
+def test_a_hidden_only_pack_discloses_its_bootstrap_without_a_catalog_section(
+    cfg: AirlieConfig, tmp_path: Path
+) -> None:
+    """Nothing model-invocable means no catalog section, but a hidden skill is still addressable by name:
+    the bootstrap discloses it and the skills listing stays empty."""
+    pack = tmp_path / "pack"
+    for name in ("using-superpowers", "quiet"):
+        d = pack / "skills" / name
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Use when {name}.\n"
+            f"disable-model-invocation: true\n---\n{name} body.\n"
+        )
+    (pack / "airlie-tools.md").write_text("TOOLS MAPPING\n")
+    library = SuperpowersLibrary(pack)
+
+    prompt = build_system_prompt(cfg, "plain", library, {})
+
+    assert "# using-superpowers" in prompt  # the bootstrap still discloses the hidden skill
+    assert "## Skills" not in prompt  # nothing the model may pick: no catalog section
+
+
 def test_the_prompt_lists_every_skills_description(cfg: AirlieConfig, library: SuperpowersLibrary) -> None:
     prompt = build_system_prompt(cfg, "plain", library, {})
 
@@ -328,14 +350,33 @@ async def test_session_start_sets_the_system_prompt(
 async def test_a_failing_session_start_leaves_the_prompt_empty_and_says_why(
     cfg: AirlieConfig, tmp_path: Path, chat_skills: dict[str, Skill]
 ) -> None:
-    broken = SuperpowersLibrary(tmp_path / "nowhere")  # no skills/, so the bootstrap cannot be built
-    hooks = default_hooks(cfg, broken, chat_skills=chat_skills, uploads_limit=2)
+    """A catalog with no airlie-tools.md behind it: the bootstrap cannot be built, and the turn must hear
+    about it rather than run on a prompt missing its platform half."""
+    d = tmp_path / "skills" / "using-superpowers"
+    d.mkdir(parents=True)
+    start = "---\nname: using-superpowers\ndescription: Use when starting.\n---\nStart.\n"
+    (d / "SKILL.md").write_text(start)
+    hooks = default_hooks(cfg, SuperpowersLibrary(tmp_path), chat_skills=chat_skills, uploads_limit=2)
     c = ctx()
     await hooks.run("session_start", c)
 
     assert c.system_prompt == ""
-    assert c.prompt_error is not None and c.prompt_error.startswith("KeyError: ")
-    assert "using-superpowers" in c.prompt_error
+    assert c.prompt_error is not None and c.prompt_error.startswith("FileNotFoundError: ")
+    assert "airlie-tools.md" in c.prompt_error
+
+
+async def test_an_empty_skill_surface_discloses_nothing_and_costs_no_turn(
+    cfg: AirlieConfig, tmp_path: Path, chat_skills: dict[str, Skill]
+) -> None:
+    """No skills means no catalog and no bootstrap, and no empty section standing in for either."""
+    empty = SuperpowersLibrary(tmp_path / "nowhere")
+    hooks = default_hooks(cfg, empty, chat_skills=chat_skills, uploads_limit=2)
+    c = ctx()
+    await hooks.run("session_start", c)
+
+    assert c.prompt_error is None
+    assert "## Skills" not in c.system_prompt and "using-superpowers" not in c.system_prompt
+    assert "This is a plain chat" in c.system_prompt  # the rest of the prompt is untouched
 
 
 async def test_before_turn_refuses_too_many_attachments(
