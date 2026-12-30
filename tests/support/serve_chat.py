@@ -32,7 +32,13 @@ def superpowers_tree(root: Path) -> Path:
     return root
 
 
-def chat_cfg(tmp_path: Path, skills: dict[str, str] | None = None, *, agents: list[str] | None = None):
+def chat_cfg(
+    tmp_path: Path,
+    skills: dict[str, str] | None = None,
+    *,
+    agents: list[str] | None = None,
+    distiller: bool = False,
+):
     skills = (
         {"story": "---\nsummary: Make a story\naction: story\n---\nSTORY BODY\n"}
         if skills is None
@@ -48,6 +54,7 @@ def chat_cfg(tmp_path: Path, skills: dict[str, str] | None = None, *, agents: li
         "aggregator": "x",
         "chief": "CHIEF PROMPT",
         "chat": "---\nsummary: chat\nroutable: false\n---\nCHAT PROMPT\n",
+        **({"distiller": "DISTILLER PROMPT"} if distiller else {}),
     }.items():
         (tmp_path / f"{r}.md").write_text(text)
     roles = {
@@ -55,6 +62,14 @@ def chat_cfg(tmp_path: Path, skills: dict[str, str] | None = None, *, agents: li
         for r in ("architect", "summarizer", "judge", "aggregator", "chief")
     }
     roles["chat"] = {"prompt": "chat.md", "model": "base", "skills": "skills"}
+    if distiller:  # the companion digest's role: a small model, JSON-lines output, no thinking
+        roles["distiller"] = {
+            "prompt": "distiller.md",
+            "model": "base",
+            "max_context": 32768,
+            "max_tokens": 1024,
+            "thinking": False,
+        }
     data = {
         "version": 1,
         "engines": {
@@ -71,6 +86,21 @@ def chat_cfg(tmp_path: Path, skills: dict[str, str] | None = None, *, agents: li
     }
     if agents is not None:  # a second model and the roles a person may address with @name
         data["chat"]["agents"] = agents
+    if distiller:  # the memory surface: the digest writes knowledge; recall and remember read/write it
+        data["chat"]["kinds"] = {
+            "plain": {
+                "tools": [
+                    "web_search",
+                    "web_fetch",
+                    "skill",
+                    "todo",
+                    "offer_repository",
+                    "review",
+                    "recall",
+                    "remember",
+                ]
+            }
+        }
     (tmp_path / "airlie.yaml").write_text(yaml.safe_dump(data))
     return load_config(tmp_path / "airlie.yaml")
 

@@ -1259,6 +1259,7 @@ def create_app(
             devices=store.devices,
             device_online=lambda device_id: device_hub.online(device_id),
             device_repos=lambda device_id: list(device_hub.repos.get(device_id, [])),
+            companion=companion,
         )
     )
     app.include_router(

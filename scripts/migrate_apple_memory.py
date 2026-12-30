@@ -42,7 +42,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from airlie.companion.store import CompanionStore, Connection
+from airlie.companion.store import Actor, CompanionStore, Connection
 
 DESTINATION_ENV = "AIRLIE_COMPANION_DSN"
 SOURCE_QUERY = "select id, chat_id, payload from memory order by id"
@@ -114,7 +114,7 @@ def migrate_source(
     """Write every `memory` row of one source database into the store for `owner`."""
     rows = read_rows(conn)
     for row_id, chat_id, payload in rows:
-        store.put_memory(owner, destination_key(row_id), encode_envelope(chat_id, payload))
+        store.put_memory(Actor(owner), destination_key(row_id), encode_envelope(chat_id, payload))
     return rows, len(rows)
 
 
@@ -122,7 +122,7 @@ def verify_source(rows: list[tuple[Any, Any, bytes]], store: CompanionStore, own
     """Read each migrated row back and compare it with the source: problems, empty when all match."""
     problems: list[str] = []
     for row_id, chat_id, payload in rows:
-        stored = store.get_memory(owner, destination_key(row_id))
+        stored = store.get_memory(Actor(owner), destination_key(row_id))
         if stored is None:
             problems.append(f"{owner} apple:{row_id}: missing in destination")
             continue

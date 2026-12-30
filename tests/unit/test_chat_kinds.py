@@ -67,7 +67,8 @@ def test_plain_registry_has_no_file_shell_or_task_tool(
     assert not PLAIN_TOOLS & FORBIDDEN
     # generate_image and run_workflow are plain-legal: one renders on the deployment's gen server, the other
     # runs a workflow, and neither writes a repository — though a config only holds them when it opts in
-    # (the default plain list leaves them out).
+    # (the default plain list leaves them out). recall and remember are plain-legal too: they read and
+    # write the acting person's own durable knowledge and write no repository (F3: no owner argument).
     assert {
         "web_search",
         "web_fetch",
@@ -77,6 +78,8 @@ def test_plain_registry_has_no_file_shell_or_task_tool(
         "review",
         "generate_image",
         "run_workflow",
+        "recall",
+        "remember",
     } == PLAIN_TOOLS
     assert REPOSITORY_TOOLS == KNOWN_CHAT_TOOLS and FORBIDDEN <= REPOSITORY_TOOLS
 

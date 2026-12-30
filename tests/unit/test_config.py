@@ -1647,8 +1647,10 @@ def test_committed_catalog_uses_upstream_ids() -> None:
         "todo",
         "offer_repository",
         "review",
+        "recall",
+        "remember",
     ]
-    assert cfg.chat.kinds.repository.tools == _REPO_TOOLS
+    assert cfg.chat.kinds.repository.tools == _REPO_TOOLS + ["recall", "remember"]
     assert cfg.roles["architect"].model == "Qwen4-35B-A3B-oQ4e-mtp"
     assert cfg.engines["workflow"].passthru == {}
 

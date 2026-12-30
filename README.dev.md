@@ -493,6 +493,13 @@ command; it needs macOS 26 or later; there is no `softnet install`).
   picture is stored as theirs. A deployment with no workflows never sees the tool; a chat offers it only when
   its kind's tools list names it. The same workflows run from the board (a card's `workflow:<name>` label),
   `task run`, and `POST /v1/workflows/<name>/run` (the run route, which returns the outputs).
+- **`recall` and `remember` tools.** The companion's memory surface: `recall` searches the acting person's
+  durable knowledge (full text, trigram and vector, fused) and `remember` stores what they explicitly asked to
+  keep. After each completed plain-chat turn a background pass — the `distiller` role — compresses the thread's
+  new messages into knowledge points. Neither tool takes an owner argument: the server resolves the acting
+  owner from the principal, every owner-scoped statement filters on it, and a secret-shaped point is refused,
+  not stored. A chat offers them only when `chat.kinds.<kind>.tools` lists it and `companion.enabled` has a
+  store. The detail lives in [`docs/integrations/companion-memory.md`](docs/integrations/companion-memory.md).
 - **A paired Mac.** A person pairs a Mac with a one-time code (`airlie device pair`). The Mac dials out.
   Repository chats on that Mac skip the server mirror. A push or a pull request is signed with the passkey
   saved at pairing, on `/approve-push/<id>`, and the Mac checks that signature itself. Without a passkey, or
