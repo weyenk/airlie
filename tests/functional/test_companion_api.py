@@ -38,10 +38,13 @@ class FakeConnection:
     def __init__(self) -> None:
         self.identities: dict[tuple[str, str], str] = {}
         self.memory: dict[tuple[str, str], bytes] = {}
+        self.rebinds: list[dict[str, object]] = []
         self.closed = False
 
     def execute(self, sql: str, params: tuple = ()) -> FakeCursor:
         if sql.startswith(("create table", "create extension", "create index")):
+            return FakeCursor()
+        if sql in ("begin", "commit", "rollback"):  # rebind's point+audit transaction
             return FakeCursor()
         if "from identities where channel" in sql and sql.startswith("select"):
             owner = self.identities.get((params[0], params[1]))
@@ -60,6 +63,20 @@ class FakeConnection:
         if "select key from memory" in sql:
             keys = sorted(k for (owner, k) in self.memory if owner == params[0])
             return FakeCursor([(key,) for key in keys])
+        if "select count(*) from memory" in sql:
+            count = sum(1 for (owner, _) in self.memory if owner == params[0])
+            return FakeCursor([(count,)])
+        if sql.startswith("insert into identity_rebinds"):
+            self.rebinds.append(
+                dict(
+                    zip(
+                        ("channel", "external_id", "old_owner", "new_owner", "reason", "forced"),
+                        params,
+                        strict=True,
+                    )
+                )
+            )
+            return FakeCursor(rowcount=1)
         raise AssertionError(f"unexpected SQL: {sql}")
 
     def close(self) -> None:
@@ -159,3 +176,44 @@ def test_companion_disabled_answers_503(tmp_path: Path) -> None:
     client.cookies.update({SESSION_COOKIE: auth.make_session(user.id, 30)})
     assert client.post("/v1/airlie/health/samples?export_id=exp-1", content=b"x").status_code == 503
     assert client.get("/v1/airlie/health/samples").status_code == 503
+
+
+def test_the_rebind_route_is_admin_only_a_reason_required_and_audited(
+    world: dict[str, Any],
+) -> None:
+    """F6: the forced path is an operator's decision — admins only, a reason required, the move
+    lands in the append-only audit table, and the memory-rows refusal is what forcing overrides."""
+    store: CompanionStore = world["store"]
+    conn: FakeConnection = world["conn"]
+    noah_id, ashley_id = world["noah"].id, world["ashley"].id
+    store.bind("telegram", "111", noah_id)
+    store.put_memory(Actor(noah_id), "health:34", b"export")
+
+    person = client_for(world, world["noah_cookie"])
+    body = {"channel": "telegram", "external_id": "111", "owner": ashley_id, "reason": "x"}
+    assert person.post("/v1/airlie/companion/identity/rebind", json=body).status_code == 403
+
+    admin = TestClient(
+        world["app"], client=("10.0.0.5", 40000), headers={"Authorization": "Bearer admin-key"}
+    )
+    empty = dict(body, reason="  ")
+    assert admin.post("/v1/airlie/companion/identity/rebind", json=empty).status_code == 400
+    unbound = dict(body, external_id="999")
+    assert admin.post("/v1/airlie/companion/identity/rebind", json=unbound).status_code == 409
+
+    r = admin.post(
+        "/v1/airlie/companion/identity/rebind",
+        json=dict(body, external_id="111", reason="account handed over"),
+    )
+    assert r.status_code == 200, r.text
+    assert store.resolve("telegram", "111") == ashley_id
+    assert conn.rebinds == [
+        {
+            "channel": "telegram",
+            "external_id": "111",
+            "old_owner": noah_id,
+            "new_owner": ashley_id,
+            "reason": "account handed over",
+            "forced": True,
+        }
+    ]

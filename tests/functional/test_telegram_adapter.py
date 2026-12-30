@@ -50,7 +50,9 @@ def store(tmp_path: Path):
 
 
 class TestPairingRoutes:
-    def test_an_admin_makes_a_code_and_the_adapter_spends_it(self, tmp_path: Path, store: AuthStore) -> None:
+    def test_an_admin_makes_a_code_and_the_adapter_spends_it(
+        self, tmp_path: Path, store: AuthStore, caplog: pytest.LogCaptureFixture
+    ) -> None:
         from airlie.serve.app import create_app
 
         app = create_app(make_cfg(tmp_path), auth_store=store, api_key="serve-key")
@@ -61,6 +63,8 @@ class TestPairingRoutes:
         made = admin.post("/v1/auth/telegram/links", json={"user_id": user.id})
         assert made.status_code == 201, made.text
         code = made.json()["code"]
+        # F8: an operator minting a code for someone else's account is audited, not silent.
+        assert any("operator_link_code_minted" in record.getMessage() for record in caplog.records)
 
         # The pairing route is public: no session, no API key, just the code and the two ids.
         paired = TestClient(app, client=ELSEWHERE).post(
@@ -1018,8 +1022,9 @@ class TestPolling:
         assert calls == [(dsn, {"autocommit": True, "connect_timeout": 5})]
         assert len(connections) == 1
         assert connections[0].closed
-        # identities, memory and knowledge — the store's DDL, extensions and indexes included
-        assert len([sql for sql in connections[0].statements if sql.startswith("create table")]) == 3
+        # identities, the rebind audit, memory and knowledge — the store's DDL, extensions and
+        # indexes included
+        assert len([sql for sql in connections[0].statements if sql.startswith("create table")]) == 4
 
     def test_run_polling_refuses_a_missing_companion_dsn_before_polling(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2012,8 +2017,16 @@ class TestDispatchedByKind:
             telegram_cfg=PLAIN.model_copy(update={"bot2bot": TelegramBot2BotSpec(allowed_bots=["peer_bot"])}),
         )
         sender = {"id": 333, "is_bot": True, "username": "peer_bot"}
+        # F9: private means private for every sender — a peer bot links in a private chat, never a group.
         parsed = parse_update(
-            {"message": {"from": sender, "chat": {"id": -5}, "text": f"{command} code", "message_id": 1}}
+            {
+                "message": {
+                    "from": sender,
+                    "chat": {"id": 333, "type": "private"},
+                    "text": f"{command} code",
+                    "message_id": 1,
+                }
+            }
         )
         assert parsed is not None
         try:
@@ -2022,6 +2035,131 @@ class TestDispatchedByKind:
         finally:
             state.close()
         assert account is not None and account.airlie_user_id == "u-peer"
+
+    @pytest.mark.parametrize("command", ["/link", "/link@airlie_bot"])
+    def test_an_allowed_bot_cannot_link_in_a_group(self, tmp_path: Path, command: str) -> None:
+        """F9: the link code is a bearer credential that travels through the chat message, and a
+        group is a room — the private-chat gate refuses /link whatever the sender, bots included."""
+        import asyncio
+
+        from airlie.config.schema import TelegramBot2BotSpec
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import PRIVATE_ONLY, Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        class LinkAirlie(TestDispatchedByKind._Airlie):
+            def __init__(self) -> None:
+                self.requests: list[tuple[str, str]] = []
+
+            async def request(self, method, path, token, body=None):
+                self.requests.append((method, path))
+                return {"user": {"id": body["airlie_user_id"], "name": "peer"}, "token": "peer-token"}
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[str] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None):
+                self.sent.append(text)
+
+            async def answer_callback(self, callback_id, text):
+                self.sent.append(text)
+
+            async def send_chat_action(self, chat_id, action="typing"):
+                return None
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        airlie = LinkAirlie()
+        bot = FakeBot()
+        handler = Handler(
+            bot=bot,
+            airlie=airlie,
+            store=state,
+            provisioned={"333": "u-peer"},
+            telegram_cfg=PLAIN.model_copy(update={"bot2bot": TelegramBot2BotSpec(allowed_bots=["peer_bot"])}),
+        )
+        sender = {"id": 333, "is_bot": True, "username": "peer_bot"}
+        parsed = parse_update(
+            {
+                "message": {
+                    "from": sender,
+                    "chat": {"id": -5, "type": "supergroup"},
+                    "text": f"{command} code",
+                    "message_id": 1,
+                }
+            }
+        )
+        assert parsed is not None
+        try:
+            asyncio.run(handler.handle(parsed))
+            account = state.account("333")
+        finally:
+            state.close()
+        assert account is None
+        assert airlie.requests == []
+        assert bot.sent == [PRIVATE_ONLY]
+
+    def test_a_rebind_refusal_is_reported_not_swallowed(self, tmp_path: Path) -> None:
+        """F6: an identity that belongs to another person is not silently re-pointed — the auth
+        link itself stands, and the person is told what is missing."""
+        import asyncio
+
+        from airlie.companion.store import RebindRefused
+        from airlie.serve.telegram.app import parse_update
+        from airlie.serve.telegram.handler import Handler
+        from airlie.serve.telegram.store import TelegramStore
+
+        class RefusingCompanion:
+            def bind(self, channel, external_id, owner) -> None:
+                raise RebindRefused(f"telegram:{external_id} is bound to someone else")
+
+            def resolve(self, channel, external_id):
+                return None
+
+        class LinkAirlie(TestDispatchedByKind._Airlie):
+            async def request(self, method, path, token, body=None):
+                return {"user": {"id": body["airlie_user_id"], "name": "peer"}, "token": "peer-token"}
+
+        class FakeBot:
+            def __init__(self) -> None:
+                self.sent: list[str] = []
+
+            async def send_message(self, chat_id, text, reply_markup=None):
+                self.sent.append(text)
+
+            async def answer_callback(self, callback_id, text):
+                self.sent.append(text)
+
+            async def send_chat_action(self, chat_id, action="typing"):
+                return None
+
+        state = TelegramStore(tmp_path / "tg.sqlite")
+        bot = FakeBot()
+        handler = Handler(
+            bot=bot,
+            airlie=LinkAirlie(),
+            store=state,
+            provisioned={"111": "u-peer"},
+            companion=RefusingCompanion(),
+        )
+        parsed = parse_update(
+            {
+                "message": {
+                    "from": {"id": "111"},
+                    "chat": {"id": 111, "type": "private"},
+                    "text": "/link code",
+                    "message_id": 1,
+                }
+            }
+        )
+        assert parsed is not None
+        try:
+            asyncio.run(handler.handle(parsed))
+            account = state.account("111")
+        finally:
+            state.close()
+        assert account is not None and account.airlie_user_id == "u-peer"  # the auth link stood
+        assert any("still belongs to another person" in s for s in bot.sent)
 
     def test_an_allowed_bot_cannot_link_through_another_bots_suffix(self, tmp_path: Path) -> None:
         import asyncio

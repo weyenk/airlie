@@ -587,11 +587,16 @@ def auth_router(
 
     @router.post("/telegram/links", status_code=201)
     async def create_telegram_link(request: Request, req: TelegramLinkCreate) -> dict[str, Any]:
-        _admin(request)
+        admin = _admin(request)
         user = store.user(req.user_id)
         if user is None:
             raise HTTPException(404, "no such user")
         code = store.make_telegram_link(user.id)
+        # F8: an operator minting a code for someone else's account is operator access — the log
+        # line is the audit trail. Notifying the person needs a channel that does not exist yet
+        # (serve cannot push to the adapter; the feed has no person-facing topic) — it ships with
+        # the sharing follow-up, recorded in the security constraints.
+        log.warning("operator_link_code_minted user=%s by=%s", req.user_id, admin.user_id)
         return {"code": code, "expires_in_hours": 24, "user": _user_dict(user)}
 
     @router.post("/telegram/mine", status_code=201)

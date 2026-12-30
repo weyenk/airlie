@@ -17,12 +17,22 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
 
 from airlie.auth.principal import Principal
-from airlie.companion.store import Actor, CompanionStore
+from airlie.companion.store import Actor, CompanionStore, RebindRefused
 
 log = logging.getLogger("airlie.companion")
 HEALTH_PREFIX = "health:"
+
+
+class RebindRequest(BaseModel):
+    """The explicit identity move (F6): an admin names the identity, the new owner, and a reason."""
+
+    channel: str
+    external_id: str
+    owner: str
+    reason: str
 
 
 def _person(request: Request) -> Principal:
@@ -90,5 +100,35 @@ def companion_router(store: CompanionStore | None) -> APIRouter:
         if owner is None:
             raise HTTPException(404, "no web identity bound yet; ingest a health sample first")
         return {"channel": "web", "external_id": principal.user_id, "owner": owner}
+
+    @router.post("/v1/airlie/companion/identity/rebind")
+    async def rebind_identity(request: Request, req: RebindRequest) -> dict[str, Any]:
+        """Move an identity to a new owner, explicitly and audited (F6). Admins only, a reason
+        required: this is the forced path the store's refusal names — the operator has decided the
+        old owner's memory rows must not block the move, and the audit row records that decision.
+        The log line is the audit trail the setup guide points admins to."""
+        principal = getattr(request.state, "principal", None)
+        if principal is None:
+            raise HTTPException(401, "not signed in")
+        if principal.role != "admin":
+            raise HTTPException(403, "admins only")
+        dest = _require_store(store)
+        try:
+            await asyncio.to_thread(
+                dest.rebind, req.channel, req.external_id, req.owner, reason=req.reason, forced=True
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except RebindRefused as e:
+            raise HTTPException(409, str(e)) from e
+        log.warning(
+            "companion_rebind channel=%s external_id=%s owner=%s reason=%s by=%s",
+            req.channel,
+            req.external_id,
+            req.owner,
+            req.reason.strip(),
+            principal.user_id,
+        )
+        return {"channel": req.channel, "external_id": req.external_id, "owner": req.owner}
 
     return router

@@ -42,7 +42,14 @@ async function linkTelegram(): Promise<void> {
         <span>Telegram</span>
         <Button size="xs" variant="link" class="h-auto p-0 text-xs" @click="linkTelegram">Link Telegram</Button>
       </div>
-      <p v-if="telegramCode" role="status">Linking code: {{ telegramCode }}</p>
+      <div v-if="telegramCode" class="flex flex-col gap-1">
+        <p class="m-0" role="status">Linking code: {{ telegramCode }}</p>
+        <p class="m-0 text-xs text-muted-foreground">
+          This code grants full access to your airlie account. It is shown once and expires in 24
+          hours — copy it now, send it only to your own bot's private chat, and never use a code you
+          did not ask for.
+        </p>
+      </div>
     </section>
     <section class="flex flex-col gap-2">
       <h2 class="m-0 text-sm font-semibold">Repositories</h2>

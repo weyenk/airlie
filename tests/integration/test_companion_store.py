@@ -13,7 +13,7 @@ import uuid
 
 import pytest
 
-from airlie.companion.store import NO_SEQ, Actor, CompanionStore
+from airlie.companion.store import NO_SEQ, Actor, CompanionStore, RebindRefused
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("AIRLIE_COMPANION_TEST_DSN"),
@@ -74,3 +74,30 @@ def test_knowledge_search_and_watermark_against_real_postgres(store: CompanionSt
     assert store.list_knowledge(actor, kind="preference")[0].id == kid
     assert store.delete_knowledge(actor, kid) is True
     assert store.delete_knowledge(actor, kid) is False
+
+
+def test_rebind_moves_explicitly_refuses_with_memory_and_audits(store: CompanionStore) -> None:
+    """F6 against a real server: bind never re-points silently, rebind refuses while the old owner
+    has memory rows, forcing overrides — and every move lands in the append-only audit table."""
+    import psycopg
+
+    external = f"itest-{uuid.uuid4().hex}"
+    owner = f"itest-owner-{uuid.uuid4().hex}"
+    other = f"itest-other-{uuid.uuid4().hex}"
+    store.bind("telegram", external, owner)
+    store.put_memory(Actor(owner), "health:34", b"export")
+    with pytest.raises(RebindRefused):
+        store.bind("telegram", external, other)  # a silent re-point: refused
+    assert store.resolve("telegram", external) == owner
+    with pytest.raises(RebindRefused, match="memory rows"):
+        store.rebind("telegram", external, other, reason="guessing")
+    assert store.resolve("telegram", external) == owner  # refused: nothing moved
+    store.rebind("telegram", external, other, reason="operator decided", forced=True)
+    assert store.resolve("telegram", external) == other
+    with psycopg.connect(os.environ["AIRLIE_COMPANION_TEST_DSN"]) as check:
+        rows = check.execute(
+            "select old_owner, new_owner, reason, forced from identity_rebinds "
+            "where channel = 'telegram' and external_id = %s order by at",
+            (external,),
+        ).fetchall()
+    assert rows == [(owner, other, "operator decided", True)]

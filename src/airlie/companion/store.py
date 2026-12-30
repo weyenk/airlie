@@ -40,6 +40,13 @@ DDL = (
     "channel text not null, external_id text not null, owner text not null, "
     "created timestamptz not null default now(), "
     "primary key (channel, external_id))",
+    # The rebind audit (F6): every explicit identity move, append-only — no update or delete path
+    # in code, ever. `forced` marks the moves an operator made past the memory-rows refusal.
+    "create table if not exists identity_rebinds ("
+    "channel text not null, external_id text not null, "
+    "old_owner text not null, new_owner text not null, "
+    "reason text not null, forced boolean not null, "
+    "at timestamptz not null default now())",
     "create table if not exists memory ("
     "owner text not null, key text not null, payload bytea not null, "
     "updated timestamptz not null default now(), "
@@ -100,6 +107,11 @@ class KnowledgeHit:
 
 class CompanionError(RuntimeError):
     """Companion layer misconfigured: enabled with no DSN anywhere to read it from."""
+
+
+class RebindRefused(RuntimeError):
+    """An identity move was refused (F6): `bind` never re-points an identity silently, and
+    `rebind` refuses while the old owner still has memory rows unless it is forced."""
 
 
 @dataclass(frozen=True)
@@ -191,6 +203,19 @@ class CompanionStore:
         with self._lock:
             return self._conn.execute(sql, params)
 
+    def _execute_now(self, sql: str, params: tuple[Any, ...] = ()) -> Cursor:
+        """The raw execute for a caller already holding the lock: bind and rebind read then write,
+        and the pair must not interleave with another caller's point."""
+        return self._conn.execute(sql, params)
+
+    def _resolve_now(self, channel: str, external_id: str) -> str | None:
+        """resolve() for a caller already holding the lock."""
+        row = self._execute_now(
+            "select owner from identities where channel = %s and external_id = %s",
+            (channel, external_id),
+        ).fetchone()
+        return None if row is None else str(row[0])
+
     def close(self) -> None:
         self._conn.close()
 
@@ -203,20 +228,67 @@ class CompanionStore:
 
     def resolve(self, channel: str, external_id: str) -> str | None:
         """The owner this interface id acts as, or None when it is not bound."""
-        row = self._execute(
-            "select owner from identities where channel = %s and external_id = %s",
-            (channel, external_id),
-        ).fetchone()
-        return None if row is None else str(row[0])
+        with self._lock:
+            return self._resolve_now(channel, external_id)
 
     def bind(self, channel: str, external_id: str, owner: str) -> None:
-        """Bind (or rebind) an external id to an owner: a rebind is a fresh identity, not a merge."""
+        """Bind an external id to an owner the first time. An identity that already points at a
+        different owner is a rebind — refused here, never silent (F6): the explicit, audited path
+        is `rebind`. A same-owner bind is the harmless upsert it always was (the web face rebinds
+        itself on every ingest)."""
         self._require(("channel", "external_id", "owner"), channel, external_id, owner)
-        self._execute(
-            "insert into identities (channel, external_id, owner) values (%s, %s, %s) "
-            "on conflict (channel, external_id) do update set owner = excluded.owner",
-            (channel, external_id, owner),
-        )
+        with self._lock:
+            current = self._resolve_now(channel, external_id)
+            if current is not None and current != owner:
+                raise RebindRefused(
+                    f"{channel}:{external_id} is bound to {current}; a rebind is explicit — "
+                    "rebind() with a reason"
+                )
+            self._execute_now(
+                "insert into identities (channel, external_id, owner) values (%s, %s, %s) "
+                "on conflict (channel, external_id) do update set owner = excluded.owner",
+                (channel, external_id, owner),
+            )
+
+    def rebind(
+        self, channel: str, external_id: str, owner: str, *, reason: str, forced: bool = False
+    ) -> None:
+        """Move an identity to a new owner explicitly, with an audit row (F6). Refused when the old
+        owner still has memory rows unless `forced`: the move would strand their memory under an
+        identity that no longer resolves to them, and overriding that is an operator's decision to
+        make and a reason to record. Every move — forced or not — lands in `identity_rebinds`,
+        append-only. A rebind to the owner already held is not a move and writes no row."""
+        self._require(("channel", "external_id", "owner", "reason"), channel, external_id, owner, reason)
+        with self._lock:
+            current = self._resolve_now(channel, external_id)
+            if current is None:
+                raise RebindRefused(f"{channel}:{external_id} is not bound; bind it instead")
+            if current == owner:
+                return
+            if not forced:
+                row = self._execute_now("select count(*) from memory where owner = %s", (current,)).fetchone()
+                if row is not None and int(row[0]) > 0:
+                    raise RebindRefused(f"owner {current} has {row[0]} memory rows; rebind needs force")
+            # The move and its audit row commit together: a crash between them would leave an
+            # identity moved with no record — the one thing the audit table exists to prevent.
+            # The auth store wraps its multi-statement link consumption the same way.
+            self._execute_now("begin")
+            try:
+                self._execute_now(
+                    "insert into identities (channel, external_id, owner) values (%s, %s, %s) "
+                    "on conflict (channel, external_id) do update set owner = excluded.owner",
+                    (channel, external_id, owner),
+                )
+                self._execute_now(
+                    "insert into identity_rebinds "
+                    "(channel, external_id, old_owner, new_owner, reason, forced) "
+                    "values (%s, %s, %s, %s, %s, %s)",
+                    (channel, external_id, current, owner, reason.strip(), forced),
+                )
+                self._execute_now("commit")
+            except BaseException:
+                self._execute_now("rollback")
+                raise
 
     def unbind(self, channel: str, external_id: str) -> bool:
         """Drop a binding; True when a row was removed."""
