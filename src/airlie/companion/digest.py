@@ -47,12 +47,12 @@ MESSAGE_CHARS = 2000
 """How much of one message's text a pass reads: a turn can carry a file's worth, and the
 distiller is a small model with a bounded context."""
 
-PROMPT = """Compress the conversation below into durable knowledge points about the person in it.
+PROMPT = """Compress the person's own messages below into durable knowledge points about them.
 
 Reply with one JSON object per line, each {{"kind": <short label>, "text": <the point>}}, exactly as
-your instructions require. If nothing in the conversation is worth keeping, reply with no lines.
+your instructions require. If nothing in the messages is worth keeping, reply with no lines.
 
-Conversation:
+The person's messages:
 {transcript}
 """
 """The per-call user message; the role's own prompt (prompts/roles/distiller.md) carries the rules.
@@ -163,12 +163,22 @@ class Distiller:
 
 
 def _transcript(messages: list[StoredMessage]) -> str:
-    """The pass's reading material: each message's text parts, role-labelled, per-message capped."""
+    """The pass's reading material: the person's own messages only, per-message capped.
+
+    The assistant's voice is deliberately absent. The first real-person run showed a small model
+    attributing Bubbles's questions and suggestions to the person: Bubbles had listed "Thai,
+    Japanese, Korean" as options to choose from and the distiller stored a preference for them;
+    the wifi "facts" were Bubbles's own troubleshooting list reflected back as knowledge. Taking
+    the assistant's voice out of the transcript removes the failure mode instead of prompting
+    around it. The cost: a bare answer to a question loses its context and the distiller emits
+    nothing for it — a miss is cheaper than a fabrication stored as memory."""
     lines: list[str] = []
     for m in messages:
+        if m.role != "user":
+            continue
         text = "\n".join(str(p.get("text") or "") for p in m.parts if p.get("type") == "text").strip()
         if text:
-            lines.append(f"{'user' if m.role == 'user' else 'assistant'}: {text[:MESSAGE_CHARS]}")
+            lines.append(text[:MESSAGE_CHARS])
     return "\n".join(lines)
 
 
