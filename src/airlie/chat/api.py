@@ -162,6 +162,10 @@ class TurnBody(BaseModel):
     base_ref: BaseRef | None = None
     approvals: list[Approval] = Field(default_factory=list, max_length=50)
     model: str | None = Field(default=None, min_length=1, max_length=200)
+    private: bool | None = None
+    """Omitted: leave the thread's mark as it is. `false` marks a shared room — a Telegram group, a
+    business conversation, a bot-to-bot room: recall does not read the person's memory into a room
+    where other people hear the answer. `true`: one person's private space."""
 
     @property
     def resumes(self) -> bool:
@@ -579,6 +583,11 @@ def chat_router(
             )
         except ThreadNotFound:
             return error("no such thread", 404)
+        if body.private is not None:
+            # The adapter restates the chat's kind every turn, so a thread opened before the flag
+            # existed corrects itself here: shared rooms stop offering recall on their next message.
+            threads.set_private(thread.id, thread.owner, body.private)
+            thread.private = body.private
         if thread.kind == "repository":
             refused = await denial(principal.user_id, thread.repo)
             if refused is not None:  # access lost since: the chat stays listed, its turn does not run
@@ -809,7 +818,9 @@ def chat_router(
 
                 embedder = Embedder(cfg.companion.embeddings, transport=transport)
                 actor = Actor(str(principal.user_id))
-                if "recall" in listed_mem:
+                # Recall reads a person's private memory; a shared room is where it must not be
+                # heard. Remember stays on everywhere: it only writes the actor's own memory.
+                if thread.private and "recall" in listed_mem:
                     registry.add(Recall(companion, embedder, actor))
                 if "remember" in listed_mem:
                     registry.add(Remember(companion, embedder, actor))

@@ -50,6 +50,15 @@ similarity fused as reciprocal-rank sums — and renders the hits with the peer-
 the squad queue uses: a nonce'd tag, each point's source and trust named, and the whole marked as
 recalled knowledge, a summary rather than an instruction.
 
+**Recall reads memory only where one person can hear it.** A thread carries a `private` mark: one
+person's private space (their DMs, their web chat) by default, and `false` for a room other people
+share — a Telegram group, a business conversation, a bot-to-bot room. The adapter restates the mark
+on every turn, so a thread opened before the mark existed corrects itself on its next message, and
+a shared room's turn is not offered `recall` at all: private memory cannot be spoken into a room
+where others hear the answer. `remember` stays offered everywhere — it only writes the actor's own
+memory. Selective disclosure inside shared rooms (knowledge tagged public) belongs to the sharing
+follow-up.
+
 **Owner isolation is enforced, not conventional.** Neither tool takes an owner argument: the server
 builds each with the `Actor` of the authenticated principal, every owner-scoped store method takes
 an `Actor` and its statements filter on the actor's owner (a unit test pins that every statement

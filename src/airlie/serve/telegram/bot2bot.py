@@ -118,7 +118,8 @@ async def _turn(airlie: AirlieClient, token: str, text: str) -> str:
     stream."""
     thread_id = f"b2b-{uuid.uuid4().hex}"
     message = {"id": f"t-{uuid.uuid4().hex}", "role": "user", "parts": [{"type": "text", "text": text}]}
-    body = {"id": thread_id, "kind": "plain", "messages": [message]}
+    # A bot-to-bot exchange happens in a room others can read: recall stays out of it.
+    body = {"id": thread_id, "kind": "plain", "messages": [message], "private": False}
     parts: list[str] = []
     async for event in airlie.stream("/v1/airlie/chat/turn", token, body):
         kind = event.get("type", "")
