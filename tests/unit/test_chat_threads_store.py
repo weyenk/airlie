@@ -218,3 +218,14 @@ def test_list_puts_the_latest_updated_thread_first_whatever_order_they_were_made
 
     assert [s.id for s in store.list("noah")] == ["a", "b"]
     assert [s.id for s in store.list("noah", "plain")] == ["a", "b"]
+
+
+def test_threads_are_private_until_marked_a_shared_room(store: ThreadStore) -> None:
+    """The leak fix's flag: a thread is one person's private space by default, and set_private is
+    what a shared room (group, business conversation) marks itself with."""
+    store.open("chat-x", "noah", "plain")
+    assert store.open("chat-x", "noah", "plain").private is True
+    store.set_private("chat-x", "noah", False)
+    assert store.open("chat-x", "noah", "plain").private is False
+    store.set_private("chat-x", "noah", True)
+    assert store.open("chat-x", "noah", "plain").private is True

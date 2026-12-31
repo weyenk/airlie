@@ -82,12 +82,15 @@ async def generate(airlie: AirlieClient, account: Account, text: str, *, thread_
     The turn route opens the thread on first use (the way the handler's `tg-` chats work), so a summon
     leaves no empty chat behind. Only `text-delta` events carry the reply; an `error` event ends the
     turn with what it said — a half-written answer is not one."""
+    # A summon answers in someone else's conversation: recall (the owner's private memory) stays
+    # out of it.
     body: dict[str, Any] = {
         "id": thread_id or f"sum-{uuid.uuid4().hex}",
         "kind": "plain",
         "messages": [
             {"id": f"t-{uuid.uuid4().hex}", "role": "user", "parts": [{"type": "text", "text": text}]}
         ],
+        "private": False,
     }
     parts: list[str] = []
     async for event in airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):

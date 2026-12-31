@@ -166,6 +166,28 @@ def test_recall_returns_what_the_digest_stored(tmp_path: Path) -> None:
     assert any("Prefers the morning swim." in json.dumps(body) for body in w["up"].bodies)
 
 
+def test_recall_stays_out_of_a_shared_room(tmp_path: Path) -> None:
+    """The leak fix: a turn that marks itself a shared room — a Telegram group, a business
+    conversation — is not offered recall at all, so the person's private memory cannot be spoken
+    into a room other people hear. remember stays offered: it only writes the actor's own memory."""
+    w = world(tmp_path, Text("hi there"), DISTILLER_REPLY, Text("No memory access here."))
+    with TestClient(w["app"], client=("10.0.0.5", 40000)) as client:
+        client.cookies.update(w["cookie"])
+        made = client.post("/v1/airlie/chat/threads", json={"kind": "plain"}).json()
+        msg = {"id": "u1", "role": "user", "parts": [{"type": "text", "text": "what do you know about me?"}]}
+        r = client.post(
+            "/v1/airlie/chat/turn",
+            json={"id": made["id"], "kind": "plain", "messages": [msg], "private": False},
+        )
+        assert r.status_code == 200, r.text
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not w["conn"].knowledge:
+            time.sleep(0.02)
+    tools = {t["function"]["name"] for t in w["up"].bodies[0].get("tools") or []}
+    assert "remember" in tools
+    assert "recall" not in tools
+
+
 def test_remember_stores_a_user_stated_point(tmp_path: Path) -> None:
     w = world(
         tmp_path,

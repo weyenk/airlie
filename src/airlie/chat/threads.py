@@ -72,6 +72,10 @@ class Thread:
     """The person pinned this chat in the side nav. Separate from a worktree pin."""
     working_mode: str | None = None
     """worktree or live, when this chat runs on a Mac."""
+    private: bool = True
+    """One person's private space — their DMs, their web chat. A room others share (a Telegram
+    group, a business conversation, a bot-to-bot room) sets it false: recall must not read a
+    person's memory into a room where other people hear the answer."""
 
 
 @dataclass(frozen=True)
@@ -155,6 +159,10 @@ class ThreadStore:
             self.conn.execute("alter table threads add column pinned integer not null default 0")
         if "working_mode" not in have:
             self.conn.execute("alter table threads add column working_mode text")
+        if "private" not in have:
+            # A thread is one person's private space by default; shared rooms (Telegram groups,
+            # business conversations, bot-to-bot rooms) mark it false so recall stays out of them.
+            self.conn.execute("alter table threads add column private integer not null default 1")
         self._on_delete: list[Callable[[Thread], Awaitable[None]]] = []
 
     def close(self) -> None:
@@ -163,7 +171,7 @@ class ThreadStore:
     def _load(self, thread_id: str, owner: str, kind: ChatKind | None = None) -> Thread:
         row = self.conn.execute(
             "select id, owner, kind, title, todos, created, updated, repo, base_ref, base_sha, "
-            "model, backend, worktree_pinned, pinned, working_mode from threads where id = ?",
+            "model, backend, worktree_pinned, pinned, working_mode, private from threads where id = ?",
             (thread_id,),
         ).fetchone()
         if row is None or row[1] != owner or (kind is not None and row[2] != kind):
@@ -202,6 +210,7 @@ class ThreadStore:
             bool(row[12]),
             bool(row[13]),
             row[14],
+            bool(row[15]),
         )
 
     def exists(self, thread_id: str) -> bool:
@@ -257,6 +266,15 @@ class ThreadStore:
         """Change the thread's model (None leaves it as it is)."""
         if model is not None:
             self.conn.execute("update threads set model = ? where id = ?", (model, thread_id))
+
+    def set_private(self, thread_id: str, owner: str, private: bool) -> None:
+        """Mark a thread one person's private space, or a room others share. Idempotent, and the
+        adapter restates it every turn, so a thread created before the flag existed corrects
+        itself on its next message."""
+        self.conn.execute(
+            "update threads set private = ? where id = ? and owner = ?",
+            (1 if private else 0, thread_id, owner),
+        )
 
     def set_worktree_pinned(self, thread_id: str, pinned: bool) -> None:
         """Keep this repository chat's worktree through automatic cleanup, or let cleanup take it."""

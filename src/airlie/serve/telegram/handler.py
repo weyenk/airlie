@@ -979,7 +979,14 @@ class Handler:
             "parts": ([{"type": "text", "text": text}] if text else [])
             + [{"type": "file", **f} for f in (files or [])],
         }
-        body: dict[str, Any] = {"id": row.thread_id, "kind": row.kind, "messages": [message]}
+        body: dict[str, Any] = {
+            "id": row.thread_id,
+            "kind": row.kind,
+            "messages": [message],
+            # A group is a room others hear; serve keeps recall (the person's private memory) out
+            # of it. Restated every turn, so threads opened before the flag existed correct too.
+            "private": update.chat_type == "private",
+        }
         if model:
             body["model"] = model
         # A repository task reports its status only: its text can quote files and command output, and

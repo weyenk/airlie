@@ -124,7 +124,9 @@ async def _turn_and_act(
         "role": "user",
         "parts": [{"type": "text", "text": update.text}],
     }
-    body = {"id": thread_id, "kind": "plain", "messages": [message]}
+    # A business conversation is a room the customer is in: recall (the owner's private memory)
+    # stays out of it.
+    body = {"id": thread_id, "kind": "plain", "messages": [message], "private": False}
     reply_parts: list[str] = []
     async for event in airlie.stream("/v1/airlie/chat/turn", account.airlie_token, body):
         if event.get("type") == "text-delta":
