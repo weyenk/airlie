@@ -50,9 +50,10 @@
 "tests/unit/test_tools.py::test_run_tests_goes_on_after_a_command_that_times_out" = "slow: 1070 ms"
 "tests/unit/test_tools.py::test_a_shell_timeout_kills_what_the_command_started" = "slow: 1050 ms"
 # The two SQLite commit-heavy tests below each write hundreds of rows with one fsync-backed commit per
-# row: 0.07 s on an Apple Silicon Mac, but 19-20 s in the Woodpecker test container on the 4-core NAS,
-# whose container storage turns each commit into a disk-sync round trip. Measured 2026-12-28 on the NAS
-# (airlie-test image, AIRLIE_TEST_BUDGET_MS=1000); the CI budget itself is raised in .woodpecker/ci.yml.
+# row: 0.07 s on an Apple Silicon Mac, but 19-20 s in the NAS test container that CI has since retired
+# (4-core; container storage turns each commit into a disk-sync round trip — measured 2026-12-28 with
+# AIRLIE_TEST_BUDGET_MS=1000). Kept quarantined until measured on the current CI runner; the pipeline's
+# budget is set in .github/workflows/pipeline.yml.
 "tests/unit/update/test_store.py::test_history_is_newest_first_and_capped_at_five_hundred" = "slow: 20108 ms on the NAS CI; 70 ms on a dev Mac"
 "tests/unit/update/test_store.py::test_the_only_good_row_survives_a_prune_at_the_budget" = "slow: 18924 ms on the NAS CI; 60 ms on a dev Mac"
 # The credential sweep spawns real git processes; the worktree-commit case is fast alone (0.28 s) but went

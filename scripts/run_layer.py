@@ -39,8 +39,8 @@ def pytest_env() -> dict[str, str]:
     """The checkout's own src/ on PYTHONPATH, so a layer imports airlie wherever the checkout lives.
 
     The test image's venv records the editable airlie install at the path it was built at (/src/src — the
-    local mount point); a checkout anywhere else (Woodpecker mounts it at /woodpecker/src) would import
-    nothing. PYTHONPATH entries precede site-packages, so the checkout's src wins in every place a layer runs.
+    local mount point); a checkout anywhere else would import nothing. PYTHONPATH entries precede
+    site-packages, so the checkout's src wins in every place a layer runs.
     """
     env = os.environ.copy()
     src = str(ROOT / "src")

@@ -109,8 +109,8 @@ def test_functional_and_contract_layers_run_serially(tmp_path: Path, monkeypatch
 
 def test_pytest_runs_with_the_checkout_src_on_pythonpath(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     # The test image's editable airlie install points at the path the image was built
-    # at (/src/src, the local mount point); a checkout anywhere else — Woodpecker mounts
-    # it at /woodpecker/src — imports nothing unless the layer puts its own src first.
+    # at (/src/src, the local mount point); a checkout anywhere else imports nothing
+    # unless the layer puts its own src first.
     (tmp_path / "tests" / "unit").mkdir(parents=True)
     (tmp_path / "tests" / "unit" / "test_x.py").write_text("")
     monkeypatch.setattr(rl, "ROOT", tmp_path)
