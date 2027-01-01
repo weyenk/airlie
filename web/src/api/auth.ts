@@ -8,8 +8,9 @@ export type Role = "admin" | "member";
 
 export type Me = { user_id: string; name: string; role: Role; via: string; update_panel?: boolean };
 
-/** A person. `credentials` (how many passkeys) comes with the admin's list only. */
-export type User = { id: string; name: string; login: string | null; role: Role; created_at: number; credentials?: number };
+/** A person. `credentials` (how many passkeys) and `has_password` come with the admin's list only: between
+ * them they say whether the person has joined, since a password signup adds no passkey. */
+export type User = { id: string; name: string; login: string | null; role: Role; created_at: number; credentials?: number; has_password?: boolean };
 
 /** A link to hand a person (`/join/<token>`), when it lapses (epoch seconds), and who it is for. */
 export type Invite = { url: string; expires_at: number; user: User };
