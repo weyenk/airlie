@@ -4,7 +4,7 @@
 A pure renderer — CLI arguments in, JSON out: no network, no registry, and no clock of its own
 (the caller stamps --released-at). The pipeline publishes what this script writes, and an air-gapped
 mirror re-runs it to fill its pinned directory, so one code path owns both. The reader it must
-satisfy is airlie.update.feed.fetch_feed; tests/integration/update/test_feed_contract.py renders
+satisfy is airlie.update.feed.fetch_feed; tests/contract/update/test_feed_contract.py renders
 fixed documents into a temporary directory and reads them back through that reader.
 
 Documents, per docs/superpowers/specs/2026-11-22-update-channel-design.md §A/§B:

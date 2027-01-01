@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 from typer.testing import CliRunner
 
@@ -65,6 +66,9 @@ def setup(tmp_path: Path) -> Path:
     return tmp_path / "airlie.yaml"
 
 
+# Real torch CPU training (6.2 s on Mac); the functional layer's 30 s default would not leave headroom
+# for the slower CI box's contention, and this is compute, not hidden I/O.
+@pytest.mark.timeout(120)
 def test_dataset_train_eval(tmp_path: Path, monkeypatch) -> None:
     cfg = setup(tmp_path)
     monkeypatch.setattr(cli, "_controller_backbone", lambda name, device: tiny_test_backbone())

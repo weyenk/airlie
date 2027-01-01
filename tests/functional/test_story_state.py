@@ -1,6 +1,6 @@
-"""StoryState pinned against a real checkout: the github.com repository a story records when it starts, and
-the one a story without a pin takes the next time it is opened. The rest of StoryState's behaviour is pinned
-in tests/unit/test_story_state.py."""
+"""StoryState's github.com pin: the repository a story records when it starts, and the one a story without
+a pin takes the next time it is opened. No git runs here — the pin is state.json, so this sits at the
+functional layer. The rest of StoryState's behaviour is pinned in tests/unit/test_story_state.py."""
 
 import json
 from pathlib import Path
