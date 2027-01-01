@@ -1,6 +1,7 @@
-"""The flow route following a real plan job over a real git repo to its end: the plan it adds for a finished
-plan job, its 404s, and a plan job that answered instead of planning. The engine-free flow shaping is pinned
-in tests/unit/test_serve_run_flow.py."""
+"""The flow route following a plan job to its end: the plan it adds for a finished plan job, its 404s, and a
+plan job that answered instead of planning. The job's repo needs only a `.git` marker directory — the route
+checks that it exists and, with the engine faked and repo_map off, nothing runs git — so this sits at the
+functional layer. The engine-free flow shaping is pinned in tests/unit/test_serve_run_flow.py."""
 
 from __future__ import annotations
 
@@ -9,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from airlie.engine import FakeEngine, FakeReply
-from tests.support.git import repo_with_marker_tests
 from tests.support.serve_jobs import app_for, finish
 from tests.support.serve_tree import STUDIO_START
 from tests.support.serve_tree import write_run as write_log
@@ -29,7 +29,11 @@ def lanes(flow: dict[str, Any]) -> list[tuple[str, str, list[tuple[str, str]]]]:
 
 
 def test_the_flow_route_adds_the_plan_of_a_finished_plan_job_and_404s_an_unknown_run(tmp_path: Path) -> None:
-    repo = repo_with_marker_tests(tmp_path)
+    # The route only asks that .git exists; with the engine faked and repo_map off, nothing runs git,
+    # so a marker directory stands in for a checkout.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
     with TestClient(app_for(tmp_path, FakeEngine({"chief": [PLAN]}))) as client:
         job = client.post("/v1/airlie/plans", json={"goal": "fix the build", "repo": str(repo)}).json()[
             "job_id"
@@ -54,7 +58,9 @@ def test_the_flow_route_adds_the_plan_of_a_finished_plan_job_and_404s_an_unknown
 
 
 def test_a_plan_job_that_answered_instead_has_no_plan_to_approve(tmp_path: Path) -> None:
-    repo = repo_with_marker_tests(tmp_path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
     answer = FakeReply(text=json.dumps({"type": "answer", "answer": "it is 42"}))
     with TestClient(app_for(tmp_path, FakeEngine({"chief": [answer]}))) as client:
         job = client.post("/v1/airlie/plans", json={"goal": "6 x 7?", "repo": str(repo)}).json()["job_id"]

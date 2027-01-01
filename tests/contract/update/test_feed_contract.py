@@ -6,10 +6,10 @@ two: render fixed documents into a temporary directory, read them back through
 ``airlie.update.feed.fetch_feed`` in pinned-directory mode (the real reader, not a copy of its
 rules), and assert the ``ChannelPointer``/``ReleaseJson`` fields. The pointer-layout tests serve the
 same rendered documents the way each host serves them and assert the exact URL the reader asked for.
-Nothing here touches the network, so it runs in CI's integration container with ``--network none``.
+Nothing here touches the network, so it runs in CI's test image with ``--network none``.
 
 The image smoke test is opt-in (``BUILD_RELEASE_IMAGE=1``): the gate must stay green without
-docker, and CI's integration image has no daemon.
+docker, and CI's test image has no daemon.
 """
 
 from __future__ import annotations
@@ -471,7 +471,7 @@ def test_the_same_dev_build_on_latest_is_accepted(tmp_path: Path) -> None:
 @pytest.mark.timeout(1800)  # a web bundle plus uv.lock's runtime dependencies (torch included)
 def test_the_release_image_carries_its_labels_digest_and_user(tmp_path: Path) -> None:
     if subprocess.run(["docker", "info"], capture_output=True).returncode != 0:
-        pytest.skip("no docker daemon (CI's integration image runs without one)")
+        pytest.skip("no docker daemon (CI's test image runs without one)")
 
     # The wheel the image installs: dist/ is a build artifact, built exactly as the release job builds it.
     assert subprocess.run(["uv", "build"], cwd=ROOT, capture_output=True).returncode == 0

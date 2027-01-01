@@ -36,7 +36,7 @@ SPEC_RELEASE_FIELDS = {
 #: ``digest`` is what the image states about itself (the drift table compares it); ``pull_digest`` is
 #: the registry's digest for ``repo:tag``, so the value a manifest pins. §B predates the second one, so
 #: the reader treats it as optional — every document published before it exists has no such key, and
-#: ``tests/integration/update/test_feed_contract.py`` reads one back.
+#: ``tests/contract/update/test_feed_contract.py`` reads one back.
 SPEC_IMAGE_FIELDS = {"repo", "tag", "digest", "pull_digest"}
 
 #: What ``channels/<name>.json`` publishes. ``etag`` is the transport's, not the document's.
