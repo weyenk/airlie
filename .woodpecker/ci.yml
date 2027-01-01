@@ -1,7 +1,10 @@
 # CI gate: the test pyramid, migrated from .github/workflows/pipeline.yml.
-# Triggered by deploy/woodpecker/trigger.py as a manual pipeline (any
-# DEPLOY_TARGET). preview.yml and prod.yml depend on this workflow, so a
-# deploy never starts until the gate is green.
+# Triggered by deploy/woodpecker/trigger.py as a manual pipeline on PR
+# branches. preview.yml depends on this workflow, so a preview deploy never
+# starts until the gate is green. Main deliberately does not match: the
+# merge to main is the prod gate and the PR's preview pipeline already gated
+# the exact image prod pulls — re-running the pyramid on main only delayed
+# every deploy behind it.
 #
 # Steps run serially in this order. The test image (ops/test/Containerfile)
 # is built once, then unit/functional/contract/integration/journey/
@@ -11,6 +14,7 @@
 # own checkout).
 when:
   - event: manual
+    evaluate: 'CI_COMMIT_BRANCH != "main"'
 # No `workspace:` override on purpose: Woodpecker bind-mounts the per-workflow
 # volume at `workspace.base`, so `base: /` makes every non-clone step fail to
 # start ("destination can't be '/'"). The defaults put the checkout at

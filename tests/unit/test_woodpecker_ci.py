@@ -1,5 +1,6 @@
 """The Woodpecker test gate: .woodpecker/ci.yml replaces the GitHub Actions
-pipeline's test stages, and deploys wait for it.
+pipeline's test stages; preview deploys wait for it, and main's prod pipeline
+is deploy-only — the merge is the gate.
 
 Structure checks only; running the gate needs the NAS (see
 deploy/woodpecker/README.md).
@@ -27,8 +28,11 @@ def _by_name(name: str) -> dict:
     return {s["name"]: s for s in _steps("ci.yml")}
 
 
-def test_ci_runs_on_manual_pipelines_only() -> None:
-    assert _load("ci.yml")["when"] == [{"event": "manual"}]
+def test_ci_runs_on_manual_pipelines_on_pr_branches_only() -> None:
+    # Main deliberately does not match: the merge is the prod gate and the
+    # preview pipeline already gated the exact image prod pulls — a pyramid
+    # re-run on main only delayed every deploy behind it.
+    assert _load("ci.yml")["when"] == [{"event": "manual", "evaluate": 'CI_COMMIT_BRANCH != "main"'}]
 
 
 def test_ci_covers_the_test_pyramid_in_order() -> None:
@@ -90,9 +94,13 @@ def test_deploy_prod_step_gets_the_portainer_url_from_a_secret() -> None:
     assert "network_mode" not in deploy
 
 
-def test_preview_and_prod_wait_for_ci() -> None:
+def test_preview_waits_for_ci_and_prod_is_deploy_only() -> None:
+    # Preview deploys start only after the gate is green; prod carries no
+    # dependency — on main the pipeline is deploy-only (ci does not match
+    # main), and on a PR branch prod does not match at all.
+    assert _load("preview.yml")["depends_on"] == ["ci"]
+    assert "depends_on" not in _load("prod.yml")
     for name in ("preview.yml", "prod.yml"):
-        assert _load(name)["depends_on"] == ["ci"]
         assert _load(name)["concurrency"] == 1
 
 

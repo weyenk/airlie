@@ -4,10 +4,10 @@
 # preview pipeline (no rebuild), then deploys it to prod (Portainer
 # stack 16) via deploy/woodpecker/deploy.py.
 #
-# The branch is the gate, not a variable: only a manual run on main matches,
-# so selecting this workflow on a PR branch is rejected instead of deploying
-# prod. Start it from the UI with the workflow left on "All" — picking this
-# one alone drops the ci dependency at the bottom and is rejected.
+# No ci dependency on purpose: the PR's preview pipeline ran the whole test
+# pyramid against the exact image this workflow pulls, so main's pipeline is
+# deploy-only — the merge is the gate. Only a manual run on main matches this
+# workflow at all; on a PR branch it is rejected instead of deploying prod.
 when:
   - event: manual
     evaluate: 'CI_COMMIT_BRANCH == "main"'
@@ -63,8 +63,5 @@ steps:
       - *docker-sock
       # Read-only: deploys go through the Portainer API, never this file.
       - /volume1/Docker/PortainerCE/data/compose/16:/volume1/Docker/PortainerCE/data/compose/16:ro
-
-depends_on:
-  - ci
 
 concurrency: 1

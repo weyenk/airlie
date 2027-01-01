@@ -25,9 +25,11 @@ mount), which prod's `pull-and-tag` step mounts read-only at `/promote`.
 The branch is the gate, not a variable: the same manual pipeline can be
 started by hand from the Woodpecker UI (pick the branch, leave the workflow
 on **All**, no variables needed), and a `DEPLOY_TARGET` variable can no
-longer spoof a prod deploy from a PR branch. Selecting `preview` or `prod`
-on its own is rejected: their `depends_on: [ci]` is dropped when `ci` is
-not in the pipeline, which would skip the gate entirely.
+longer spoof a prod deploy from a PR branch. Selecting `preview` on its own
+is rejected: its `depends_on: [ci]` is dropped when `ci` is not in the
+pipeline, which would skip the gate. `prod` carries no dependency — on main
+its pipeline is deploy-only by design (the merge is the gate; the preview
+pipeline gated the image), and on a PR branch prod does not match.
 
 ## Files
 
@@ -38,8 +40,8 @@ not in the pipeline, which would skip the gate entirely.
 | `trigger.py` | Outbound poller: new main HEAD -> prod pipeline; new open-PR head -> preview pipeline. |
 | `trigger.Dockerfile` | Python image for the trigger. |
 | `deploy.py` | Preview/prod deploy steps used by `.woodpecker/*.yml` (Portainer API for prod, compose swap for preview). |
-| `.woodpecker/ci.yml` | The test gate, migrated from `.github/workflows/pipeline.yml`: static checks, web/hub gates, test-image layers, and e2e. |
-| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + branch (`!= "main"` / `== "main"` via `CI_COMMIT_BRANCH`), and `depends_on: [ci]` so a deploy starts only after the gate is green. Preview builds the image, deploys to airlie-preview, then pushes it to GHCR (`:<sha8>`, secrets `release_registry` + `registry_token`). Prod pulls that same image from GHCR (no rebuild) and deploys it to Portainer stack 16. |
+| `.woodpecker/ci.yml` | The test gate, migrated from `.github/workflows/pipeline.yml`: static checks, web/hub gates, test-image layers, and e2e. PR branches only — main matches nothing here (deploy-only). |
+| `.woodpecker/preview.yml`, `.woodpecker/prod.yml` | Pipelines, gated on `event: manual` + branch (`!= "main"` / `== "main"` via `CI_COMMIT_BRANCH`). Preview `depends_on: [ci]` so a preview deploy starts only after the gate is green; prod carries no dependency — main's pipeline is deploy-only, the PR's preview pipeline having already gated the image. Preview builds the image, deploys to airlie-preview, then pushes it to GHCR (`:<sha8>`, secrets `release_registry` + `registry_token`). Prod pulls that same image from GHCR (no rebuild) and deploys it to Portainer stack 16. |
 
 ## One-time setup (operator)
 
