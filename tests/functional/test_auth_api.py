@@ -522,6 +522,22 @@ def test_an_email_and_password_sign_in_and_a_wrong_password_does_not(studio: Stu
     assert bad.json() == unknown.json()
 
 
+def test_the_people_list_says_who_holds_a_password(studio: Studio) -> None:
+    """The People screen tells "joined" from "invite waiting" on passwords as much as on passkeys: a password
+    signup spends the invite and adds no passkey, so the list has to carry the password too."""
+    token = studio.invite("Pat")
+    r = studio.phone.post(
+        "/v1/auth/register/password",
+        json={"invite": token, "email": "pat@example.com", "password": "correct horse"},
+    )
+    assert r.status_code == 201, r.text
+    users = studio.admin.get("/v1/auth/users").json()
+    assert [(u["name"], u["credentials"], u["has_password"]) for u in users] == [
+        ("Noah", 0, False),
+        ("Pat", 0, True),
+    ]
+
+
 def test_repeated_wrong_passwords_are_throttled(studio: Studio) -> None:
     token = studio.invite("Pat")
     studio.phone.post(

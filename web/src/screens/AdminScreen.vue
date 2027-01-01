@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Admin: People. Who can sign in, with their passkeys; Invite (a link to pass on) and Revoke. Admins only.
+// Admin: People. Who can sign in, and how (passkeys or a password); Invite (a link to pass on) and Revoke. Admins only.
 import { Copy } from "lucide-vue-next";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { ApiError } from "@/api";
@@ -183,7 +183,7 @@ async function copy(): Promise<void> {
           class="grid grid-cols-[minmax(0,1.6fr)_minmax(0,0.7fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_150px] gap-x-4 border-b border-border px-[18px] py-2.5 text-xs font-semibold text-muted-foreground max-[640px]:hidden"
           aria-hidden="true"
         >
-          <span>Person</span><span>Role</span><span>Passkeys</span><span>Tailscale login</span><span />
+          <span>Person</span><span>Role</span><span>Sign-in</span><span>Tailscale login</span><span />
         </li>
         <li
           v-for="u in people.users"
@@ -196,16 +196,20 @@ async function copy(): Promise<void> {
             <div class="min-w-0">
               <div class="truncate font-semibold">{{ u.name }}</div>
               <div class="text-xs text-muted-foreground">
-                {{ isYou(u) ? "you" : u.credentials ? `joined ${shortDate(u.created_at)}` : `invited ${ago(u.created_at, nowSeconds)}` }}
+                {{ isYou(u) ? "you" : u.credentials || u.has_password ? `joined ${shortDate(u.created_at)}` : `invited ${ago(u.created_at, nowSeconds)}` }}
               </div>
             </div>
           </div>
           <span>
             <span :class="['inline-flex rounded-md px-2 py-0.5 text-xs font-bold', u.role === 'admin' ? 'bg-ok text-ok-foreground' : 'bg-chip text-chip-foreground']">{{ u.role }}</span>
           </span>
-          <span v-if="!u.credentials" class="w-fit rounded-md bg-warn px-2 py-0.5 text-xs font-bold text-warn-foreground">invite waiting</span>
-          <div v-else class="flex flex-col gap-0.5 text-xs text-muted-foreground">
+          <span v-if="!u.credentials && !u.has_password" class="w-fit rounded-md bg-warn px-2 py-0.5 text-xs font-bold text-warn-foreground">invite waiting</span>
+          <div v-else-if="u.credentials" class="flex flex-col gap-0.5 text-xs text-muted-foreground">
             <span>{{ passkeys(u.credentials) }}</span>
+            <span>since {{ shortDate(u.created_at) }}</span>
+          </div>
+          <div v-else class="flex flex-col gap-0.5 text-xs text-muted-foreground">
+            <span class="w-fit rounded-md bg-chip px-2 py-0.5 text-xs font-bold text-chip-foreground">password</span>
             <span>since {{ shortDate(u.created_at) }}</span>
           </div>
           <span :class="['truncate text-xs', u.login ? 'font-mono' : 'text-muted-foreground']">{{ u.login ?? "—" }}</span>

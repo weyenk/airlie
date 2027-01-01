@@ -20,6 +20,7 @@ const NOW = 1_800_000_000;
 const NOAH: User = { id: "u1", name: "Noah", login: "noah@github", role: "admin", created_at: NOW - 30 * 86400, credentials: 2 };
 const JESS: User = { id: "u2", name: "Jess", login: null, role: "member", created_at: NOW - 20 * 86400, credentials: 1 };
 const MARCUS: User = { id: "u3", name: "Marcus", login: "marcus@github", role: "member", created_at: NOW - 2 * 3600, credentials: 0 };
+const ASHLEY: User = { id: "u4", name: "Ashley", login: null, role: "member", created_at: NOW - 3600, credentials: 0, has_password: true };
 
 async function open(users: User[] = [NOAH, JESS, MARCUS]) {
   api.listUsers.mockResolvedValue(users);
@@ -72,6 +73,14 @@ test("each person shows role, passkeys, since when, Tailscale login and whether 
   expect(marcus).toContain("invite waiting");
   expect(marcus).toContain("invited 2 h ago");
   expect(marcus).toContain("marcus@github");
+});
+
+test("someone who joined with email and password reads as joined, not as an invite waiting", async () => {
+  const w = await open([NOAH, ASHLEY]);
+  const ashley = row(w, "Ashley").text();
+  expect(ashley).toContain("joined");
+  expect(ashley).toContain("password");
+  expect(ashley).not.toContain("invite waiting");
 });
 
 test("you cannot revoke yourself; everyone else can be revoked or given a new link", async () => {

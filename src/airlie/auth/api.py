@@ -673,8 +673,16 @@ def auth_router(
 
     @router.get("/users")
     async def users(request: Request) -> list[dict[str, Any]]:
+        """Everyone, with their passkey count and whether they hold a password. The People screen needs both
+        to tell "joined" from "invite waiting": a password signup spends the invite and adds no passkey, so
+        the count alone would keep that person marked as waiting forever."""
         _admin(request)
-        return [_user_dict(u, len(store.credentials(u.id))) for u in store.users()]
+        out: list[dict[str, Any]] = []
+        for u in store.users():
+            row = _user_dict(u, len(store.credentials(u.id)))
+            row["has_password"] = store.password_of(u.id) is not None
+            out.append(row)
+        return out
 
     @router.delete("/users/{user_id}/sessions", status_code=204)
     async def revoke_sessions(request: Request, user_id: str) -> Response:
