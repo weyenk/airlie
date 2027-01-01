@@ -544,18 +544,20 @@ def test_the_rolling_pointer_is_never_the_only_copy_of_a_version() -> None:
 
 
 PIPELINE = WORKFLOW
-NIGHTLY = ROOT / ".github" / "workflows" / "mutation-nightly.yml"
+WEEKLY = ROOT / ".github" / "workflows" / "mutation-weekly.yml"
 
 
 def run_text(job: dict) -> str:  # type: ignore[type-arg]
     return " ".join(s.get("run", "") for s in job["steps"])
 
 
-def test_the_nightly_sweeps_the_enrolled_modules_in_nine_shards_after_a_green_suite() -> None:
-    wf = yaml.safe_load(NIGHTLY.read_text())
+def test_the_weekly_sweeps_the_enrolled_modules_in_nine_shards_after_a_green_suite() -> None:
+    wf = yaml.safe_load(WEEKLY.read_text())
     jobs = wf["jobs"]
-    assert not (ROOT / ".github" / "workflows" / "mutation-weekly.yml").exists()
-    assert "workflow_dispatch" in (wf.get("on") or wf[True])  # PyYAML reads the key `on` as True
+    assert not (ROOT / ".github" / "workflows" / "mutation-nightly.yml").exists()
+    on = wf.get("on") or wf[True]  # PyYAML reads the key `on` as True
+    assert "workflow_dispatch" in on
+    assert on["schedule"][0]["cron"].split()[-1] != "*"  # a day of the week, not every day
     assert jobs["mutation"]["needs"] == ["unit", "mutation-map"] and "test:unit" in run_text(jobs["unit"])
     assert "needs.unit.result == 'success'" in jobs["mutation"]["if"]  # a failed map job: each shard maps
     assert jobs["mutation-map"]["needs"] == "unit" and "--build-map" in run_text(jobs["mutation-map"])
@@ -568,8 +570,8 @@ def test_the_nightly_sweeps_the_enrolled_modules_in_nine_shards_after_a_green_su
     assert mac_artifact == ["mutation-shard-mac"]  # picked up by the merge's mutation-shard-* pattern
 
 
-def test_the_nightly_merges_nine_shards_and_uploads_the_survivors() -> None:
-    wf = yaml.safe_load(NIGHTLY.read_text())
+def test_the_weekly_merges_nine_shards_and_uploads_the_survivors() -> None:
+    wf = yaml.safe_load(WEEKLY.read_text())
     steps = wf["jobs"]["merge"]["steps"]
     run = run_text(wf["jobs"]["merge"])
     assert "--expect 9" in run and "--survivors survivors.json" in run
