@@ -1,5 +1,5 @@
-"""The committed homenet stack: three services — two on one image, plus the companion Postgres —
-and the one config both airlie containers read.
+"""The committed homenet stack: four services — three on one image, plus the companion Postgres —
+and the one config all three airlie containers read.
 
 These read the shipped files rather than a fixture copy, because the failures they exist for are drift
 between files that must agree — a service renamed in compose while the adapter's `serve_url` still names
@@ -45,10 +45,10 @@ def _has_dsn_source(service: dict[str, Any]) -> bool:
     )
 
 
-def test_the_stack_runs_serve_the_adapter_and_companion_side_by_side() -> None:
+def test_the_stack_runs_serve_the_two_adapters_and_companion_side_by_side() -> None:
     services = compose()["services"]
 
-    assert set(services) == {"airlie", "telegram", "companion"}
+    assert set(services) == {"airlie", "telegram", "telegram-ashley", "companion"}
 
 
 def test_companion_is_postgres_not_an_airlie_image_and_serves_serve() -> None:
@@ -68,13 +68,16 @@ def test_companion_is_postgres_not_an_airlie_image_and_serves_serve() -> None:
     assert _has_dsn_source(services["airlie"])
 
 
-def test_both_services_come_from_one_image_and_the_adapter_only_changes_the_command() -> None:
-    serve, adapter = compose()["services"]["airlie"], compose()["services"]["telegram"]
+def test_the_services_come_from_one_image_and_the_adapters_only_change_the_command() -> None:
+    services = compose()["services"]
+    serve = services["airlie"]
 
     assert "command" not in serve, "serve is the image's own CMD"
-    assert adapter["command"] == ["airlie", "telegram"]
-    assert adapter["image"] == serve["image"]
-    assert adapter["container_name"] == "airlie-telegram"
+    for name, container in (("telegram", "airlie-telegram"), ("telegram-ashley", "airlie-telegram-ashley")):
+        adapter = services[name]
+        assert adapter["command"] == ["airlie", "telegram"]
+        assert adapter["image"] == serve["image"]
+        assert adapter["container_name"] == container
 
 
 def test_the_deploy_script_recreates_every_service_the_stack_defines() -> None:
@@ -83,8 +86,9 @@ def test_the_deploy_script_recreates_every_service_the_stack_defines() -> None:
     assert set(dp.SERVICES) == set(compose()["services"])
 
 
-def test_the_adapter_publishes_nothing_because_it_only_calls_out() -> None:
-    adapter = compose()["services"]["telegram"]
+@pytest.mark.parametrize("service_name", ["telegram", "telegram-ashley"])
+def test_the_adapters_publish_nothing_because_they_only_call_out(service_name: str) -> None:
+    adapter = compose()["services"][service_name]
 
     assert "ports" not in adapter, "polling needs no inbound route, which is the point of polling"
     assert "healthcheck" not in adapter, "a poller holds no port to ask"
@@ -100,6 +104,19 @@ def test_the_adapter_mounts_the_config_and_state_it_needs_to_survive_a_redeploy(
     assert set(serve["volumes"]) <= mounts
 
 
+def test_the_second_adapter_keeps_its_store_in_a_volume_of_its_own() -> None:
+    """Two adapters sharing one state root would write the same telegram.sqlite file name over each
+    other's store, so the second gets a declared volume of its own — and does not take the shared one."""
+    services = compose()["services"]
+    mounts = set(services["telegram-ashley"]["volumes"])
+
+    assert "./airlie.yaml:/etc/airlie/airlie.yaml:ro" in mounts
+    assert "./prompts:/etc/airlie/prompts:ro" in mounts
+    assert "airlie-state:/home/airlie/.local/state/airlie" not in mounts
+    assert "telegram-ashley-state:/home/airlie/.local/state/airlie" in mounts
+    assert "telegram-ashley-state" in compose()["volumes"]
+
+
 def test_the_config_names_a_serve_the_stack_actually_defines() -> None:
     """serve_url is read inside the adapter container, where 127.0.0.1 is the container itself. Naming a
     service that isn't in this file is the other way that fails, and it fails at the first message."""
@@ -108,18 +125,24 @@ def test_the_config_names_a_serve_the_stack_actually_defines() -> None:
     assert host in compose()["services"]
 
 
-def test_the_stack_gives_the_adapter_its_own_bot_token_and_the_engine_vars_it_loads(
+def test_each_adapter_gets_its_own_bot_token_and_the_engine_vars_it_loads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both containers load the same config, and an unexpanded `${VAR}` in an engine's base_url is a
-    load error — so the adapter needs the engine entries even though it never calls the engine. It also
-    opens the companion store at startup, so it needs the DSN as well: with companion.enabled true a
-    missing one is a startup error, and the container crash-loops rather than answering anyone."""
-    adapter = compose()["services"]["telegram"]["environment"]
-
-    assert "AIRLIE_TELEGRAM_BOT_TOKEN" in adapter
-    assert "AIRLIE_WORKFLOW_BASE_URL" in adapter
-    assert _has_dsn_source(compose()["services"]["telegram"])
+    """All three airlie containers load the same config, and an unexpanded `${VAR}` in an engine's
+    base_url is a load error — so the adapters need the engine entries even though they never call the
+    engine. They also open the companion store at startup, so they need the DSN as well: with
+    companion.enabled true a missing one is a startup error, and the container crash-loops rather than
+    answering anyone. Each adapter's token must interpolate a different stack Env entry: two pollers on
+    one token is not a thing Telegram allows — the second gets a 409 and updates split between them."""
+    services = compose()["services"]
+    tokens = {}
+    for name in ("telegram", "telegram-ashley"):
+        adapter = services[name]["environment"]
+        assert "AIRLIE_TELEGRAM_BOT_TOKEN" in adapter
+        assert "AIRLIE_WORKFLOW_BASE_URL" in adapter
+        assert _has_dsn_source(services[name])
+        tokens[name] = adapter["AIRLIE_TELEGRAM_BOT_TOKEN"]
+    assert tokens["telegram"] != tokens["telegram-ashley"]
 
 
 def test_the_config_shipped_to_the_only_prod_environment_loads(
@@ -152,7 +175,7 @@ def test_voice_notes_ship_switched_off_because_no_endpoint_belongs_in_git() -> N
     assert set(audio) == {"provider", "model", "base_url"}
 
 
-@pytest.mark.parametrize("service_name", ["airlie", "telegram"])
+@pytest.mark.parametrize("service_name", ["airlie", "telegram", "telegram-ashley"])
 def test_service_reads_stack_env_for_the_dsn(service_name: str) -> None:
     service = compose()["services"][service_name]
 
@@ -160,7 +183,7 @@ def test_service_reads_stack_env_for_the_dsn(service_name: str) -> None:
     assert _has_dsn_source(service)
 
 
-@pytest.mark.parametrize("service_name", ["airlie", "telegram"])
+@pytest.mark.parametrize("service_name", ["airlie", "telegram", "telegram-ashley"])
 def test_stack_env_dsn_is_not_replaced_by_a_blank_environment_entry(service_name: str) -> None:
     environment = compose()["services"][service_name].get("environment", {})
 
@@ -171,7 +194,7 @@ def test_stack_env_dsn_is_not_replaced_by_a_blank_environment_entry(service_name
     )
 
 
-@pytest.mark.parametrize("service_name", ["airlie", "telegram"])
+@pytest.mark.parametrize("service_name", ["airlie", "telegram", "telegram-ashley"])
 def test_service_mounts_the_local_config_override(service_name: str) -> None:
     service = compose()["services"][service_name]
     expected = "./airlie.local.yaml:/etc/airlie/airlie.local.yaml:ro"

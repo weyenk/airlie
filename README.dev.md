@@ -317,7 +317,7 @@ before it is green:
    (Vue typecheck, lint, tests and build) and `task hub:gate`.
 2. **lowest level**: `task test:unit`, then mutation testing of the functions of enrolled modules the change
    touched (`task mutate:changed -- --gate-only --defer-setup`): a PR is held to the code it changed, and a change
-   to the mutation setup (`pyproject.toml`, `tests/unit/conftest.py`) is left to the nightly sweep. It runs as a
+   to the mutation setup (`pyproject.toml`, `tests/unit/conftest.py`) is left to the weekly sweep. It runs as a
    matrix of 8 shards (`--shard I/N`: whole functions, dealt out by size) and a `mutation-gate` job merges them
    into one verdict (`task mutate:merge`); a survivor fails it. Mac-only unit tests and mutants (`task test:mac`,
    `mutation-mac`) run beside the Linux matrix. A story airlie builds gets mutation on each of its PRs, like any
@@ -328,7 +328,7 @@ before it is green:
 5. **environmental**: performance, security.
 
 Stages 3 to 5 pass while their `tests/<layer>/` directory is empty and start enforcing as soon as it has tests.
-`.github/workflows/mutation-nightly.yml` runs `task mutate` (`--scope enrolled`) every night over every enrolled
+`.github/workflows/mutation-weekly.yml` runs `task mutate` (`--scope enrolled`) weekly over every enrolled
 module, in 8 Linux shards and a mac job for the sources that need macOS, and uploads the merged report and the
 surviving mutants; nothing turns those survivors into cards any more (the beat's harvest is retired with it), so
 the sweep leaves its artifact and survivors are read from `task mutate:results`. The whole project,

@@ -3,13 +3,13 @@
 # container port — so this publishes a fixed host port and Caddy (not this file) owns TLS. Nothing here
 # is exposed to the internet: there is no public DNS for *.home.arpa.
 #
-# Three services, two on one image: `airlie` runs serve, `telegram` runs the Telegram adapter — the
-# same wheel, pinned to the same digest on every release — and `companion` runs the Postgres the
-# companion store lives in, on pgvector/pgvector:pg16 (Postgres 16 plus the vector extension the
-# knowledge table's hybrid search needs), which never takes a release digest.
+# Four services, three on one image: `airlie` runs serve, `telegram` and `telegram-ashley` run the two
+# Telegram adapters — the same wheel, pinned to the same digest on every release — and `companion`
+# runs the Postgres the companion store lives in, on pgvector/pgvector:pg16 (Postgres 16 plus the
+# vector extension the knowledge table's hybrid search needs), which never takes a release digest.
 #
 # The image is the release image the pipeline's release job builds (ops/release/Containerfile),
-# published to the release_registry variable. The two airlie image lines below are pinned by
+# published to the release_registry variable. The three airlie image lines below are pinned by
 # scripts/deploy_prod.py on each deploy — do not edit them by hand; the deploy script is the only
 # writer of them. The companion service's pgvector line is outside the script's scope and is
 # edited by hand. The image runs `airlie serve --host 0.0.0.0` on 8090 (its CMD); a container has its
@@ -148,6 +148,40 @@ services:
     # No healthcheck: a poller holds no port and answers nothing. deploy_prod.py reports after every
     # deploy whether it stayed up without restarting, and the log is `docker logs airlie-telegram`.
 
+  # The second Telegram adapter: another person's bot, the same image and command as `telegram`, its
+  # own bot token. Its state gets its own volume: each adapter keeps a telegram.sqlite of linked
+  # accounts and per-person credentials, so two adapters sharing one directory root would write the
+  # same file name over each other's store.
+  telegram-ashley:
+    # Rewritten to the same digest as serve above by scripts/deploy_prod.py — every airlie service
+    # moves together; a stack running a new serve beside a stale adapter has shipped half a release.
+    image: ghcr.io/weyenk/airlie@sha256:REPLACE_ME
+    container_name: airlie-telegram-ashley
+    restart: unless-stopped
+    pull_policy: if_not_present
+    command: ['airlie', 'telegram']
+    stop_grace_period: 60s
+    env_file:
+      - stack.env
+    environment:
+      AIRLIE_CONFIG: /etc/airlie/airlie.yaml
+      AIRLIE_WORKFLOW_BASE_URL: ${AIRLIE_WORKFLOW_BASE_URL}
+      AIRLIE_WORKFLOW_API_KEY: ${AIRLIE_WORKFLOW_API_KEY}
+      # A bot of airlie's own, a different one from `telegram`'s: two pollers on one token is not a
+      # thing Telegram allows — the second gets a 409 and updates split between them.
+      AIRLIE_TELEGRAM_BOT_TOKEN: ${AIRLIE_ASHLEY_TELEGRAM_BOT_TOKEN}
+      AIRLIE_TELEGRAM_AUDIO_API_KEY: ${AIRLIE_TELEGRAM_AUDIO_API_KEY:-}
+    volumes:
+      # The second adapter's own store volume — see the note above the service.
+      - telegram-ashley-state:/home/airlie/.local/state/airlie
+      - ./airlie.yaml:/etc/airlie/airlie.yaml:ro
+      - ./airlie.local.yaml:/etc/airlie/airlie.local.yaml:ro
+      - ./prompts:/etc/airlie/prompts:ro
+    depends_on:
+      airlie:
+        condition: service_healthy
+    # No healthcheck, for the same reason as `telegram`: deploy_prod.py reports whether it stayed up.
+
   # The companion store: one Postgres database for the companion (identities + per-owner
   # memory + knowledge — src/airlie/companion), replacing the qwen-telegram stack's apple-db, whose
   # per-person databases (health_noah, health_ashley) collapse into owner-keyed rows here. This
@@ -180,4 +214,5 @@ services:
 
 volumes:
   airlie-state:
+  telegram-ashley-state:
   companion-state:

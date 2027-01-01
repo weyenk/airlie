@@ -440,7 +440,7 @@ def test_defer_setup_mutates_the_touched_functions_but_not_every_module(
 ) -> None:
     fake = run_main(monkeypatch, ["--gate-only", "--defer-setup"], SETUP_CHANGE)
     out = capsys.readouterr().out
-    assert "left to the nightly run" in out and "tests/unit/conftest.py" in out
+    assert "left to the weekly run" in out and "tests/unit/conftest.py" in out
     # only the function the change touched, in the one enrolled file it changed: not every module, whole
     assert fake.runs == [("run", "airlie.engine.sse.x_iter_sse__mutmut_*")]
     assert "1 changed function(s) in 1 enrolled file(s)" in out
@@ -451,7 +451,7 @@ def test_without_defer_setup_a_setup_change_still_mutates_every_enrolled_module(
 ) -> None:
     run_main(monkeypatch, ["--gate-only", "--list"], SETUP_CHANGE)
     out = capsys.readouterr().out
-    assert "left to the nightly run" not in out
+    assert "left to the weekly run" not in out
     assert f"{len(SCOPE)} source file(s):" in out
 
 

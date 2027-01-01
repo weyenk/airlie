@@ -1,7 +1,7 @@
 """Functional-test environment: the same guards the unit tests have (see tests/unit/conftest.py), so no test
 here reaches the person's Jira, reads their .env or their airlie.local.yaml, writes their real state
 directory, builds an HTTP client that asks macOS for its proxies, is coloured by their shell, or lets a
-serve tick ask GitHub for a nightly mutation run. A functional test exercises a few units in concert
+serve tick ask GitHub for a weekly mutation run. A functional test exercises a few units in concert
 (a route through its TestClient); its call phase may not run longer than 30 seconds."""
 
 import os

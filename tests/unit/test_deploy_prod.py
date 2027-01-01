@@ -1,4 +1,4 @@
-"""scripts/deploy_prod.py: releasing a stack that now holds three services.
+"""scripts/deploy_prod.py: releasing a stack that now holds four services.
 
 Nothing covered this script before, and the part that matters is the part a typo breaks silently: the
 compose rewrite and which services get recreated. `ssh` is replaced with a recorder, so nothing here
@@ -9,6 +9,7 @@ would not catch a pattern that fails to match a nested YAML key.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -34,6 +35,9 @@ services:
     image: ghcr.io/weyenk/airlie@sha256:OLD
     restart: unless-stopped
   telegram:
+    image: ghcr.io/weyenk/airlie@sha256:OLD
+    command: ['airlie', 'telegram']
+  telegram-ashley:
     image: ghcr.io/weyenk/airlie@sha256:OLD
     command: ['airlie', 'telegram']
   companion:
@@ -80,9 +84,14 @@ def test_the_rewrite_gives_every_airlie_service_the_new_digest(
 
     def capturing(cmd: str, host: str, key: str, timeout: int = 300) -> str:
         captured.append(cmd)
-        # The postcondition: the stub simulates a box whose rewrite matched — what the sed program
-        # actually does is checked below, through real sed against a real file.
-        return "2" if cmd.startswith("grep -c") else ""
+        # The postcondition's answer: a box whose rewrite matched — every airlie service now names
+        # the new reference. What the sed program actually does is checked below, through real sed
+        # against a real file.
+        if "config --format json" in cmd:
+            services = {name: {"image": NEW} for name in dp.AIRLIE_SERVICES}
+            services["companion"] = {"image": "postgres:16"}
+            return json.dumps({"services": services})
+        return ""
 
     monkeypatch.setattr(dp, "ssh", capturing)
 
@@ -101,13 +110,33 @@ def test_the_rewrite_gives_every_airlie_service_the_new_digest(
     ).stdout
 
     airlie_lines = [line for line in rewritten.splitlines() if "ghcr.io/weyenk/airlie" in line]
-    assert len(airlie_lines) == 2
+    assert len(airlie_lines) == 3
     assert all(line.strip() == f"image: {NEW}" for line in airlie_lines)
     # The companion service's postgres:16 is not an airlie image and must ride out the deploy.
     assert "image: postgres:16" in rewritten
     # An unanchored `s|image:.*|` would have rewritten that comment too, blanking out the warning
     # anyone reading the file relies on.
     assert "# image: lines like this one are rewritten by scripts/deploy_prod.py" in rewritten
+
+
+def test_a_service_the_rewrite_missed_fails_the_postcondition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A handbuild line survives the sed, and the line count alone would not notice: the check is
+    per service. `docker compose config` resolves each airlie service's image, and one that is not
+    the new reference stops the deploy before anything is recreated."""
+
+    def answering(cmd: str, host: str, key: str, timeout: int = 300) -> str:
+        if "config --format json" in cmd:
+            services = {name: {"image": NEW} for name in dp.AIRLIE_SERVICES}
+            services["telegram-ashley"] = {"image": "airlie-handbuild-8fb29318:latest"}
+            return json.dumps({"services": services})
+        return ""
+
+    monkeypatch.setattr(dp, "ssh", answering)
+
+    with pytest.raises(RuntimeError, match="telegram-ashley"):
+        dp.set_image("homenet", "", "/stack", NEW)
 
 
 def test_the_reference_is_taken_from_the_first_image_line(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,7 +220,7 @@ def test_a_preflight_that_cannot_run_is_a_refusal_not_a_traceback(
 def test_a_rewrite_the_pattern_misses_fails_loudly_instead_of_printing_ok(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The handbuild case: the box's airlie image line carries no ghcr prefix, the sed matches
+    """The handbuild case: the box's airlie image lines carry no ghcr prefix, the sed matches
     nothing, and without the postcondition the deploy recreates the OLD image and prints ok — the
     box runs the previous release while the script says the new one is live."""
     box = Box(rewrite_matches=False)
@@ -199,29 +228,35 @@ def test_a_rewrite_the_pattern_misses_fails_loudly_instead_of_printing_ok(
     assert deploy(monkeypatch, box) == 1
 
     err = capsys.readouterr().err
-    assert "of 2 airlie image lines" in err
+    assert "still name something other than" in err
     assert "rolled back" in err
     assert box.image == OLD
     # The first serve recreate never happened — the postcondition failed before it — and the
     # rollback ran on the reference the file still names.
-    assert box.recreated == [("companion", OLD), ("airlie", OLD), ("telegram", OLD)]
+    assert box.recreated == [
+        ("companion", OLD),
+        ("airlie", OLD),
+        ("telegram", OLD),
+        ("telegram-ashley", OLD),
+    ]
 
 
 class Box:
     """The NAS behind the ssh seam, as far as a deploy can tell: a compose file naming one image, serve
-    healthy or not on a given image, and an adapter whose state is read twice.
+    healthy or not on a given image, and two adapters whose states are each read twice.
 
-    `rewrite_matches=False` is a box whose airlie image line the sed pattern does not recognise (a
+    `rewrite_matches=False` is a box whose airlie image lines the sed pattern does not recognise (a
     handbuild, a quoted value); `no_airlie_line=True` is the same box taken to its limit: no
     airlie-prefixed line at all, so there is no rollback reference to read."""
 
     def __init__(
         self,
         *,
-        services: str = "airlie\ntelegram\ncompanion",
+        services: str = "airlie\ntelegram\ntelegram-ashley\ncompanion",
         broken: tuple[str, ...] = (),
         up_fails_on: tuple[str, ...] = (),
         adapter: tuple[str, ...] = ("running 0",),
+        adapter2: tuple[str, ...] = ("running 0",),
         adapter_up_fails: bool = False,
         rewrite_matches: bool = True,
         no_airlie_line: bool = False,
@@ -230,7 +265,10 @@ class Box:
         self.services = services
         self.broken = broken
         self.up_fails_on = up_fails_on
-        self.adapter = list(adapter)
+        self.adapter_states = {
+            "airlie-telegram": list(adapter),
+            "airlie-telegram-ashley": list(adapter2),
+        }
         self.adapter_up_fails = adapter_up_fails
         self.rewrite_matches = rewrite_matches
         self.no_airlie_line = no_airlie_line
@@ -241,13 +279,15 @@ class Box:
         self.commands.append(cmd)
         if "config --services" in cmd:
             return self.services
-        if cmd.startswith("grep -c"):
-            # The set_image postcondition: how many lines name the reference being pinned. The box
-            # answers from the image the file names now — after a rewrite that matched, that is the
-            # new reference on both airlie lines; after one that missed, the old one only.
-            found = re.search(r"grep -cF 'image: (\S+)'", cmd)
-            assert found, cmd
-            return "2" if found.group(1) == self.image else "0"
+        if "config --format json" in cmd:
+            # The set_image postcondition: compose resolves each service's image. The box answers
+            # from the image the file names now — after a rewrite that matched, the new reference on
+            # every airlie service; after one that missed, the old one on all of them.
+            services = {
+                name: {"image": "postgres:16" if name == "companion" else self.image}
+                for name in self.services.split()
+            }
+            return json.dumps({"services": services})
         if cmd.startswith("grep"):
             if self.no_airlie_line:
                 return ""
@@ -264,14 +304,16 @@ class Box:
         elif "compose up" in cmd:
             named = cmd.split("--no-deps ", 1)[1]
             self.recreated.append((named, self.image))
-            if named == "telegram" and self.adapter_up_fails:
+            if named in ("telegram", "telegram-ashley") and self.adapter_up_fails:
                 raise RuntimeError("ssh homenet failed (1): no such container")
-            if named != "telegram" and self.image in self.up_fails_on:
+            if named not in ("telegram", "telegram-ashley") and self.image in self.up_fails_on:
                 raise subprocess.TimeoutExpired(cmd, timeout)
         elif "curl" in cmd:
             return "000" if self.image in self.broken else "200"
         elif "docker inspect" in cmd:
-            return self.adapter.pop(0) if len(self.adapter) > 1 else self.adapter[0]
+            container = "airlie-telegram-ashley" if "airlie-telegram-ashley" in cmd else "airlie-telegram"
+            states = self.adapter_states[container]
+            return states.pop(0) if len(states) > 1 else states[0]
         return ""
 
 
@@ -283,22 +325,29 @@ def deploy(monkeypatch: pytest.MonkeyPatch, box: Box) -> int:
     return int(dp.main())
 
 
-def test_serve_is_recreated_alone_and_the_adapter_after_it(
+def test_serve_is_recreated_alone_and_the_adapters_after_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """One `compose up` naming both keeps the adapter's service_healthy dependency, and an unhealthy
+    """One `compose up` naming both keeps the adapters' service_healthy dependency, and an unhealthy
     serve then fails the command before the health check and the rollback are ever reached."""
     box = Box()
 
     assert deploy(monkeypatch, box) == 0
 
     # Companion first, while the file still names the old digest: its image is never rewritten.
-    assert box.recreated == [("companion", OLD), ("airlie", NEW), ("telegram", NEW)]
-    assert "airlie-telegram is running" in capsys.readouterr().out
+    assert box.recreated == [
+        ("companion", OLD),
+        ("airlie", NEW),
+        ("telegram", NEW),
+        ("telegram-ashley", NEW),
+    ]
+    out = capsys.readouterr().out
+    assert "airlie-telegram is running" in out
+    assert "airlie-telegram-ashley is running" in out
 
 
 @pytest.mark.parametrize("fault", ["broken", "up_fails_on"])
-def test_a_serve_that_does_not_come_up_rolls_both_services_back(
+def test_a_serve_that_does_not_come_up_rolls_every_service_back(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fault: str
 ) -> None:
     """Unhealthy, or the recreate itself failing: either way the box ends on the digest it had."""
@@ -307,7 +356,13 @@ def test_a_serve_that_does_not_come_up_rolls_both_services_back(
     assert deploy(monkeypatch, box) == 1
 
     assert box.image == OLD
-    assert box.recreated == [("companion", OLD), ("airlie", NEW), ("airlie", OLD), ("telegram", OLD)]
+    assert box.recreated == [
+        ("companion", OLD),
+        ("airlie", NEW),
+        ("airlie", OLD),
+        ("telegram", OLD),
+        ("telegram-ashley", OLD),
+    ]
     assert "rolled back" in capsys.readouterr().err
 
 
@@ -368,6 +423,24 @@ def test_an_adapter_that_does_not_stay_up_is_said_without_failing_the_deploy(
     assert "airlie-telegram is running" not in out
     assert "airlie-telegram is not running" in err
     assert "docker logs airlie-telegram" in err
+    # The second bot's adapter is judged on its own and stays green here.
+    assert "airlie-telegram-ashley is running" in out
+    assert box.image == NEW
+
+
+def test_a_second_adapter_that_does_not_stay_up_is_said_without_failing_the_deploy(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One bot's adapter being down is a warning about that bot, never a roll-back of a healthy
+    serve — and never silence about the other one."""
+    box = Box(adapter2=("exited 0",))
+
+    assert deploy(monkeypatch, box) == 0
+
+    out, err = capsys.readouterr()
+    assert "airlie-telegram is running" in out
+    assert "airlie-telegram-ashley is not running" in err
+    assert "docker logs airlie-telegram-ashley" in err
     assert box.image == NEW
 
 
@@ -379,7 +452,9 @@ def test_an_adapter_that_cannot_be_recreated_does_not_undo_a_healthy_serve(
     assert deploy(monkeypatch, box) == 0
 
     assert box.image == NEW
-    assert "airlie-telegram is not running" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "airlie-telegram is not running" in err
+    assert "airlie-telegram-ashley is not running" in err
 
 
 def test_the_default_stack_directory_is_the_portainer_project_directory() -> None:

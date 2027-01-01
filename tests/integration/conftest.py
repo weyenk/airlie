@@ -1,7 +1,7 @@
 """Integration-test environment: the same guards the unit tests have (see tests/unit/conftest.py), so no test
 here reaches the person's Jira, reads their .env or their airlie.local.yaml, writes their real state
 directory, builds an HTTP client that asks macOS for its proxies, is coloured by their shell, or lets a
-story beat ask GitHub for a nightly mutation run. An integration test wires several units over real files
+story beat ask GitHub for a weekly mutation run. An integration test wires several units over real files
 and subprocesses; its call phase may not run longer than 60 seconds.
 
 The learned-controller tests import torch, which the Linux test image installs as the CPU build."""

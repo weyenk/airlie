@@ -8,17 +8,17 @@ Scopes
   changed   Two sets of mutants, run together:
             1. every mutant of each function or method of an enrolled source file that the change touched
                since the merge base with --base (committed, staged, unstaged and untracked; a new file is
-               all touched). Code the change left alone is not held to the gate here: the nightly
+               all touched). Code the change left alone is not held to the gate here: the weekly
                `--scope enrolled` sweep covers it. And
             2. every mutant of any function that a changed or new test file exercises. A new test is
                only good if the mutants in the code it runs get caught, so the suite is asked to prove it.
             A change to the mutation setup (pyproject.toml, tests/unit/conftest.py) is not attributable to
             one function and runs every enrolled module, whole, instead. --defer-setup (the pipeline) leaves
-            that to the nightly `--scope enrolled` run: the run says so, and still mutates the functions the
+            that to the weekly `--scope enrolled` run: the run says so, and still mutates the functions the
             change touched in enrolled sources.
             --gate-only drops set 2 (and the stats run it needs): only the enrolled functions a change
             touched are mutated. Set 2 is most of a story's mutants (AIR-5: 855 of 1,211) and none of them
-            can fail the run, so the pipeline leaves them to the nightly `--scope enrolled` sweep (the
+            can fail the run, so the pipeline leaves them to the weekly `--scope enrolled` sweep (the
             enrolled ones) and the weekly `--scope project` run on the Mac (the rest).
   enrolled  Every mutant of every enrolled module.
   project   Every mutant in src/airlie. Enrolled modules gate; the rest is reported as the backlog.
@@ -957,7 +957,7 @@ def main() -> int:
     ap.add_argument(
         "--defer-setup",
         action="store_true",
-        help="changed scope: a setup change does not run every enrolled module (the nightly does)",
+        help="changed scope: a setup change does not run every enrolled module (the weekly does)",
     )
     ap.add_argument("--list", action="store_true", help="print what would be tested and stop")
     ap.add_argument("--report", type=Path, help="also append the markdown summary to this file")
@@ -1024,7 +1024,7 @@ def main() -> int:
     else:
         changed = changed_files(args.base)
         if args.defer_setup:
-            sources = [f for f in scope_files if f in changed]  # the nightly run takes the setup change
+            sources = [f for f in scope_files if f in changed]  # the weekly run takes the setup change
         else:
             sources = impacted_sources(changed, scope_files)
             whole = bool(changed & SETUP_FILES)  # the setup changed: every enrolled module, whole
@@ -1038,7 +1038,7 @@ def main() -> int:
             files = ", ".join(sorted(changed & SETUP_FILES))
             out.append(
                 f"mutation setup changed ({files}): every enrolled module"
-                + (" is left to the nightly run" if args.defer_setup else "")
+                + (" is left to the weekly run" if args.defer_setup else "")
             )
         unenrolled = sorted(
             f for f in changed if f.startswith("src/airlie/") and f.endswith(".py") and f not in scope_files
